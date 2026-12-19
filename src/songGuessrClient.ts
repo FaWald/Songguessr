@@ -1,0 +1,586 @@
+import type { Answers, Phase, RoomResponse, RoomState, Rules } from './protocol';
+import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
+import type { Action, MemberAction, Timed } from './songGuessrApi';
+import { AudioUnavailable, SongGuessrAudio } from './songGuessrAudio';
+import { countdownSeconds, ServerClock } from './songGuessrClock';
+
+const PLAY_POLL_MS = 375;
+const PRELOAD_POLL_MS = 750;
+const IDLE_POLL_MS = 1_400;
+
+export interface SongGuessrView {
+  inviteCode: string;
+  sessionReady: boolean;
+  demo: boolean;
+  room: RoomState | null;
+  error: string | null;
+  connectionIssue: boolean;
+  audioIssue: string | null;
+  audioEnabled: boolean;
+  volume: number;
+  canGuess: boolean;
+  countdownSeconds: number | null;
+  guessFeedback: string | null;
+  busy: boolean;
+  guessing: boolean;
+}
+
+export function initialSongGuessrView(inviteCode = ''): SongGuessrView {
+  return {
+    inviteCode, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
+    audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
+    guessFeedback: null, busy: false, guessing: false,
+  };
+}
+
+const normalizeCode = (code: string) => code.trim().toUpperCase();
+export const inviteFromSearch = (search: string) =>
+  normalizeCode(new URLSearchParams(search).get('raum') ?? '');
+
+function clipRound(room: RoomState | null) {
+  if (!room?.round || room.round.reveal !== null) return null;
+  return room.phase === 'preload' || room.phase === 'countdown' || room.phase === 'playing'
+    ? room.round : null;
+}
+
+function timedRound(room: RoomState | null) {
+  if (room?.phase !== 'countdown' && room?.phase !== 'playing') return null;
+  const round = clipRound(room);
+  return round && round.startAt !== null ? { id: round.id, startAt: round.startAt } : null;
+}
+
+type Timer = ReturnType<typeof setTimeout>;
+type Scope = {
+  code: string;
+  abort: AbortController;
+  clock: ServerClock;
+  roomReceivedAt?: number;
+  pollTimer?: Timer;
+  pollDue: number;
+  polling: boolean;
+  lastSuccess: number;
+  lastHealth: number;
+};
+type Clip = {
+  scope: Scope;
+  roundId: string;
+  abort: AbortController;
+  result: AudioBuffer | false | null;
+  issue: string | null;
+  report: 'none' | 'pending' | 'done' | 'retry' | 'failed';
+};
+
+const messageOf = (error: unknown) =>
+  error instanceof RequestError ? error.message : 'Die Anfrage ist fehlgeschlagen.';
+const isMembershipError = (error: unknown): error is RequestError =>
+  error instanceof RequestError && (error.code === 'not_member' || error.code === 'room_not_found');
+
+export class SongGuessrClient {
+  private readonly life = new AbortController();
+  private readonly api: SongGuessrApi;
+  private readonly audio: SongGuessrAudio;
+  private view: SongGuessrView;
+  private scope: Scope | null = null;
+  private clip: Clip | null = null;
+  private entry: AbortController | null = null;
+  private command: object | null = null;
+  private pendingGuess: { roundId: string } | null = null;
+  private sequence = 0;
+  private booting = false;
+  private bootTimer?: Timer;
+  private playbackTimer?: Timer;
+  private triedAudio = false;
+  private playbackIssue: string | null = null;
+
+  constructor(
+    inviteCode: string,
+    private readonly onChange: (view: SongGuessrView) => void,
+    private readonly storeInvite: (code: string) => void,
+    private readonly now = () => performance.now(),
+    makeContext?: () => AudioContext,
+  ) {
+    this.view = initialSongGuessrView(inviteCode);
+    this.audio = new SongGuessrAudio(this.view.volume, () => this.updatePlayback(), makeContext);
+    this.api = new SongGuessrApi(this.life.signal, session => {
+      this.publish({ sessionReady: true, demo: session.demo });
+    }, now);
+  }
+
+  followInvite(code: string): void {
+    if (this.life.signal.aborted) return;
+    if (this.scope?.code === code && !this.entry) {
+      this.wake();
+      return;
+    }
+    this.entry?.abort();
+    this.entry = null;
+    this.clearScope();
+    this.updatePlayback({
+      inviteCode: code, room: null, error: null, connectionIssue: false,
+      busy: false, guessFeedback: null,
+    });
+    if (code) this.queuePoll(this.openScope(code), 0);
+    else this.bootstrap();
+  }
+
+  wake(): void {
+    if (this.scope) this.queuePoll(this.scope, 0);
+    else this.bootstrap();
+    this.updatePlayback();
+  }
+
+  dispose(): void {
+    this.life.abort();
+    this.entry?.abort();
+    this.entry = null;
+    clearTimeout(this.bootTimer);
+    this.clearScope();
+    this.audio.dispose();
+  }
+
+  setVolume(volume: number): void {
+    if (!Number.isFinite(volume) || this.life.signal.aborted) return;
+    const value = Math.max(0, Math.min(1, volume));
+    this.audio.setVolume(value);
+    this.publish({ volume: value });
+  }
+
+  enableAudio(): Promise<boolean> {
+    const scope = this.scope;
+    const entry = this.entry;
+    return this.unlockAudio(
+      () => this.scope === scope && this.entry === entry,
+      () => !this.view.room || this.view.room.phase === 'lobby',
+    );
+  }
+
+  toggleReady(): Promise<void> {
+    return this.memberCommand('lobby', async (room, current) => {
+      const me = room.players.find(player => player.id === room.me);
+      if (!me) return null;
+      if (!me.ready && !await this.unlockAudio(current, () => true)) return null;
+      return { action: 'ready', ready: !me.ready };
+    });
+  }
+
+  create(nickname: string): Promise<void> {
+    return this.enter({ action: 'create', nickname });
+  }
+
+  join(nickname: string, code: string): Promise<void> {
+    return this.enter({ action: 'join', nickname, room: normalizeCode(code) });
+  }
+
+  updateRules(rules: Rules): Promise<void> {
+    return this.memberCommand('lobby', () => ({ action: 'rules', rules }));
+  }
+
+  removePlayer(playerId: string): Promise<void> {
+    return this.memberCommand('lobby', () => ({ action: 'removePlayer', playerId }));
+  }
+
+  start(): Promise<void> {
+    return this.memberCommand('lobby', () => ({ action: 'start' }));
+  }
+
+  replaceClip(): Promise<void> {
+    return this.memberCommand('preload', room => room.round ? { action: 'replace', roundId: room.round.id } : null);
+  }
+
+  advance(): Promise<void> {
+    return this.memberCommand('reveal', room => room.round ? { action: 'advance', roundId: room.round.id } : null);
+  }
+
+  rematch(): Promise<void> {
+    return this.memberCommand('finale', () => ({ action: 'rematch' }));
+  }
+
+  retryClip(): Promise<void> {
+    const clip = this.clip;
+    if (!clip || clip.result === null || clip.report === 'pending') return Promise.resolve();
+    return this.runCommand(clip.scope, async () => {
+      if (clip.result === false) {
+        this.clearClip();
+        const retry = this.newClip(clip.scope, clip.roundId);
+        this.updatePlayback();
+        await this.loadClip(retry);
+      } else if (clip.report !== 'done') {
+        await this.reportClip(clip);
+      } else if (this.playbackIssue) {
+        this.playbackIssue = null;
+        this.updatePlayback();
+      }
+    });
+  }
+
+  async guess(answers: Answers): Promise<void> {
+    const scope = this.scope;
+    const round = timedRound(this.view.room);
+    if (!scope || !round || this.pendingGuess || !this.audio.isPlaying(round.id)) return;
+    const ticket = { roundId: round.id };
+    this.pendingGuess = ticket;
+    this.updatePlayback({ error: null, guessFeedback: null });
+    const sequence = ++this.sequence;
+    try {
+      const reply = await this.api.action(
+        { action: 'guess', room: scope.code, roundId: round.id, answers }, scope.abort.signal);
+      if (this.scope !== scope) return;
+      this.accept(scope, reply, sequence);
+      const room = this.view.room;
+      if (this.pendingGuess !== ticket || room?.round?.id !== round.id
+        || reply.value.state.round?.id !== round.id) return;
+      const outcome = reply.value.guess;
+      if (outcome === 'wrong' && timedRound(room)) {
+        this.publish({ guessFeedback: 'Noch nicht richtig.' });
+      } else if (outcome === 'won' && room.round.reveal?.winnerId === room.me) {
+        this.publish({ guessFeedback: 'Treffer!' });
+      } else if (outcome === 'closed') {
+        this.publish({ guessFeedback: room.phase === 'countdown'
+          ? 'Die Runde hat noch nicht begonnen.' : 'Die Runde ist nicht mehr offen.' });
+      }
+    } catch (error) {
+      if (this.scope === scope && this.pendingGuess === ticket && timedRound(this.view.room)) {
+        this.requestFailed(scope, sequence, error, true);
+      }
+    } finally {
+      if (this.pendingGuess === ticket) {
+        this.pendingGuess = null;
+        this.updatePlayback();
+      }
+    }
+  }
+
+  private publish(patch: Partial<SongGuessrView>): void {
+    if (this.life.signal.aborted) return;
+    if (!(Object.keys(patch) as (keyof SongGuessrView)[]).some(key => this.view[key] !== patch[key])) return;
+    this.view = { ...this.view, ...patch };
+    this.onChange(this.view);
+  }
+
+  private bootstrap(): void {
+    if (this.life.signal.aborted || this.view.sessionReady || this.scope || this.entry || this.booting) return;
+    this.booting = true;
+    clearTimeout(this.bootTimer);
+    void this.api.session().then(() => {
+      if (!this.scope && !this.entry) this.publish({ connectionIssue: false });
+    }).catch(() => {
+      if (this.life.signal.aborted || this.scope || this.entry) return;
+      this.publish({ connectionIssue: true });
+      this.bootTimer = setTimeout(() => this.bootstrap(), IDLE_POLL_MS);
+    }).finally(() => { this.booting = false; });
+  }
+
+  private async enter(payload: Extract<Action, { action: 'create' | 'join' }>): Promise<void> {
+    if (this.life.signal.aborted) return;
+    this.entry?.abort();
+    const entry = new AbortController();
+    this.entry = entry;
+    this.clearScope();
+    this.updatePlayback({
+      inviteCode: 'room' in payload ? payload.room : this.view.inviteCode,
+      room: null, busy: true, error: null, guessFeedback: null,
+    });
+    try {
+      const reply = await this.api.action(payload, entry.signal);
+      if (this.entry !== entry || this.life.signal.aborted) return;
+      const code = normalizeCode(reply.value.state.code);
+      const scope = this.openScope(code);
+      this.storeInvite(code);
+      this.accept(scope, reply, ++this.sequence);
+      this.queuePoll(scope, this.pollInterval());
+    } catch (error) {
+      if (this.entry === entry) this.publish({ error: messageOf(error), connectionIssue: isRequestConnectionIssue(error) });
+    } finally {
+      if (this.entry === entry) {
+        this.entry = null;
+        this.publish({ busy: false });
+        this.bootstrap();
+      }
+    }
+  }
+
+  private openScope(code: string): Scope {
+    const scope = {
+      code, abort: new AbortController(), clock: new ServerClock(),
+      pollDue: 0, polling: false, lastSuccess: 0, lastHealth: 0,
+    };
+    this.scope = scope;
+    return scope;
+  }
+
+  private clearScope(): void {
+    const scope = this.scope;
+    this.scope = null;
+    this.command = null;
+    this.pendingGuess = null;
+    if (scope) {
+      clearTimeout(scope.pollTimer);
+      scope.abort.abort();
+    }
+    this.clearClip();
+    this.audio.stopTone();
+    clearTimeout(this.playbackTimer);
+  }
+
+  private clearClip(): void {
+    this.audio.stop();
+    this.clip?.abort.abort();
+    this.clip = null;
+    this.playbackIssue = null;
+  }
+
+  private pollInterval(): number {
+    const phase = this.view.room?.phase;
+    if (phase === 'countdown' || phase === 'playing') return PLAY_POLL_MS;
+    return phase === 'preload' ? PRELOAD_POLL_MS : IDLE_POLL_MS;
+  }
+
+  private queuePoll(scope: Scope, delay: number): void {
+    if (this.scope !== scope || scope.polling) return;
+    const due = this.now() + delay;
+    if (scope.pollTimer !== undefined && scope.pollDue <= due) return;
+    clearTimeout(scope.pollTimer);
+    scope.pollDue = due;
+    scope.pollTimer = setTimeout(() => {
+      scope.pollTimer = undefined;
+      void this.poll(scope);
+    }, delay);
+  }
+
+  private async poll(scope: Scope): Promise<void> {
+    if (this.scope !== scope || scope.polling) return;
+    scope.polling = true;
+    const started = this.now();
+    const sequence = ++this.sequence;
+    let failed = false;
+    try {
+      const reply = await this.api.status(scope.code, scope.abort.signal);
+      if (this.scope !== scope) return;
+      this.accept(scope, reply, sequence);
+      if (this.view.room?.phase === 'preload' && this.clip?.report === 'retry') void this.reportClip(this.clip);
+    } catch (error) {
+      failed = true;
+      this.requestFailed(scope, sequence, error, false, true);
+    } finally {
+      scope.polling = false;
+      const interval = this.pollInterval();
+      this.queuePoll(scope, failed ? Math.max(interval, 1_000) : Math.max(0, interval - (this.now() - started)));
+    }
+  }
+
+  private accept(scope: Scope, reply: Timed<RoomResponse>, sequence: number): void {
+    const next = reply.value.state;
+    if (this.scope !== scope || normalizeCode(next.code) !== scope.code) return;
+    const previous = this.view.room;
+    const order = previous
+      ? next.revision - previous.revision || next.serverTime - previous.serverTime
+      : 1;
+    scope.lastSuccess = Math.max(sequence, scope.lastSuccess);
+    if (order >= 0) scope.clock.observe(next.serverTime, reply.sentAt, reply.receivedAt);
+    const room = order > 0 ? next : previous;
+    const health = this.health(scope, sequence, room?.phase === 'countdown' && scope.clock.now(this.now()) === null);
+    if (order <= 0) {
+      this.updatePlayback(health);
+      return;
+    }
+
+    scope.roomReceivedAt = reply.receivedAt;
+    const round = clipRound(next);
+    let load: Clip | null = null;
+    if (this.clip?.roundId !== round?.id) {
+      this.clearClip();
+      if (round) load = this.newClip(scope, round.id);
+    }
+    if (next.phase !== 'lobby') this.audio.stopTone();
+    const changedRound = previous?.round?.id !== next.round?.id;
+    const changedPhase = previous?.phase !== next.phase;
+    if (changedRound) this.pendingGuess = null;
+    if (changedRound || changedPhase) this.command = null;
+
+    // Disconnect a finished/replaced source before making the room snapshot visible to React.
+    this.updatePlayback({
+      ...health, room: next, inviteCode: scope.code, busy: !!(this.entry || this.command),
+      error: changedPhase || changedRound ? null : this.view.error,
+      guessFeedback: changedRound || (changedPhase && !timedRound(next)) ? null : this.view.guessFeedback,
+    });
+    if (load) void this.loadClip(load);
+    this.queuePoll(scope, this.pollInterval());
+  }
+
+  private health(scope: Scope, sequence: number, connectionIssue: boolean): Partial<SongGuessrView> {
+    if (sequence < scope.lastHealth) return {};
+    scope.lastHealth = sequence;
+    return { connectionIssue };
+  }
+
+  private loseMembership(scope: Scope, sequence: number, error: unknown): boolean {
+    if (!isMembershipError(error) || this.scope !== scope || sequence < scope.lastSuccess) return false;
+    this.clearScope();
+    this.updatePlayback({
+      room: null, inviteCode: scope.code, connectionIssue: false,
+      error: error.code === 'not_member' ? null : error.message,
+      guessFeedback: null, busy: false,
+    });
+    return true;
+  }
+
+  private requestFailed(scope: Scope, sequence: number, error: unknown, show: boolean, polling = false): void {
+    if (this.scope !== scope) return;
+    if (isMembershipError(error)) {
+      this.loseMembership(scope, sequence, error);
+      return;
+    }
+    this.publish({
+      ...this.health(scope, sequence, polling || isRequestConnectionIssue(error)),
+      ...(show ? { error: messageOf(error) } : {}),
+    });
+  }
+
+  private async unlockAudio(current: () => boolean, shouldTest: () => boolean): Promise<boolean> {
+    const unlocked = await this.audio.unlock();
+    if (this.life.signal.aborted) return false;
+    if (!current()) {
+      this.updatePlayback();
+      return false;
+    }
+    this.triedAudio = true;
+    this.playbackIssue = null;
+    if (unlocked && shouldTest()) {
+      try {
+        this.audio.testTone();
+      } catch {
+        this.playbackIssue = 'Der Testton konnte nicht abgespielt werden. Aktiviere den Ton erneut.';
+      }
+    }
+    this.updatePlayback();
+    return unlocked && this.audio.enabled && this.playbackIssue === null;
+  }
+
+  private updatePlayback(patch: Partial<SongGuessrView> = {}): void {
+    if (this.life.signal.aborted) return;
+    clearTimeout(this.playbackTimer);
+    const room = patch.room === undefined ? this.view.room : patch.room;
+    const round = timedRound(room);
+    const now = this.now();
+    const receivedAt = this.scope?.roomReceivedAt;
+    // A confirmed playing response anchors a lower bound when the clock has no reliable RTT sample.
+    const serverNow = this.scope?.clock.now(now)
+      ?? (room?.phase === 'playing' && receivedAt !== undefined
+        ? room.serverTime + Math.max(0, now - receivedAt)
+        : null);
+    const clip = this.clip;
+
+    if (!round || !this.audio.enabled) {
+      this.audio.stop();
+    } else if (serverNow !== null && clip?.roundId === round.id && clip.result && !this.playbackIssue) {
+      try {
+        this.audio.play(round.id, clip.result, round.startAt, serverNow);
+      } catch {
+        this.playbackIssue = 'Der Clip konnte nicht abgespielt werden. Aktiviere den Ton erneut.';
+      }
+    }
+
+    const audioDelay = round && this.audio.msUntilPlaying(round.id);
+    const remaining = audioDelay ?? (round && serverNow !== null ? Math.max(0, round.startAt - serverNow) : null);
+    const seconds = remaining === null ? null : countdownSeconds(remaining);
+    if (seconds && remaining !== null) {
+      this.playbackTimer = setTimeout(() => this.updatePlayback(), Math.max(8, remaining - (seconds - 1) * 1_000));
+    }
+
+    const audioEnabled = this.audio.enabled;
+    const meReady = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.ready);
+    const reportIssue = room?.phase === 'preload' && (clip?.report === 'retry' || clip?.report === 'failed');
+    this.publish({
+      ...patch,
+      audioEnabled,
+      audioIssue: this.playbackIssue ?? clip?.issue
+        ?? (reportIssue ? 'Die Clip-Bereitschaft konnte nicht bestätigt werden. Versuche es erneut.' : null)
+        ?? (!audioEnabled && (clip || meReady || this.triedAudio) ? this.audio.issue : null),
+      canGuess: audioDelay === 0,
+      countdownSeconds: room?.phase === 'countdown' || (seconds ?? 0) > 0 ? seconds : null,
+      guessing: !!round && this.pendingGuess?.roundId === round.id,
+    });
+  }
+
+  private newClip(scope: Scope, roundId: string): Clip {
+    const clip: Clip = {
+      scope, roundId, abort: new AbortController(), result: null, issue: null, report: 'none',
+    };
+    this.clip = clip;
+    return clip;
+  }
+
+  private async loadClip(clip: Clip): Promise<void> {
+    const sequence = ++this.sequence;
+    try {
+      const bytes = await this.api.clip(clip.scope.code, clip.roundId, clip.abort.signal);
+      if (this.clip !== clip) return;
+      const buffer = await this.audio.decode(bytes);
+      if (this.clip !== clip) return;
+      clip.result = buffer;
+    } catch (error) {
+      if (this.clip !== clip || this.loseMembership(clip.scope, sequence, error)) return;
+      clip.result = false;
+      clip.issue = error instanceof AudioUnavailable ? error.message
+        : 'Der Clip konnte nicht geladen oder gelesen werden. Versuche es erneut.';
+    }
+    this.updatePlayback();
+    await this.reportClip(clip);
+  }
+
+  private async reportClip(clip: Clip): Promise<void> {
+    if (this.clip !== clip || clip.result === null || clip.report === 'pending') return;
+    clip.report = 'pending';
+    const scope = clip.scope;
+    const sequence = ++this.sequence;
+    try {
+      const reply = await this.api.action(
+        { action: 'clipLoaded', room: scope.code, roundId: clip.roundId, ok: clip.result !== false },
+        clip.abort.signal,
+      );
+      if (this.clip !== clip) return;
+      clip.report = 'done';
+      this.accept(scope, reply, sequence);
+    } catch (error) {
+      if (this.clip !== clip || this.loseMembership(scope, sequence, error)) return;
+      clip.report = isRequestConnectionIssue(error) || isMembershipError(error) ? 'retry' : 'failed';
+      this.updatePlayback(this.health(scope, sequence, isRequestConnectionIssue(error)));
+    }
+  }
+
+  private memberCommand(
+    phase: Phase,
+    prepare: (room: RoomState, current: () => boolean) => MemberAction | null | Promise<MemberAction | null>,
+  ): Promise<void> {
+    const { scope } = this;
+    const room = this.view.room;
+    if (!scope || room?.phase !== phase) return Promise.resolve();
+    return this.runCommand(scope, async current => {
+      const payload = await prepare(room, current);
+      if (!payload || !current()) return;
+      const sequence = ++this.sequence;
+      try {
+        const reply = await this.api.action({ ...payload, room: scope.code }, scope.abort.signal);
+        this.accept(scope, reply, sequence);
+      } catch (error) {
+        if (current()) this.requestFailed(scope, sequence, error, true);
+      }
+    });
+  }
+
+  private async runCommand(scope: Scope, run: (current: () => boolean) => Promise<void>): Promise<void> {
+    if (this.command || this.entry || this.scope !== scope) return;
+    const ticket = {};
+    this.command = ticket;
+    this.publish({ busy: true, error: null });
+    const current = () => this.scope === scope && this.command === ticket;
+    try {
+      await run(current);
+    } finally {
+      if (current()) {
+        this.command = null;
+        this.publish({ busy: false });
+      }
+    }
+  }
+}

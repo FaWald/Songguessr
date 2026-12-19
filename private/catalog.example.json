@@ -1,0 +1,11 @@
+[
+  {
+    "id": "song-001",
+    "title": "Hinter den Fenstern",
+    "artist": "Studio Beispiel",
+    "releaseYear": 2024,
+    "clipFile": "clip-001.mp3",
+    "titleAliases": ["Hinter den Fenstern (Original)"],
+    "artistAliases": ["Beispielstudio"]
+  }
+]

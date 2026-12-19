@@ -1,0 +1,179 @@
+<?php
+
+declare(strict_types=1);
+
+$private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR;
+require_once $private . 'GameError.php';
+require_once $private . 'Catalog.php';
+
+function catalogCheck(bool $ok, string $message): void
+{
+    if (!$ok) {
+        throw new RuntimeException($message);
+    }
+}
+
+function catalogReject(callable $run, string $code, string $detail = ''): void
+{
+    try {
+        $run();
+    } catch (GameError $error) {
+        catalogCheck($error->errorCode === $code && str_contains($error->getMessage(), $detail),
+            "Unexpected game error: {$error->errorCode}: {$error->getMessage()}");
+        return;
+    }
+    throw new RuntimeException("Expected $code.");
+}
+
+$mixed = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
+$text = ['title' => 'text', 'artist' => 'text', 'year' => 'text'];
+$allChoices = array_fill_keys(array_keys($mixed), 'choice');
+$artistChoice = ['title' => 'off', 'artist' => 'choice', 'year' => 'off'];
+catalogCheck(Catalog::rules($mixed) === $mixed, 'Mixed rules should survive validation.');
+foreach ([null, [], ['title' => 'choice'], [...$mixed, 'extra' => 'off'],
+    [...$mixed, 'artist' => 'Text'], array_fill_keys(array_keys($mixed), 'off')] as $bad) {
+    catalogReject(static fn () => Catalog::rules($bad), 'invalid_rules');
+}
+
+$demo = new Catalog($private . 'catalog.demo.json', $private . 'demo-clips');
+$pool = $demo->prepare($mixed);
+catalogCheck(count($pool) >= 12, 'Demo needs at least twelve playable songs.');
+$sample = null;
+foreach ($pool as $round) {
+    catalogCheck(array_keys($round['options']) === ['title'], 'Only a choice category may expose options.');
+    if ($round['song']['title'] === 'Nachtbus') {
+        catalogCheck($sample === null, 'Nachtbus must occur exactly once.');
+        $sample = $round;
+    }
+}
+catalogCheck($sample !== null && $sample['song']['artist'] === 'Neonhafen', 'Missing Nachtbus / Neonhafen.');
+$right = ['title' => $sample['correctOptions']['title'], 'artist' => ' neonhafen '];
+catalogCheck(Catalog::correct($sample, $mixed, $right), 'Mixed choice and folded text must match.');
+catalogCheck(Catalog::correct($sample, $mixed, [...$right, 'artist' => "\u{00A0}NEON\t\u{202F}HAFEN\u{3000}"]),
+    'Artist alias must match Unicode whitespace and case.');
+catalogCheck(!Catalog::correct($sample, $mixed, [...$right, 'artist' => 'andere Band']), 'No partial credit.');
+catalogCheck(!Catalog::correct($sample, $mixed, [...$right, 'title' => 'Nachtbus']), 'Choice labels are not IDs.');
+catalogCheck(!Catalog::correct($sample, $mixed, ['title' => $right['title']]), 'Active answers cannot be absent.');
+catalogCheck(!Catalog::correct($sample, [], []), 'Empty rules cannot win a round.');
+$rightText = ['title' => '  nacht  bus ', 'artist' => 'Neon Hafen', 'year' => (string) $sample['song']['releaseYear']];
+catalogCheck(Catalog::correct($sample, $text, $rightText), 'Configured title and artist aliases should match.');
+foreach ([(int) $rightText['year'], " {$rightText['year']}", "{$rightText['year']}\n", '２０１４', '+2014', '2014.0', '1999'] as $badYear) {
+    catalogCheck(!Catalog::correct($sample, $text, [...$rightText, 'year' => $badYear]),
+        'Years require exactly four matching ASCII digits in a string.');
+}
+
+$samt = array_values(array_filter($demo->prepare($text), static fn (array $r): bool => $r['song']['title'] === 'Straßen aus Samt'))[0];
+catalogCheck($samt['options'] === [] && Catalog::correct($samt, $text, [
+    'title' => " STRASSEN\u{2003}AUS  SAMT ", 'artist' => 'kreidewiese', 'year' => (string) $samt['song']['releaseYear'],
+]), 'Text-only rounds need full Unicode case folding, without choice options.');
+
+$choices = $demo->prepare($allChoices);
+catalogCheck(count($choices) === count($pool), 'A valid catalog pool should not be truncated to the game length.');
+foreach ($choices as $round) {
+    $answers = [];
+    foreach (['title' => $round['song']['title'], 'artist' => $round['song']['artist'],
+        'year' => (string) $round['song']['releaseYear']] as $category => $label) {
+        $labels = array_column($round['options'][$category], 'label', 'id');
+        catalogCheck(count($labels) === 4 && count(array_unique($labels)) === 4, 'Four distinct options are required.');
+        $answers[$category] = $round['correctOptions'][$category];
+        catalogCheck(($labels[$answers[$category]] ?? null) === $label, 'Correct ID does not map to the solution.');
+        if ($category === 'year') {
+            foreach ($labels as $value) {
+                catalogCheck(preg_match('/\A[0-9]{4}\z/', $value) === 1 && abs((int) $value - (int) $label) <= 5,
+                    'Year distractors should be plausible neighbors.');
+            }
+        }
+    }
+    catalogCheck(Catalog::correct($round, $allChoices, $answers), 'All-choice rounds must accept the correct IDs.');
+    $clip = $demo->clip($round['song']['clipFile']);
+    catalogCheck($clip !== null && $clip['mime'] === 'audio/wav' && is_file($clip['path']), 'Demo clip did not resolve.');
+}
+
+$prefix = 'catalog-fixture-' . bin2hex(random_bytes(6)) . '-';
+$name = static fn (string $leaf): string => $prefix . $leaf;
+$path = static fn (string $leaf): string => __DIR__ . DIRECTORY_SEPARATOR . $name($leaf);
+$catalog = new Catalog($path('catalog.json'), __DIR__);
+catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
+$fixtures = [];
+try {
+    $write = static function (string $leaf, string $bytes) use ($path, &$fixtures): void {
+        $file = $path($leaf);
+        $fixtures[$file] = true;
+        catalogCheck(file_put_contents($file, $bytes) === strlen($bytes), "Could not write fixture $file.");
+    };
+    $write('catalog.json', '{"songs":');
+    catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
+
+    $pcm = "WAVEfmt " . pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16) . 'data';
+    $wav = 'RIFF' . pack('V', 40) . $pcm . pack('Vv2', 4, 0, 1024);
+    $mp3Frame = "\xFF\xFB\x90\x64" . str_repeat("\0", 413);
+    $tag = "ID3\x04\0\0\0\0\0\x06" . str_repeat("\0", 6);
+    foreach (['bare' => $wav, 'mpeg' => $tag . $mp3Frame, 'short.mp3' => substr($mp3Frame, 0, 20),
+        'tag.mp3' => $tag, 'truncated.wav' => substr($wav, 0, -2), 'empty.wav' => '',
+        'bad.wav' => 'This is not a clip.'] as $file => $bytes) {
+        $write($file, $bytes);
+    }
+    catalogCheck($catalog->clip($name('bare')) === ['path' => realpath($path('bare')), 'mime' => 'audio/wav'],
+        'Extensionless PCM WAV must resolve to an absolute path.');
+    catalogCheck($catalog->clip($name('mpeg'))['mime'] === 'audio/mpeg', 'MP3 with an ID3 tag should be recognized.');
+    $invalid = array_map($name, ['tag.mp3', 'short.mp3', 'truncated.wav', 'empty.wav', 'bad.wav', 'missing.wav', "bare\0.wav"]);
+    foreach ([...$invalid, $path('bare'), '../php/' . $name('bare'), '..\\php\\' . $name('bare'),
+        'https://example.invalid/clip.wav'] as $file) {
+        catalogCheck($catalog->clip($file) === null, "Accepted an invalid clip name or header: $file");
+    }
+    $outside = $demo->clip($sample['song']['clipFile'])['path'];
+    if (@symlink($outside, $path('escape.wav'))) {
+        $fixtures[$path('escape.wav')] = true;
+        catalogCheck($catalog->clip($name('escape.wav')) === null, 'A symlink may not escape the real clip directory.');
+    }
+
+    // The bridge shares one alias with each of two otherwise compatible distractors.
+    // Ten rounds still have a board, but the bridge itself cannot have four disjoint labels.
+    $artists = [
+        ['Abend Gleis', ['Fahrgast']], ['FAHRGAST', []], ['Abend-Gleis', ['Fahrgast']], ['abendgleis', ['Fahrgast']],
+        ['Kran & Kiesel', ['Schotter']], ['Kran-Kiesel', []],
+        ['Sonnenpunkt', []], ['Sonnen Punkt', []],
+        ['MÖWEN Funk', []], ['möwen-funk', []],
+        ['Brückenlicht', [' KRAN + KIESEL ', "\r\nSonnenpunkt"]],
+    ];
+    $rows = [];
+    foreach ($artists as $i => [$artist, $aliases]) {
+        $file = "track-$i.wav";
+        $write($file, $wav);
+        $rows[] = ['id' => "test-$i", 'title' => "Aufnahme $i", 'artist' => $artist,
+            'releaseYear' => 2000, 'clipFile' => $name($file), 'artistAliases' => $aliases];
+    }
+    $rows[0]['youtubeUrl'] = 'https://www.youtube.com/watch?other=1&v=aBcD_eF-1gH';
+    $rows[1]['youtubeUrl'] = 'https://www.youtube.com.example.invalid/watch?v=aBcD_eF-1gH';
+    $rows[2]['youtubeUrl'] = 'https://youtu.be/aBcD_eF-1gH?si=tracking';
+    $rows[3]['youtubeUrl'] = 'https://www.youtube.com/redirect?q=https://example.invalid/';
+    $write('catalog.json', json_encode($rows, JSON_THROW_ON_ERROR));
+    // Use IDs to inspect several snapshots independent of the shuffled order.
+    $boards = [];
+    foreach ($catalog->prepare($artistChoice) as $round) {
+        $boards[$round['song']['id']] = $round;
+    }
+    catalogCheck(count($boards) === 10 && !isset($boards['test-10']), 'Only songs with a valid board belong in the pool.');
+    $labels = array_column($boards['test-0']['options']['artist'], 'label');
+    catalogCheck(count($labels) === 4 && !in_array('FAHRGAST', $labels, true) && !in_array('Brückenlicht', $labels, true),
+        'Distractors must not overlap any other option through aliases or typography.');
+    catalogCheck($boards['test-0']['song']['youtubeUrl'] === 'https://www.youtube.com/watch?v=aBcD_eF-1gH'
+        && $boards['test-2']['song']['youtubeUrl'] === 'https://youtu.be/aBcD_eF-1gH'
+        && !isset($boards['test-1']['song']['youtubeUrl']) && !isset($boards['test-3']['song']['youtubeUrl']),
+        'Only allowlisted video links should be kept.');
+
+    $rows[9]['clipFile'] = $name('truncated.wav');
+    $write('catalog.json', json_encode($rows, JSON_THROW_ON_ERROR));
+    catalogReject(static fn () => $catalog->prepare($artistChoice), 'catalog_unavailable', 'vier eindeutige');
+    $rows[8]['clipFile'] = $rows[7]['clipFile'];
+    $write('catalog.json', json_encode($rows, JSON_THROW_ON_ERROR));
+    catalogReject(static fn () => $catalog->prepare($artistChoice), 'catalog_unavailable', 'lesbaren WAV- oder MP3-Clip');
+} finally {
+    foreach (array_keys($fixtures) as $file) {
+        if (is_file($file) || is_link($file)) {
+            unlink($file);
+        }
+    }
+}
+
+echo "Catalog unit tests passed.\n";

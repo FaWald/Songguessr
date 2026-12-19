@@ -1,0 +1,137 @@
+[
+  {
+    "id": "demo-001",
+    "title": "Nachtbus",
+    "artist": "Neonhafen",
+    "releaseYear": 2014,
+    "clipFile": "clip-001.wav",
+    "titleAliases": ["Der Nachtbus", "Nacht Bus"],
+    "artistAliases": ["Neon Hafen"]
+  },
+  {
+    "id": "demo-002",
+    "title": "Kreisellicht",
+    "artist": "Lot & Leinen",
+    "releaseYear": 1998,
+    "clipFile": "clip-002.wav",
+    "titleAliases": ["Das Kreisellicht"],
+    "artistAliases": ["Lot und Leinen"]
+  },
+  {
+    "id": "demo-003",
+    "title": "Papiermond",
+    "artist": "Falterkollektiv",
+    "releaseYear": 2007,
+    "clipFile": "clip-003.wav",
+    "titleAliases": ["Papier-Mond"],
+    "artistAliases": ["Das Falterkollektiv"]
+  },
+  {
+    "id": "demo-004",
+    "title": "Glas auf Kies",
+    "artist": "Splittersaat",
+    "releaseYear": 2019,
+    "clipFile": "clip-004.wav",
+    "titleAliases": ["Glas und Kies"],
+    "artistAliases": ["Splitter Saat"]
+  },
+  {
+    "id": "demo-005",
+    "title": "Holzkompass",
+    "artist": "Moosatelier",
+    "releaseYear": 1995,
+    "clipFile": "clip-005.wav",
+    "titleAliases": ["Der Holzkompass"],
+    "artistAliases": ["Moos Atelier"]
+  },
+  {
+    "id": "demo-006",
+    "title": "Möwenfunk",
+    "artist": "Wellenbüro",
+    "releaseYear": 2003,
+    "clipFile": "clip-006.wav",
+    "titleAliases": ["Moewenfunk"],
+    "artistAliases": ["Wellenbuero"]
+  },
+  {
+    "id": "demo-007",
+    "title": "Zimtuhr",
+    "artist": "Taktgärtnerei",
+    "releaseYear": 2017,
+    "clipFile": "clip-007.wav",
+    "titleAliases": ["Die Zimtuhr"],
+    "artistAliases": ["Taktgaertnerei"]
+  },
+  {
+    "id": "demo-008",
+    "title": "Himmelsleiter",
+    "artist": "Tandemwolke",
+    "releaseYear": 2011,
+    "clipFile": "clip-008.wav",
+    "titleAliases": ["Leiter zum Himmel"],
+    "artistAliases": ["Tandem Wolke"]
+  },
+  {
+    "id": "demo-009",
+    "title": "Kurzwellenpost",
+    "artist": "Antennenfuchs",
+    "releaseYear": 2001,
+    "clipFile": "clip-009.wav",
+    "titleAliases": ["Kurzwelle"],
+    "artistAliases": ["Antennen-Fuchs"]
+  },
+  {
+    "id": "demo-010",
+    "title": "Kieselregen",
+    "artist": "Oranger Frost",
+    "releaseYear": 2022,
+    "clipFile": "clip-010.wav",
+    "titleAliases": ["Regen aus Kieseln"],
+    "artistAliases": ["Orange Frost"]
+  },
+  {
+    "id": "demo-011",
+    "title": "Straßen aus Samt",
+    "artist": "Kreidewiese",
+    "releaseYear": 1994,
+    "clipFile": "clip-011.wav",
+    "titleAliases": ["Samtstraßen"],
+    "artistAliases": ["Die Kreidewiese"]
+  },
+  {
+    "id": "demo-012",
+    "title": "Tangentenwind",
+    "artist": "Zirkelchor",
+    "releaseYear": 2016,
+    "clipFile": "clip-012.wav",
+    "titleAliases": ["Wind der Tangenten"],
+    "artistAliases": ["Chor der Zirkel"]
+  },
+  {
+    "id": "demo-013",
+    "title": "Unterwasserglocke",
+    "artist": "Tiefenraster",
+    "releaseYear": 2005,
+    "clipFile": "clip-013.wav",
+    "titleAliases": ["Glocke unter Wasser"],
+    "artistAliases": ["Tiefen Raster"]
+  },
+  {
+    "id": "demo-014",
+    "title": "Ostfenster",
+    "artist": "Mosaikwerft",
+    "releaseYear": 2020,
+    "clipFile": "clip-014.wav",
+    "titleAliases": ["Fenster nach Osten"],
+    "artistAliases": ["Die Mosaikwerft"]
+  },
+  {
+    "id": "demo-015",
+    "title": "Wolken aus Kupfer",
+    "artist": "Drahtgarten",
+    "releaseYear": 2009,
+    "clipFile": "clip-015.wav",
+    "titleAliases": ["Kupferwolken"],
+    "artistAliases": ["Draht Garten"]
+  }
+]

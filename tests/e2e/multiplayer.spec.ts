@@ -1,0 +1,296 @@
+import type { Page, TestInfo } from '@playwright/test';
+import type { RoomResponse } from '../../src/protocol';
+import { currentRound, demoClips, expect, roomURL, scores, songForRound, test } from './game-fixture';
+import type { PlayerBrowser } from './game-fixture';
+import { afterNaturalLoop, audioTrace, firstSound, stopped } from './web-audio';
+
+const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const tip = (page: Page) => page.getByRole('form', { name: 'Dein Tipp' });
+const titles = (page: Page) => tip(page).getByRole('group', { name: 'Songtitel' });
+const artist = (page: Page) => tip(page).getByRole('textbox', { name: 'Interpret / Band' });
+const year = (page: Page) => tip(page).getByRole('textbox', { name: 'Erscheinungsjahr' });
+const wrongTip = (page: Page) => page.getByText('Noch nicht richtig.', { exact: true });
+
+async function clickAction(page: Page, name: string, action: string) {
+  const [response] = await Promise.all([
+    page.waitForResponse(response => {
+      const request = response.request();
+      return request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/api/action.php')
+        && request.postDataJSON()?.action === action;
+    }, { timeout: 10_000 }),
+    button(page, name).click(),
+  ]);
+  expect(response.ok(), `${action}: ${response.status()}`).toBe(true);
+  return await response.json() as RoomResponse;
+}
+
+async function enterRoom(lena: PlayerBrowser, ben: PlayerBrowser) {
+  await lena.page.goto(lena.api.baseURL);
+  await lena.page.getByRole('textbox', { name: 'Spitzname' }).fill('Lena');
+  const { state: created } = await clickAction(lena.page, 'Raum erstellen', 'create');
+  expect(created.hostId).toBe(created.me);
+  const invite = lena.page.getByRole('textbox', { name: 'Einladungslink' });
+  await expect(invite).toHaveValue(roomURL(lena.api.baseURL, created.code));
+  await expect(button(lena.page, 'Spiel starten')).toBeDisabled();
+
+  await ben.page.goto(await invite.inputValue());
+  await expect(ben.page.getByRole('textbox', { name: /^Raumcode/ })).toHaveValue(created.code);
+  await ben.page.getByRole('textbox', { name: 'Spitzname' }).fill('Ben');
+  const { state: joined } = await clickAction(ben.page, 'Beitreten', 'join');
+  expect(joined.code).toBe(created.code);
+  expect(joined.me).not.toBe(created.me);
+  expect(joined.players.map(player => player.nickname)).toEqual(['Lena', 'Ben']);
+  return joined;
+}
+
+async function readyBoth(lena: PlayerBrowser, ben: PlayerBrowser) {
+  const replies = await Promise.all([lena, ben].map(({ page }) =>
+    clickAction(page, 'Ton testen & bereit', 'ready')));
+  for (const { state } of replies) {
+    expect(state.players.find(player => player.id === state.me)?.ready).toBe(true);
+  }
+}
+
+async function duringCountdown(lena: PlayerBrowser, ben: PlayerBrowser, room: string) {
+  await Promise.all([lena.page, ben.page].map(async page => {
+    await expect(page.getByRole('timer', { name: 'Sekunden bis zum Rundenstart' })).toBeVisible();
+    await expect(button(page, 'Tipp abgeben')).toBeHidden();
+  }));
+  const countdown = await lena.api.status(room);
+  expect(countdown.phase).toBe('countdown');
+  const { startAt } = currentRound(countdown);
+  if (startAt === null) throw new Error('The server did not schedule the next clip');
+  return startAt;
+}
+
+async function pickNachtbus(page: Page) {
+  const choice = titles(page).getByRole('radio', { name: /Nachtbus$/ });
+  await choice.click();
+  await expect(choice).toBeChecked();
+}
+
+const submitTip = (page: Page) => clickAction(page, 'Tipp abgeben', 'guess');
+
+async function expectVisibleScores(page: Page, lena: number, ben: number) {
+  const scoreboard = page.getByRole('region', { name: 'Zwischenstand' });
+  for (const [nickname, score] of [['Lena', lena], ['Ben', ben]] as const) {
+    const row = scoreboard.getByRole('listitem').filter({ has: page.getByText(nickname, { exact: true }) });
+    await expect(row.getByText(`${score} Pkt.`, { exact: true })).toBeVisible();
+  }
+}
+
+async function expectReveal(page: Page, title: string, band: string, releaseYear: number, points: number) {
+  const reveal = page.getByRole('region', { name: 'Treffer!' });
+  await expect(reveal).toBeVisible();
+  await expect(reveal).toContainText('Lena gewinnt die Runde.');
+  await expect(reveal.getByText(title, { exact: true })).toBeVisible();
+  await expect(reveal.getByText(band, { exact: true })).toBeVisible();
+  await expect(reveal.getByText(String(releaseYear), { exact: true })).toBeVisible();
+  await expect(reveal).toContainText(points === 1 ? '+1 Punkt' : `+${points} Punkte`);
+  await expectVisibleScores(page, points, 0);
+  await expect(button(page, 'Tipp abgeben')).toBeHidden();
+}
+
+function expectLocalClips(player: PlayerBrowser, room: string, roundIds: string[]) {
+  const getIds = (urls: URL[]) => urls
+    .filter(url => url.searchParams.get('room') === room)
+    .map(url => url.searchParams.get('roundId'));
+  expect(getIds(player.clipRequests), 'One browser clip fetch per round').toEqual(roundIds);
+  expect(getIds(player.clipResponses), 'Each fetch returns local audio').toEqual(roundIds);
+}
+
+async function recordStops(lena: PlayerBrowser, ben: PlayerBrowser, info: TestInfo) {
+  const traces = await Promise.all([stopped(lena.page, 0), stopped(ben.page, 0)]);
+  await info.attach('Web Audio — start, loop, stop and ended in both browsers', {
+    body: JSON.stringify({ Lena: traces[0], Ben: traces[1] }, null, 2), contentType: 'application/json',
+  });
+  return traces.map(trace => trace[0]);
+}
+
+test('the host can free an offline seat and an invite still admits a replacement', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const joined = await enterRoom(lena, ben);
+  const lobby = lena.page.getByRole('region', { name: 'Mitspielende' });
+  const seat = lobby.getByRole('listitem').filter({ hasText: 'Ben' });
+  const release = 'Platz freigeben: Ben';
+  await expect(seat.getByText('Online', { exact: true })).toBeVisible();
+  await expect(button(lena.page, release)).toHaveCount(0);
+
+  await ben.page.close();
+  await expect(button(lena.page, release)).toBeVisible({ timeout: 15_000 });
+  const { state: freed } = await clickAction(lena.page, release, 'removePlayer');
+  expect(freed.players.map(player => player.nickname)).toEqual(['Lena']);
+  await expect(seat).toHaveCount(0);
+
+  const carla = await site.player();
+  await carla.page.goto(roomURL(carla.api.baseURL, joined.code));
+  await carla.page.getByRole('textbox', { name: 'Spitzname' }).fill('Carla');
+  const { state: refilled } = await clickAction(carla.page, 'Beitreten', 'join');
+  expect(refilled.players.map(player => player.nickname)).toEqual(['Lena', 'Carla']);
+  await expect(lobby.getByText('Carla', { exact: true })).toBeVisible();
+});
+
+test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers and scores only once',
+  async ({ site }, info) => {
+    const [lena, ben] = await Promise.all([site.player(), site.player()]);
+    expect(lena.api.csrf).not.toBe(ben.api.csrf);
+
+    const start = await test.step('Create through the UI and identify the real first clip before countdown', async () => {
+      const catalog = await demoClips();
+      expect([...catalog.values()].some(song => song.title === 'Nachtbus' && song.artist === 'Neonhafen')).toBe(true);
+      for (let attempt = 0; attempt < 40; attempt++) {
+        const lobby = await enterRoom(lena, ben);
+        expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
+        const held = site.holdClips(lobby.code);
+        try {
+          await readyBoth(lena, ben);
+          let { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+          const candidates = catalog.size - state.totalRounds + 1;
+          for (let i = 0; i < candidates && state.phase === 'preload'; i++) {
+            const song = await songForRound(ben.api, state);
+            if (song.title === 'Nachtbus') return { state, song };
+            const { id } = currentRound(state);
+            held.discard(id);
+            // Use the ordinary pre-countdown replacement API while the catalog still has spare clips.
+            if (i + 1 < candidates) {
+              ({ state } = await lena.api.action({ action: 'replace', room: lobby.code, roundId: id }));
+            }
+          }
+        } finally {
+          held.release();
+        }
+      }
+      throw new Error('Nachtbus did not occur in the first playable rounds of 40 independent demo rooms');
+    });
+
+    const { code: room } = start.state;
+    const round = currentRound(start.state);
+    const options = round.options.title!;
+    expect(new Set(options.map(({ label }) => label)).size).toBe(4);
+    expect(new Set(options.map(({ id }) => id)).size).toBe(4);
+    const nachtbus = options.find(({ label }) => label === 'Nachtbus')!;
+
+    const scheduled = await duringCountdown(lena, ben, room);
+    await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], scheduled);
+    for (const { page } of [lena, ben]) {
+      await expect(titles(page).getByRole('radio')).toHaveCount(4);
+      await expect(artist(page)).toBeEditable();
+      await expect(year(page)).toHaveCount(0);
+    }
+
+    await test.step('Ben gets private wrong-tip feedback and keeps his fields through a native loop', async () => {
+      await pickNachtbus(ben.page);
+      await artist(ben.page).fill('Eine andere Band');
+      const wrong = await submitTip(ben.page);
+      expect(wrong.guess).toBe('wrong');
+      expect(wrong.state.phase).toBe('playing');
+      expect(scores(wrong.state)).toEqual({ Lena: 0, Ben: 0 });
+      await expect(wrongTip(ben.page)).toBeVisible();
+      await expect(wrongTip(lena.page)).toBeHidden();
+
+      await Promise.all([afterNaturalLoop(lena.page, 0), afterNaturalLoop(ben.page, 0)]);
+      await expect(titles(ben.page).getByRole('radio', { name: /Nachtbus$/ })).toBeChecked();
+      await expect(artist(ben.page)).toHaveValue('Eine andere Band');
+      await Promise.all([expectVisibleScores(lena.page, 0, 0), expectVisibleScores(ben.page, 0, 0)]);
+    });
+
+    await test.step('Lena wins 2:0; a correct late tip and a reload do not replay or rescore', async () => {
+      await pickNachtbus(lena.page);
+      await artist(lena.page).fill(' neonhafen ');
+      const { guess, state: solved } = await submitTip(lena.page);
+      expect(guess).toBe('won');
+      const late = await ben.api.action({
+        action: 'guess', room, roundId: round.id, answers: { title: nachtbus.id, artist: 'Neonhafen' },
+      });
+      expect(late.guess).toBe('closed');
+      expect(late.state.round).toEqual(solved.round);
+      expect(scores(late.state)).toEqual({ Lena: 2, Ben: 0 });
+
+      const [clips] = await Promise.all([
+        recordStops(lena, ben, info),
+        ...[lena, ben].map(({ page }) => expectReveal(page, 'Nachtbus', 'Neonhafen', start.song.releaseYear, 2)),
+      ]);
+      for (const clip of clips) {
+        const elapsed = clip.stops[0].contextTime - clip.start.when;
+        expect(elapsed, 'Nachtbus stops during its second pass').toBeGreaterThan(clip.duration);
+        expect(elapsed, 'Nachtbus stops before another wrap').toBeLessThan(2 * clip.duration);
+      }
+      await ben.page.reload();
+      await expectReveal(ben.page, 'Nachtbus', 'Neonhafen', start.song.releaseYear, 2);
+      await ben.page.waitForResponse(response =>
+        new URL(response.url()).pathname.endsWith('/api/status.php') && response.ok(), { timeout: 6_000 });
+      expect((await ben.api.status(room)).me).toBe(late.state.me);
+      expect(await audioTrace(ben.page)).toEqual([]);
+      for (const player of [lena, ben]) expectLocalClips(player, room, [round.id]);
+    });
+
+    await test.step('Both browsers schedule the second common start', async () => {
+      const { state } = await clickAction(lena.page, 'Nächste Runde', 'advance');
+      const second = currentRound(state);
+      expect(second.number).toBe(2);
+      expect(second.id).not.toBe(round.id);
+      // Reloading loses the tab's prior audio gesture, not Ben's membership or score.
+      await button(ben.page, 'Ton aktivieren').click();
+      const scheduled = await duringCountdown(lena, ben, room);
+      await firstSound([{ page: lena.page, clipIndex: 1 }, { page: ben.page, clipIndex: 0 }], scheduled);
+      await Promise.all([expectVisibleScores(lena.page, 2, 0), expectVisibleScores(ben.page, 2, 0)]);
+      for (const player of [lena, ben]) expectLocalClips(player, room, [round.id, second.id]);
+      const [hostTrace, guestTrace] = await Promise.all([audioTrace(lena.page), audioTrace(ben.page)]);
+      expect(hostTrace).toHaveLength(2);
+      expect(guestTrace).toHaveLength(1);
+      await info.attach('Web Audio — second common start', {
+        body: JSON.stringify({ serverStartAt: scheduled, Lena: hostTrace[1], Ben: guestTrace[0] }, null, 2),
+        contentType: 'application/json',
+      });
+    });
+  });
+
+test('Pure year mode keeps the same audio and editable year after multiple incorrect years',
+  async ({ site }, info) => {
+    const [lena, ben] = await Promise.all([site.player(), site.player()]);
+    const lobby = await enterRoom(lena, ben);
+    const rule = (category: string, mode: string) => lena.page.getByRole('group', { name: category, exact: true })
+      .getByRole('radio', { name: mode, exact: true });
+    for (const [category, mode] of [['Erscheinungsjahr', 'Eingabe'], ['Songtitel', 'Aus'], ['Interpret / Band', 'Aus']]) {
+      await rule(category, mode).click();
+      await expect(rule(category, mode)).toBeChecked();
+    }
+    await rule('Erscheinungsjahr', 'Aus').click();
+    await expect(lena.page.getByText('Mindestens eine Kategorie muss aktiv bleiben.', { exact: true })).toBeVisible();
+    await expect(rule('Erscheinungsjahr', 'Eingabe')).toBeChecked();
+
+    await readyBoth(lena, ben);
+    const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+    expect(state.rules).toEqual({ title: 'off', artist: 'off', year: 'text' });
+    const song = await songForRound(ben.api, state);
+    const scheduled = await duringCountdown(lena, ben, lobby.code);
+    await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], scheduled);
+    for (const { page } of [lena, ben]) {
+      await expect(tip(page).getByRole('radio')).toHaveCount(0);
+      await expect(tip(page).getByRole('textbox')).toHaveCount(1);
+      await expect(year(page)).toBeEditable();
+      await expect(year(page)).toHaveAttribute('inputmode', 'numeric');
+    }
+    const wrongYears = [1997, 1998, 1999].filter(value => value !== song.releaseYear).slice(0, 2);
+    for (const value of wrongYears) {
+      await year(ben.page).fill(String(value));
+      const wrong = await submitTip(ben.page);
+      expect(wrong.guess).toBe('wrong');
+      expect(wrong.state.phase).toBe('playing');
+      expect(scores(wrong.state)).toEqual({ Lena: 0, Ben: 0 });
+      await expect(wrongTip(ben.page)).toBeVisible();
+    }
+    await Promise.all([afterNaturalLoop(lena.page, 0), afterNaturalLoop(ben.page, 0)]);
+    await expect(year(ben.page)).toHaveValue(String(wrongYears[1]));
+    await expect(wrongTip(lena.page)).toBeHidden();
+    await expect(button(ben.page, 'Tipp abgeben')).toBeEnabled();
+    await Promise.all([expectVisibleScores(lena.page, 0, 0), expectVisibleScores(ben.page, 0, 0)]);
+
+    await year(lena.page).fill(String(song.releaseYear));
+    expect((await submitTip(lena.page)).guess).toBe('won');
+    await Promise.all([
+      recordStops(lena, ben, info),
+      ...[lena, ben].map(({ page }) => expectReveal(page, song.title, song.artist, song.releaseYear, 1)),
+    ]);
+    for (const player of [lena, ben]) expectLocalClips(player, lobby.code, [currentRound(state).id]);
+  });

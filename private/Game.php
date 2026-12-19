@@ -1,0 +1,669 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'GameError.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'Catalog.php';
+
+final class Game
+{
+    private const DEFAULT_RULES = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
+    private const CATEGORIES = ['title', 'artist', 'year'];
+    private const TOTAL_ROUNDS = 10;
+    private const MAX_PLAYERS = 6;
+    private const ONLINE_MS = 10_000;
+    private const HOST_GRACE_MS = 25_000;
+    private const START_DELAY_MS = 3_500;
+    private const HEARTBEAT_MS = 750;
+    private const ACTIVITY_MS = 60_000;
+    private const EXPIRY_MS = 86_400_000;
+    private const ROOM_COLUMNS = 'code, phase, revision, host_id, rules_json, round_id, round_number,
+        round_json, start_at, ended_at, winner_id, award, notice, active_at';
+
+    private readonly Catalog $catalog;
+
+    public function __construct(private readonly PDO $db, array $config)
+    {
+        $this->catalog = new Catalog($config['catalogFile'], $config['clipDir']);
+    }
+
+    public function action(string $identity, array $payload): array
+    {
+        $action = $payload['action'] ?? null;
+        if ($action === 'create') {
+            return $this->create(self::sessionKey($identity), self::nickname($payload['nickname'] ?? null));
+        }
+        if (!in_array($action, ['join', 'rules', 'ready', 'removePlayer', 'start', 'clipLoaded',
+            'replace', 'guess', 'advance', 'rematch'], true)) {
+            throw new GameError(400, 'invalid_action', 'Unbekannte Spielaktion.');
+        }
+
+        return $this->roomRequest($identity, self::code($payload['room'] ?? null), $payload);
+    }
+
+    public function status(string $identity, string $code): array
+    {
+        return $this->roomRequest($identity, self::code($code), []);
+    }
+
+    public function clip(string $identity, string $code, string $roundId): array
+    {
+        $room = $this->query(
+            'SELECT r.phase, r.round_id, r.round_json, p.id AS member_id
+             FROM sg_rooms r LEFT JOIN sg_players p ON p.room_code = r.code AND p.session_key = ?
+             WHERE r.code = ?',
+            [self::sessionKey($identity), self::code($code)]
+        )->fetch(PDO::FETCH_ASSOC);
+        if ($room === false) {
+            throw self::roomNotFound();
+        }
+        if ($room['member_id'] === null) {
+            throw self::notMember();
+        }
+        if ($room['round_id'] === $roundId && in_array($room['phase'], ['preload', 'countdown', 'playing'], true)) {
+            $round = self::decode($room['round_json']);
+            $clip = $this->catalog->clip($round['song']['clipFile']);
+            if ($clip !== null) {
+                return $clip;
+            }
+        }
+        throw new GameError(404, 'clip_not_found', 'Für diese Runde ist kein Tonclip verfügbar.');
+    }
+
+    private function create(string $sessionKey, string $nickname): array
+    {
+        for ($attempt = 0; $attempt < 8; $attempt++) {
+            $now = self::now();
+            $host = self::newPlayer($sessionKey, $nickname, 0, $now);
+            $room = [
+                'code' => self::newCode(), 'phase' => 'lobby', 'revision' => 1,
+                'host_id' => $host['id'], 'rules_json' => self::encode(self::DEFAULT_RULES),
+                'round_id' => null, 'active_at' => $now, 'notice' => null,
+            ];
+            $reply = $this->transaction(function () use ($room, $host): ?array {
+                try {
+                    $this->query(
+                        'INSERT INTO sg_rooms (code, host_id, rules_json, active_at) VALUES (?, ?, ?, ?)',
+                        [$room['code'], $room['host_id'], $room['rules_json'], $room['active_at']]
+                    );
+                } catch (PDOException $error) {
+                    if ((int) ($error->errorInfo[1] ?? 0) === 1062) {
+                        return null; // Another room already has this random code.
+                    }
+                    throw $error;
+                }
+                $this->insertPlayer($room['code'], $host);
+                return ['state' => $this->state($room, [$host['id'] => $host], $host['id'])];
+            });
+            if ($reply !== null) {
+                $this->collectExpiredRooms();
+                return $reply;
+            }
+        }
+        throw new GameError(503, 'room_create_failed', 'Der Raum konnte nicht erstellt werden. Bitte versuche es erneut.');
+    }
+
+    private function roomRequest(string $identity, string $code, array $payload): array
+    {
+        $sessionKey = self::sessionKey($identity);
+        [$reply, $cleanupDue] = $this->transaction(function () use ($code, $sessionKey, $payload): array {
+            // Every non-creation write for a room follows this lock, including heartbeat ticks.
+            $room = $this->query(
+                'SELECT ' . self::ROOM_COLUMNS . ' FROM sg_rooms WHERE code = ? FOR UPDATE',
+                [$code]
+            )->fetch(PDO::FETCH_ASSOC);
+            if ($room === false) {
+                throw self::roomNotFound();
+            }
+            $beforeRoom = $room;
+            $now = self::now();
+            $action = $payload['action'] ?? null;
+            $players = [];
+            $me = null;
+            foreach ($this->query(
+                'SELECT id, session_key, nickname, nickname_key, seat, is_ready, score, clip_status, last_seen_at
+                 FROM sg_players WHERE room_code = ? ORDER BY seat',
+                [$code]
+            )->fetchAll(PDO::FETCH_ASSOC) as $player) {
+                $id = $player['id'];
+                $player['is_ready'] = (int) $player['is_ready'];
+                $player['score'] = (int) $player['score'];
+                $player['last_seen_at'] = (int) $player['last_seen_at'];
+                $players[$id] = $player;
+                if ($player['session_key'] === $sessionKey) {
+                    $me = $id;
+                }
+            }
+            $beforePlayers = $players;
+            if ($me === null) {
+                if ($action !== 'join') {
+                    throw self::notMember();
+                }
+                $this->expectPhase($room, 'lobby');
+                if (count($players) >= self::MAX_PLAYERS) {
+                    throw new GameError(409, 'room_full', 'In diesem Raum sind bereits sechs Personen.');
+                }
+                $seat = min(array_diff(range(0, self::MAX_PLAYERS - 1), array_column($players, 'seat')));
+                $player = self::newPlayer($sessionKey, self::nickname($payload['nickname'] ?? null), $seat, $now);
+                foreach ($players as $existing) {
+                    if ($existing['nickname_key'] === $player['nickname_key']) {
+                        throw new GameError(409, 'nickname_taken', 'Dieser Spitzname ist im Raum schon vergeben.');
+                    }
+                }
+                $me = $player['id'];
+                $players[$me] = $player;
+                uasort($players, static fn(array $a, array $b): int => $a['seat'] <=> $b['seat']);
+            }
+
+            if ($action === 'guess' && !self::matchesRound($room, $payload)) {
+                // A delayed tip must not even tick the new round.
+                return [['state' => $this->state($room, $players, $me), 'guess' => 'closed'], false];
+            }
+
+            // Presence is time-derived. Repeated polls do not constitute a new revision.
+            if ($now - $players[$me]['last_seen_at'] >= self::HEARTBEAT_MS) {
+                $players[$me]['last_seen_at'] = $now;
+            }
+            $this->electHost($room, $players, $now);
+            if ($room['phase'] === 'countdown' && $now >= (int) $room['start_at']) {
+                $room['phase'] = 'playing';
+            }
+
+            $guess = $this->applyAction($room, $players, $me, $payload, $now);
+            if ($room['phase'] === 'preload') {
+                $online = self::onlinePlayers($players, $now);
+                if ($online !== [] && array_diff(array_column($online, 'clip_status'), ['ready']) === []) {
+                    $room['phase'] = 'countdown';
+                    $room['start_at'] = self::now() + self::START_DELAY_MS;
+                }
+            }
+
+            $playerChanged = $this->savePlayers($code, $beforePlayers, $players);
+            $visibleChange = $playerChanged || $room !== $beforeRoom;
+            $cleanupDue = $now - (int) $room['active_at'] >= self::ACTIVITY_MS;
+            if ($cleanupDue) {
+                $room['active_at'] = $now;
+            }
+            if ($visibleChange) {
+                $room['revision'] = (int) $room['revision'] + 1;
+                $this->saveRoom($room);
+            } elseif ($cleanupDue) {
+                $this->query('UPDATE sg_rooms SET active_at = ? WHERE code = ?', [$now, $code]);
+            }
+            $reply = ['state' => $this->state($room, $players, $me)];
+            if ($guess !== null) {
+                $reply['guess'] = $guess;
+            }
+            // Avoid adding housekeeping latency to clip scheduling or the guessing loop.
+            return [$reply, $cleanupDue && in_array($room['phase'], ['lobby', 'finale'], true)];
+        });
+
+        if ($cleanupDue) {
+            $this->collectExpiredRooms();
+        }
+        return $reply;
+    }
+
+    private function applyAction(array &$room, array &$players, string $me, array $payload, int $now): ?string
+    {
+        switch ($payload['action'] ?? null) {
+            case 'rules':
+                $this->expectHost($room, $me);
+                $this->expectPhase($room, 'lobby');
+                $rules = Catalog::rules($payload['rules'] ?? null);
+                $room['rules_json'] = self::encode([
+                    'title' => $rules['title'], 'artist' => $rules['artist'], 'year' => $rules['year'],
+                ]);
+                break;
+
+            case 'ready':
+                $this->expectPhase($room, 'lobby');
+                $players[$me]['is_ready'] = (int) self::boolean($payload, 'ready');
+                break;
+
+            case 'removePlayer':
+                $this->expectHost($room, $me);
+                $this->expectPhase($room, 'lobby');
+                $target = $payload['playerId'] ?? null;
+                if (!is_string($target) || !isset($players[$target])) {
+                    throw new GameError(404, 'player_not_found', 'Diese Person ist nicht mehr im Raum.');
+                }
+                if ($target === $me || self::isOnline($players[$target], $now)) {
+                    throw new GameError(409, 'player_online', 'Der Platz einer verbundenen Person kann nicht freigegeben werden.');
+                }
+                unset($players[$target]);
+                break;
+
+            case 'start':
+                $this->expectHost($room, $me);
+                $this->expectPhase($room, 'lobby');
+                $online = self::onlinePlayers($players, $now);
+                if (count($online) < 2 || in_array(0, array_column($online, 'is_ready'), true)) {
+                    throw new GameError(409, 'players_not_ready', 'Mindestens zwei Personen müssen online und alle verbundenen Personen bereit sein.');
+                }
+                $pool = $this->catalog->prepare(self::decode($room['rules_json']));
+                $this->preload($room, $players, $pool, 1);
+                break;
+
+            case 'clipLoaded':
+                $this->expectRound($room, $payload);
+                $ok = self::boolean($payload, 'ok');
+                // Late preload acknowledgements must not affect a scheduled or completed round.
+                if ($room['phase'] === 'preload') {
+                    $players[$me]['clip_status'] = $ok ? 'ready' : 'error';
+                }
+                break;
+
+            case 'replace':
+                $this->expectHost($room, $me);
+                $this->expectRound($room, $payload);
+                $this->expectPhase($room, 'preload');
+                $this->preload($room, $players, $this->pool($room['code']), (int) $room['round_number']);
+                break;
+
+            case 'guess':
+                if ($room['phase'] !== 'playing') {
+                    return 'closed';
+                }
+                $rules = self::decode($room['rules_json']);
+                $answers = self::answers($payload['answers'] ?? null);
+                if ($answers === null || !Catalog::correct(self::decode($room['round_json']), $rules, $answers)) {
+                    return 'wrong';
+                }
+                $points = count(array_filter($rules, static fn(string $mode): bool => $mode !== 'off'));
+                $room['phase'] = 'reveal';
+                $room['winner_id'] = $me;
+                $room['award'] = $points;
+                $room['ended_at'] = $now;
+                $players[$me]['score'] += $points;
+                return 'won';
+
+            case 'advance':
+                $this->expectHost($room, $me);
+                $this->expectRound($room, $payload);
+                $this->expectPhase($room, 'reveal');
+                $next = (int) $room['round_number'] + 1;
+                if ($next > self::TOTAL_ROUNDS) {
+                    $this->finish($room, $players, 'finale', $next - 1);
+                } else {
+                    $this->preload($room, $players, $this->pool($room['code']), $next);
+                }
+                break;
+
+            case 'rematch':
+                $this->expectHost($room, $me);
+                $this->expectPhase($room, 'finale');
+                $this->finish($room, $players, 'lobby');
+                foreach ($players as &$player) {
+                    $player['score'] = 0;
+                    $player['is_ready'] = 0;
+                }
+                unset($player);
+                break;
+        }
+        return null;
+    }
+
+    private function preload(array &$room, array &$players, array $pool, int $number): void
+    {
+        foreach ($pool as $index => $round) {
+            if ($this->catalog->clip($round['song']['clipFile']) === null) {
+                continue;
+            }
+            $remaining = array_slice($pool, $index + 1);
+            $totalRounds = min(self::TOTAL_ROUNDS, $number + count($remaining));
+            $round['totalRounds'] = $totalRounds;
+            $this->query('UPDATE sg_rooms SET pool_json = ? WHERE code = ?', [
+                self::encode($remaining), $room['code'],
+            ]);
+            $this->clearRound($room, $players, 'preload', self::shortenedNotice($totalRounds));
+            $room['round_number'] = $number;
+            $room['round_id'] = self::opaqueId();
+            $room['round_json'] = self::encode($round);
+            return;
+        }
+        $this->finish($room, $players, 'finale', $number - 1);
+    }
+
+    private function pool(string $code): array
+    {
+        return self::decode($this->query('SELECT pool_json FROM sg_rooms WHERE code = ?', [$code])->fetchColumn());
+    }
+
+    private function finish(array &$room, array &$players, string $phase, int $roundsPlayed = 0): void
+    {
+        $this->query('UPDATE sg_rooms SET pool_json = NULL WHERE code = ?', [$room['code']]);
+        $this->clearRound($room, $players, $phase, $phase === 'finale' ? self::shortenedNotice($roundsPlayed) : null);
+        $room['round_number'] = $roundsPlayed;
+    }
+
+    private static function shortenedNotice(int $rounds): ?string
+    {
+        if ($rounds >= self::TOTAL_ROUNDS) {
+            return null;
+        }
+        if ($rounds === 0) {
+            return 'Es ist kein spielbarer Tonclip mehr verfügbar. Die Partie wurde ohne Wertung beendet.';
+        }
+        $length = $rounds === 1 ? 'eine Runde' : "{$rounds} Runden";
+        return "Nicht genug spielbare Tonclips: Die Partie ist auf {$length} verkürzt.";
+    }
+
+    private function clearRound(array &$room, array &$players, string $phase, ?string $notice): void
+    {
+        $room['phase'] = $phase;
+        $room['round_number'] = 0;
+        $room['award'] = 0;
+        $room['notice'] = $notice;
+        foreach (['round_id', 'round_json', 'start_at', 'ended_at', 'winner_id'] as $field) {
+            $room[$field] = null;
+        }
+        foreach ($players as &$player) {
+            $player['clip_status'] = 'waiting';
+        }
+        unset($player);
+    }
+
+    private function state(array $room, array $players, string $me): array
+    {
+        $now = self::now();
+        $rules = self::decode($room['rules_json']);
+        $round = null;
+        $totalRounds = $room['phase'] === 'finale' ? (int) $room['round_number'] : self::TOTAL_ROUNDS;
+        if ($room['round_id'] !== null) {
+            $snapshot = self::decode($room['round_json']);
+            $totalRounds = $snapshot['totalRounds'] ?? self::TOTAL_ROUNDS;
+            $options = [];
+            foreach (self::CATEGORIES as $category) {
+                if ($rules[$category] === 'choice') {
+                    $options[$category] = array_map(
+                        static fn(array $option): array => ['id' => $option['id'], 'label' => $option['label']],
+                        $snapshot['options'][$category]
+                    );
+                }
+            }
+            $reveal = null;
+            if ($room['phase'] === 'reveal') {
+                $song = $snapshot['song'];
+                $winner = $players[$room['winner_id']];
+                $reveal = [
+                    'winnerId' => $winner['id'], 'winnerNickname' => $winner['nickname'],
+                    'points' => (int) $room['award'], 'title' => $song['title'],
+                    'artist' => $song['artist'], 'releaseYear' => (int) $song['releaseYear'],
+                ];
+                if (isset($song['youtubeUrl'])) {
+                    $reveal['youtubeUrl'] = $song['youtubeUrl'];
+                }
+            }
+            $round = [
+                'id' => $room['round_id'], 'number' => (int) $room['round_number'],
+                'startAt' => $room['start_at'] === null ? null : (int) $room['start_at'],
+                'options' => (object) $options, 'reveal' => $reveal,
+            ];
+        }
+
+        return [
+            'code' => $room['code'], 'phase' => $room['phase'], 'revision' => (int) $room['revision'],
+            'serverTime' => $now, 'me' => $me, 'hostId' => $room['host_id'], 'rules' => $rules,
+            'players' => array_values(array_map(static fn(array $player): array => [
+                'id' => $player['id'], 'nickname' => $player['nickname'], 'ready' => (bool) $player['is_ready'],
+                'online' => self::isOnline($player, $now), 'score' => $player['score'],
+                'clipStatus' => $player['clip_status'],
+            ], $players)),
+            'round' => $round, 'totalRounds' => $totalRounds, 'notice' => $room['notice'],
+        ];
+    }
+
+    private function electHost(array &$room, array $players, int $now): void
+    {
+        if ($now - $players[$room['host_id']]['last_seen_at'] < self::HOST_GRACE_MS) {
+            return;
+        }
+        foreach ($players as $player) {
+            if (self::isOnline($player, $now)) {
+                $room['host_id'] = $player['id']; // Seat order breaks ties.
+                return;
+            }
+        }
+    }
+
+    private static function isOnline(array $player, int $now): bool
+    {
+        return $now - $player['last_seen_at'] <= self::ONLINE_MS;
+    }
+
+    private static function onlinePlayers(array $players, int $now): array
+    {
+        return array_filter($players, static fn(array $player): bool => self::isOnline($player, $now));
+    }
+
+    private static function newPlayer(string $sessionKey, string $nickname, int $seat, int $now): array
+    {
+        return [
+            'id' => self::opaqueId(), 'session_key' => $sessionKey, 'nickname' => $nickname,
+            'nickname_key' => hash('sha256', mb_convert_case($nickname, MB_CASE_FOLD, 'UTF-8')),
+            'seat' => $seat, 'is_ready' => 0, 'score' => 0, 'clip_status' => 'waiting', 'last_seen_at' => $now,
+        ];
+    }
+
+    private function insertPlayer(string $code, array $player): void
+    {
+        $this->query(
+            'INSERT INTO sg_players (room_code, id, session_key, nickname, nickname_key, seat, last_seen_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)',
+            [$code, $player['id'], $player['session_key'], $player['nickname'], $player['nickname_key'],
+                $player['seat'], $player['last_seen_at']]
+        );
+    }
+
+    private function savePlayers(string $code, array $before, array $players): bool
+    {
+        $visibleChange = false;
+        foreach (array_diff_key($before, $players) as $id => $removed) {
+            $this->query('DELETE FROM sg_players WHERE room_code = ? AND id = ?', [$code, $id]);
+            $visibleChange = true;
+        }
+        foreach ($players as $id => $player) {
+            if (!isset($before[$id])) {
+                $this->insertPlayer($code, $player);
+                $visibleChange = true;
+            } elseif ($before[$id] !== $player) {
+                $this->query(
+                    'UPDATE sg_players SET is_ready = ?, score = ?, clip_status = ?, last_seen_at = ?
+                     WHERE room_code = ? AND id = ?',
+                    [$player['is_ready'], $player['score'], $player['clip_status'], $player['last_seen_at'], $code, $id]
+                );
+                $visibleChange = $visibleChange || $before[$id]['is_ready'] !== $player['is_ready']
+                    || $before[$id]['score'] !== $player['score'] || $before[$id]['clip_status'] !== $player['clip_status'];
+            }
+        }
+        return $visibleChange;
+    }
+
+    private function saveRoom(array $room): void
+    {
+        $this->query(
+            'UPDATE sg_rooms SET phase = ?, revision = ?, host_id = ?, rules_json = ?, round_id = ?,
+             round_number = ?, round_json = ?, start_at = ?, ended_at = ?, winner_id = ?, award = ?,
+             notice = ?, active_at = ? WHERE code = ?',
+            [$room['phase'], $room['revision'], $room['host_id'], $room['rules_json'], $room['round_id'],
+                $room['round_number'], $room['round_json'], $room['start_at'], $room['ended_at'],
+                $room['winner_id'], $room['award'], $room['notice'], $room['active_at'], $room['code']]
+        );
+    }
+
+    private function collectExpiredRooms(): void
+    {
+        $now = self::now();
+        try {
+            $next = $this->query('SELECT next_cleanup_at FROM sg_maintenance WHERE id = 1')->fetchColumn();
+            if ($next === false || (int) $next > $now) {
+                return;
+            }
+            $timeout = (int) $this->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
+            $this->query('SET SESSION innodb_lock_wait_timeout = 1');
+            try {
+                $claim = $this->query(
+                    'UPDATE sg_maintenance SET next_cleanup_at = ? WHERE id = 1 AND next_cleanup_at <= ?',
+                    [$now + self::ACTIVITY_MS, $now]
+                );
+                if ($claim->rowCount() !== 1) {
+                    return;
+                }
+                $cutoff = $now - self::EXPIRY_MS;
+                $codes = $this->query(
+                    'SELECT code FROM sg_rooms WHERE active_at < ? ORDER BY active_at LIMIT 8',
+                    [$cutoff]
+                )->fetchAll(PDO::FETCH_COLUMN);
+                // Recheck the timestamp in case a player just returned.
+                foreach ($codes as $code) {
+                    $this->query('DELETE FROM sg_rooms WHERE code = ? AND active_at < ?', [$code, $cutoff]);
+                }
+            } finally {
+                // PDO's execute(array) binds strings, but MariaDB requires an integer here.
+                $this->db->exec('SET SESSION innodb_lock_wait_timeout = ' . $timeout);
+            }
+        } catch (PDOException) {
+            // Best-effort housekeeping cannot invalidate a committed game response.
+        }
+    }
+
+    private function transaction(callable $work): ?array
+    {
+        $this->db->beginTransaction();
+        try {
+            $result = $work();
+            $this->db->commit();
+            return $result;
+        } catch (Throwable $error) {
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $error;
+        }
+    }
+
+    private function query(string $sql, array $params = []): PDOStatement
+    {
+        $stmt = $this->db->prepare($sql);
+        $stmt->execute($params);
+        return $stmt;
+    }
+
+    private function expectHost(array $room, string $me): void
+    {
+        if ($room['host_id'] !== $me) {
+            throw new GameError(403, 'host_only', 'Nur die Raumleitung kann das tun.');
+        }
+    }
+
+    private function expectPhase(array $room, string $phase): void
+    {
+        if ($room['phase'] !== $phase) {
+            throw new GameError(409, 'invalid_phase', 'Das ist in der aktuellen Spielphase nicht möglich.');
+        }
+    }
+
+    private static function matchesRound(array $room, array $payload): bool
+    {
+        return $room['round_id'] !== null && $room['round_id'] === ($payload['roundId'] ?? null);
+    }
+
+    private function expectRound(array $room, array $payload): void
+    {
+        if (!self::matchesRound($room, $payload)) {
+            throw new GameError(409, 'stale_round', 'Diese Runde ist nicht mehr aktuell.');
+        }
+    }
+
+    private static function boolean(array $payload, string $key): bool
+    {
+        if (!is_bool($payload[$key] ?? null)) {
+            throw new GameError(400, 'invalid_payload', 'Die Spielaktion enthält ungültige Daten.');
+        }
+        return $payload[$key];
+    }
+
+    private static function answers(mixed $input): ?array
+    {
+        if ($input instanceof stdClass) {
+            $input = get_object_vars($input);
+        }
+        if (!is_array($input) || array_is_list($input)) {
+            return null;
+        }
+        foreach ($input as $answer) {
+            if (!is_string($answer)) {
+                return null;
+            }
+        }
+        return $input;
+    }
+
+    private static function nickname(mixed $input): string
+    {
+        $nickname = is_string($input) && strlen($input) <= 256
+            ? trim(preg_replace('/[\p{Z}\s]+/u', ' ', $input) ?? '')
+            : '';
+        if ($nickname === '' || mb_strlen($nickname, 'UTF-8') > 24 || preg_match('/[\p{Cc}\p{Cf}]/u', $nickname)) {
+            throw new GameError(400, 'invalid_nickname', 'Gib einen Spitznamen mit 1 bis 24 Zeichen ein.');
+        }
+        return $nickname;
+    }
+
+    private static function sessionKey(string $identity): string
+    {
+        if (!preg_match('/\A[0-9a-f]{1,128}\z/i', $identity)) {
+            throw self::notMember();
+        }
+        return hash('sha256', $identity);
+    }
+
+    private static function code(mixed $input): string
+    {
+        $code = is_string($input) ? strtoupper(trim($input)) : '';
+        if (!preg_match('/\A[A-Z0-9]{6}\z/', $code)) {
+            throw self::roomNotFound();
+        }
+        return $code;
+    }
+
+    private static function roomNotFound(): GameError
+    {
+        return new GameError(404, 'room_not_found', 'Dieser Raum wurde nicht gefunden.');
+    }
+
+    private static function notMember(): GameError
+    {
+        return new GameError(403, 'not_member', 'Du bist kein Mitglied dieses Raums.');
+    }
+
+    private static function newCode(): string
+    {
+        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        $code = '';
+        for ($i = 0; $i < 6; $i++) {
+            $code .= $alphabet[random_int(0, strlen($alphabet) - 1)];
+        }
+        return $code;
+    }
+
+    private static function opaqueId(): string
+    {
+        return bin2hex(random_bytes(16));
+    }
+
+    private static function now(): int
+    {
+        return (int) floor(microtime(true) * 1000);
+    }
+
+    private static function encode(array $value): string
+    {
+        return json_encode($value, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    }
+
+    private static function decode(string $value): array
+    {
+        return json_decode($value, true, 512, JSON_THROW_ON_ERROR);
+    }
+}

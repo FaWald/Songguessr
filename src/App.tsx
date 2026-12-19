@@ -1,0 +1,819 @@
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import type { Answers, Category, Player, Reveal, RoomState, RuleMode, Rules } from './protocol';
+import { useSongGuessr } from './useSongGuessr';
+
+type Controller = ReturnType<typeof useSongGuessr>;
+
+const CATEGORIES: Category[] = ['title', 'artist', 'year'];
+const CATEGORY_LABELS = {
+  title: 'Songtitel',
+  artist: 'Interpret / Band',
+  year: 'Erscheinungsjahr',
+};
+const RULE_MODES: RuleMode[] = ['off', 'choice', 'text'];
+const RULE_LABELS = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
+const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
+const PHASE_LABELS = {
+  lobby: 'Lobby',
+  preload: 'Vorladen',
+  countdown: 'Countdown',
+  playing: 'Hören & raten',
+  reveal: 'Auflösung',
+  finale: 'Finale',
+};
+
+const iconPaths = {
+  wave: <path d="M4 10v4m4-8v12m4-16v20m4-16v12m4-8v4" />,
+  arrow: <path d="M4 12h15m-6-6 6 6-6 6" />,
+  link: <path d="m10 13 4-4m-5 6-1.5 1.5a3.5 3.5 0 0 1-5-5L7 7a3.5 3.5 0 0 1 5 0m3 2 1.5-1.5a3.5 3.5 0 0 1 5 5L17 17a3.5 3.5 0 0 1-5 0" />,
+  people: <><circle cx="9" cy="8" r="3" /><path d="M3 20v-1a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v1M16 5a3 3 0 0 1 0 6m5 9v-1a4 4 0 0 0-3-3.9" /></>,
+  lock: <><rect x="5" y="11" width="14" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4m-4 4v2" /></>,
+  headphones: <path d="M3 14v-2a9 9 0 1 1 18 0v2M3 14a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zm13 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2z" />,
+  volume: <path d="M3 9v6h4l5 4V5L7 9zm13 .5a3.5 3.5 0 0 1 0 5m2.8-8a7.5 7.5 0 0 1 0 11" />,
+  check: <path d="m5 12 4 4L19 6" />,
+  note: <><path d="M10 17V5l10-2v12M10 9l10-2" /><ellipse cx="7" cy="17" rx="3" ry="2" /><ellipse cx="17" cy="15" rx="3" ry="2" /></>,
+  trophy: <><path d="M8 4h8v6a4 4 0 1 1-8 0zm0 2H4v2a4 4 0 0 0 4 4m8-6h4v2a4 4 0 0 1-4 4m-4 2v5m-4 1h8" /></>,
+  external: <path d="M13 5h6v6m0-6-8 8m5 0v5H6V8h5" />,
+  alert: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5m0 4h.01" /></>,
+  repeat: <path d="m16 3 4 4-4 4m4-4H7a3 3 0 0 0-3 3m4 11-4-4 4-4m-4 4h13a3 3 0 0 0 3-3" />,
+  sparkle: <path d="M12 2c1 6 4 9 10 10-6 1-9 4-10 10-1-6-4-9-10-10 6-1 9-4 10-10Z" />,
+};
+
+function Icon({ name, size = 20 }: { name: keyof typeof iconPaths; size?: number }) {
+  return (
+    <svg
+      aria-hidden="true"
+      focusable="false"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {iconPaths[name]}
+    </svg>
+  );
+}
+
+function RecordArt() {
+  return (
+    <div className="record-art" aria-hidden="true">
+      <span className="sleeve-label">SONGGUESSR<br />PLATTENCLUB</span>
+      <div className="record">
+        <div className="record-label"><Icon name="wave" size={38} /></div>
+      </div>
+      <span className="sleeve-spark"><Icon name="sparkle" size={30} /></span>
+      <span className="sleeve-number">SG / 001</span>
+    </div>
+  );
+}
+
+function Message({ text, warning = false }: { text: string; warning?: boolean }) {
+  return (
+    <div className={`message${warning ? ' message--warning' : ''}`} role={warning ? 'alert' : 'status'}>
+      <Icon name="alert" />
+      <span>{text}</span>
+    </div>
+  );
+}
+
+function ConnectionMessages({ controller }: { controller: Controller }) {
+  return (
+    <>
+      {controller.connectionIssue && (
+        <Message warning text="Die Verbindung ist unterbrochen. Wir versuchen, sie wiederherzustellen." />
+      )}
+      {controller.error && <Message warning text={controller.error} />}
+    </>
+  );
+}
+
+function Landing({ controller }: { controller: Controller }) {
+  const [nickname, setNickname] = useState('');
+  const [editedCode, setEditedCode] = useState<string | null>(null);
+  const [missingCode, setMissingCode] = useState(false);
+  const nicknameInput = useRef<HTMLInputElement>(null);
+  const codeInput = useRef<HTMLInputElement>(null);
+  const code = editedCode ?? controller.inviteCode;
+  const hasCode = code.trim().length > 0;
+  const disabled = controller.busy || !controller.sessionReady;
+
+  function enter(intent: 'create' | 'join') {
+    if (disabled) return;
+    if (!nickname.trim()) {
+      nicknameInput.current?.setCustomValidity('Gib einen Spitznamen ein.');
+      nicknameInput.current?.focus();
+      nicknameInput.current?.reportValidity();
+      return;
+    }
+    if (intent === 'create') {
+      void controller.create(nickname.trim());
+    } else if (hasCode) {
+      void controller.join(nickname.trim(), code.trim());
+    } else {
+      setMissingCode(true);
+      codeInput.current?.focus();
+    }
+  }
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    enter(hasCode ? 'join' : 'create');
+  }
+
+  return (
+    <>
+      <section className="intro" aria-labelledby="intro-title">
+        <div>
+          <p className="eyebrow eyebrow--line">Das Musikquiz für eure Runde</p>
+          <h1 id="intro-title">Kennst du<br /><em>den Song?</em></h1>
+          <p className="intro-description">Ein Clip – alle hören ihn gleichzeitig. Wer den Song zuerst richtig errät, holt die Punkte.</p>
+          <div className="intro-tags">
+            <span className="tag"><Icon name="people" size={16} /> 2–6 Personen</span>
+            <span className="tag"><Icon name="lock" size={15} /> Privater Raum</span>
+          </div>
+        </div>
+        <RecordArt />
+      </section>
+
+      <div className="landing-grid">
+        <section className="panel entry" aria-labelledby="entry-heading">
+          <p className="eyebrow">01 / Einlass</p>
+          <h2 id="entry-heading">Rein ins Quiz</h2>
+          <p className="muted">
+            {controller.inviteCode
+              ? 'Du hast eine Einladung. Wähle einen Spitznamen und tritt dem Raum bei.'
+              : 'Erstelle einen Raum für deine Runde oder tritt mit einem Raumcode bei.'}
+          </p>
+          <ConnectionMessages controller={controller} />
+          <form onSubmit={submit} className="entry-form">
+            <div className="entry-fields">
+              <div className="field">
+                <label htmlFor="nickname">Spitzname</label>
+                <input
+                  id="nickname"
+                  ref={nicknameInput}
+                  autoComplete="nickname"
+                  placeholder="z. B. Lena"
+                  maxLength={24}
+                  required
+                  value={nickname}
+                  onChange={(event) => {
+                    event.currentTarget.setCustomValidity('');
+                    setNickname(event.currentTarget.value);
+                  }}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="room-code">Raumcode <small>zum Beitreten</small></label>
+                <input
+                  id="room-code"
+                  className="code-input"
+                  ref={codeInput}
+                  autoComplete="off"
+                  autoCapitalize="characters"
+                  spellCheck={false}
+                  placeholder="z. B. K7M4QX"
+                  maxLength={6}
+                  value={code}
+                  aria-invalid={missingCode || undefined}
+                  aria-describedby={missingCode ? 'room-code-hint' : undefined}
+                  onChange={(event) => {
+                    setEditedCode(event.currentTarget.value.toUpperCase());
+                    setMissingCode(false);
+                  }}
+                />
+              </div>
+            </div>
+            {missingCode && <p className="field-warning" id="room-code-hint" role="status">Gib einen Raumcode ein, um beizutreten.</p>}
+            <div className="entry-actions">
+              <button
+                className={`button ${hasCode ? 'button--secondary' : 'button--primary'}`}
+                type={hasCode ? 'button' : 'submit'}
+                onClick={hasCode ? () => enter('create') : undefined}
+                disabled={disabled}
+              >
+                Raum erstellen <Icon name="arrow" size={18} />
+              </button>
+              <button
+                className={`button ${hasCode ? 'button--primary' : 'button--secondary'}`}
+                type={hasCode ? 'submit' : 'button'}
+                onClick={hasCode ? undefined : () => enter('join')}
+                disabled={disabled}
+              >
+                Beitreten <Icon name="arrow" size={18} />
+              </button>
+            </div>
+            {!controller.sessionReady && !controller.error && (
+              <p className="help" role="status">Verbindung wird aufgebaut …</p>
+            )}
+          </form>
+        </section>
+
+        <section className="panel howto" aria-labelledby="howto-heading">
+          <p className="eyebrow">02 / Spielprinzip</p>
+          <h2 id="howto-heading">So läuft’s</h2>
+          <ol className="howto-list">
+            <li><span>01</span><div><strong>Hören</strong><p>Ein Clip läuft für alle in Schleife.</p></div></li>
+            <li><span>02</span><div><strong>Raten</strong><p>Gib Titel, Band oder Jahr als gemeinsamen Tipp ab.</p></div></li>
+            <li><span>03</span><div><strong>Punkten</strong><p>Der erste komplett richtige Tipp gewinnt.</p></div></li>
+          </ol>
+        </section>
+      </div>
+
+      {controller.demo && <p className="demo-note"><Icon name="note" size={17} /> Im Demomodus hörst du eigens erstellte Melodien mit erfundenen Titeln und Namen.</p>}
+    </>
+  );
+}
+
+function inviteUrl(code: string) {
+  const url = new URL(window.location.href);
+  url.search = '';
+  url.hash = '';
+  url.searchParams.set('raum', code);
+  return url.href;
+}
+
+function Invite({ code }: { code: string }) {
+  const url = inviteUrl(code);
+  const linkField = useRef<HTMLInputElement>(null);
+  const [copyStatus, setCopyStatus] = useState('');
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyStatus('Einladungslink kopiert.');
+    } catch {
+      linkField.current?.focus();
+      linkField.current?.select();
+      setCopyStatus('Der Link ist markiert. Du kannst ihn manuell kopieren.');
+    }
+  }
+
+  return (
+    <div className="invite">
+      <div className="invite-heading"><Icon name="link" size={18} /><label htmlFor="invite-link">Einladungslink</label></div>
+      <div className="invite-controls">
+        <input id="invite-link" ref={linkField} readOnly value={url} />
+        <button className="button button--secondary" type="button" onClick={() => void copy()}>Link kopieren</button>
+      </div>
+      <p className="help copy-status" role="status">{copyStatus}</p>
+    </div>
+  );
+}
+
+function Lobby({ room, controller }: { room: RoomState; controller: Controller }) {
+  const [ruleWarning, setRuleWarning] = useState(false);
+  const [pendingRules, setPendingRules] = useState<Rules | null>(null);
+  const host = room.me === room.hostId;
+  const me = room.players.find((player) => player.id === room.me);
+  const online = room.players.filter((player) => player.online);
+  const readyToStart = online.length >= 2 && online.every((player) => player.ready);
+  const ruleControlsBusy = controller.busy || pendingRules !== null;
+
+  async function changeRule(category: Category, mode: RuleMode) {
+    if (ruleControlsBusy) return;
+    const rules = { ...room.rules, [category]: mode };
+    if (CATEGORIES.every((key) => rules[key] === 'off')) {
+      setRuleWarning(true);
+      return;
+    }
+    setRuleWarning(false);
+    setPendingRules(rules);
+    try {
+      await controller.updateRules(rules);
+    } finally {
+      setPendingRules(null);
+    }
+  }
+
+  return (
+    <div className="stage-stack">
+      <section className="panel stage-panel lobby-hero" aria-labelledby="lobby-heading">
+        <p className="eyebrow">Die Lobby</p>
+        <h1 id="lobby-heading">Eure Runde, euer Quiz.</h1>
+        <p className="muted">Schick den Einladungslink in euren Anruf und wartet hier aufeinander.</p>
+        <Invite code={room.code} />
+      </section>
+
+      <section className="panel stage-panel" aria-labelledby="rules-heading">
+        <p className="eyebrow">Eure Spielregeln</p>
+        <h2 id="rules-heading">Was wird geraten?</h2>
+        <p className="muted">
+          {host ? 'Wähle für jede Kategorie ein Format. Mindestens eine muss aktiv bleiben.' : 'Der Host legt fest, welche Kategorien und Formate ihr spielt.'}
+        </p>
+        {host ? (
+          <div className="rules">
+            {CATEGORIES.map((category) => (
+              <fieldset key={category} className="rule-row" aria-labelledby={`rule-heading-${category}`} aria-disabled={ruleControlsBusy || undefined}>
+                <span className="rule-name" id={`rule-heading-${category}`}>{CATEGORY_LABELS[category]}</span>
+                <div className="segments">
+                  {RULE_MODES.map((mode) => (
+                    <label className="radio-tile" key={mode}>
+                      <input
+                        type="radio"
+                        name={`rule-${category}`}
+                        value={mode}
+                        checked={(pendingRules ?? room.rules)[category] === mode}
+                        onChange={() => void changeRule(category, mode)}
+                      />
+                      <span className="segment-surface">{RULE_LABELS[mode]}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+            {ruleWarning && <p className="field-warning" role="status">Mindestens eine Kategorie muss aktiv bleiben.</p>}
+          </div>
+        ) : (
+          <dl className="rules">
+            {CATEGORIES.map((category) => (
+              <div className="rule-row" key={category}>
+                <dt className="rule-name">{CATEGORY_LABELS[category]}</dt>
+                <dd><span className={`tag${room.rules[category] === 'off' ? '' : ' tag--active'}`}>{RULE_LABELS[room.rules[category]]}</span></dd>
+              </div>
+            ))}
+          </dl>
+        )}
+
+        <div className="ready-actions">
+          <div className="action-group">
+            <button type="button" className={`button ${me?.ready ? 'button--secondary' : 'button--primary'}`} onClick={() => { if (!controller.busy) void controller.toggleReady(); }} aria-disabled={controller.busy || undefined}>
+              <Icon name={me?.ready ? 'check' : 'headphones'} size={18} />
+              {me?.ready ? 'Nicht mehr bereit' : 'Ton testen & bereit'}
+            </button>
+            <p className="help">{me?.ready ? 'Du bist bereit.' : 'Ein kurzer Testton startet.'}</p>
+          </div>
+          {host ? (
+            <div className="action-group action-group--start">
+              <button type="button" className={`button ${me?.ready ? 'button--primary' : 'button--secondary'}`} onClick={() => void controller.start()} disabled={!readyToStart || controller.busy}>
+                Spiel starten <Icon name="arrow" size={18} />
+              </button>
+              <p className="help">
+                {readyToStart ? 'Alle sind bereit.' : online.length < 2 ? 'Mindestens zwei Personen müssen online sein.' : 'Alle Personen, die online sind, müssen bereit sein.'}
+              </p>
+            </div>
+          ) : <p className="help">Der Host startet die Partie.</p>}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+function rankPlayers(players: Player[]) {
+  let rank = 0;
+  let previousScore: number | undefined;
+  return [...players].sort((a, b) => b.score - a.score).map((player, index) => {
+    if (player.score !== previousScore) rank = index + 1;
+    previousScore = player.score;
+    return { player, rank };
+  });
+}
+
+const CLIP_STATUS = { waiting: 'Clip lädt', ready: 'Clip geladen', error: 'Clip-Fehler' };
+
+function People({ room, controller }: { room: RoomState; controller: Controller }) {
+  const rows = room.phase === 'lobby'
+    ? room.players
+    : rankPlayers(room.players).map(({ player }) => player);
+  const canFreeSeats = room.phase === 'lobby' && room.me === room.hostId;
+
+  return (
+    <section className="panel side-panel" aria-labelledby="people-heading">
+      <div className="side-heading">
+        <div>
+          <p className="eyebrow">Im Raum</p>
+          <h2 id="people-heading">{room.phase === 'lobby' ? 'Mitspielende' : 'Zwischenstand'}</h2>
+        </div>
+        <span className="tag count-tag" aria-label={`${rows.length} von 6 Plätzen belegt`}>{rows.length} / 6</span>
+      </div>
+      <ul className="people-list">
+        {rows.map((player) => (
+          <li key={player.id} className="person">
+            <span className="avatar" aria-hidden="true">{Array.from(player.nickname.trim())[0]}</span>
+            <div className="person-details">
+              <div className="person-identity">
+                <strong>{player.nickname}</strong>
+                {player.id === room.me && <span className="person-tag">Du</span>}
+                {player.id === room.hostId && <span className="person-tag person-tag--host">Host</span>}
+              </div>
+              <div className="person-status">
+                <span className={`presence${player.online ? ' presence--online' : ''}`}>{player.online ? 'Online' : 'Offline'}</span>
+                {room.phase === 'lobby' && <span>{player.ready ? 'Bereit' : 'Nicht bereit'}</span>}
+                {room.phase === 'preload' && (
+                  <span className={player.clipStatus === 'error' ? 'clip-error' : ''}>{CLIP_STATUS[player.clipStatus]}</span>
+                )}
+              </div>
+              {canFreeSeats && !player.online && player.id !== room.me && (
+                <button
+                  type="button"
+                  className="button button--secondary seat-release"
+                  aria-label={`Platz freigeben: ${player.nickname}`}
+                  onClick={() => void controller.removePlayer(player.id)}
+                  disabled={controller.busy}
+                >
+                  Platz freigeben
+                </button>
+              )}
+            </div>
+            <span className="score"><strong>{player.score}</strong> Pkt.</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function Volume({ controller }: { controller: Controller }) {
+  const percent = Math.round(controller.volume * 100);
+  return (
+    <section className="panel side-panel audio-panel" aria-labelledby="audio-heading">
+      <div className="side-heading">
+        <div>
+          <p className="eyebrow">Nur für dich</p>
+          <h2 id="audio-heading">Dein Ton</h2>
+        </div>
+        <span className="side-icon"><Icon name="volume" /></span>
+      </div>
+      <div className="volume-label">
+        <label htmlFor="volume">Lautstärke</label><span aria-hidden="true">{percent} %</span>
+      </div>
+      <input id="volume" type="range" min="0" max="1" step="0.01" value={controller.volume} aria-valuetext={`${percent} Prozent`} onChange={(event) => controller.setVolume(event.currentTarget.valueAsNumber)} />
+    </section>
+  );
+}
+
+function AudioMessage({ room, controller }: { room: RoomState; controller: Controller }) {
+  const activeRound = room.phase === 'preload' || room.phase === 'countdown' || room.phase === 'playing';
+  if (!controller.audioIssue && (controller.audioEnabled || !activeRound)) return null;
+  const failedPreload = room.phase === 'preload' && room.players.some((player) => player.id === room.me && player.clipStatus === 'error');
+  return (
+    <div className="message message--warning audio-message">
+      <Icon name="headphones" />
+      <p role="status">{controller.audioIssue ?? 'Der Ton ist auf diesem Gerät noch nicht aktiv.'}</p>
+      <div className="audio-actions">
+        {(!failedPreload || !controller.audioEnabled) && (
+          <button type="button" className="button button--warning" onClick={() => void controller.enableAudio()} disabled={controller.busy}>
+            Ton aktivieren
+          </button>
+        )}
+        {activeRound && controller.audioIssue && !failedPreload && (controller.audioEnabled || room.phase === 'playing') && (
+          <button type="button" className="button button--secondary" onClick={() => void controller.retryClip()} disabled={controller.busy}>
+            Clip erneut laden
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Preload({ room, controller }: { room: RoomState; controller: Controller }) {
+  const online = room.players.filter((player) => player.online);
+  const loaded = online.filter((player) => player.clipStatus === 'ready').length;
+  const hasError = online.some((player) => player.clipStatus === 'error');
+  const me = room.players.find((player) => player.id === room.me);
+  return (
+    <section className="panel stage-panel phase-panel" aria-labelledby="preload-heading">
+      <span className="phase-icon"><Icon name="note" size={32} /></span>
+      <p className="eyebrow">Clip wird vorgeladen</p>
+      <h1 id="preload-heading">Gleich kommt Musik.</h1>
+      <p className="muted">Ihr startet gemeinsam, sobald der Clip geladen ist.</p>
+      <p className="load-status" role="status">{loaded} von {online.length} online haben den Clip geladen.</p>
+      {hasError && (
+        <p className="field-warning">Bei mindestens einer Person konnte der Clip nicht geladen werden. Die betroffenen Geräte sind im Zwischenstand markiert.</p>
+      )}
+      <div className="phase-actions">
+        {me?.clipStatus === 'error' && (
+          <button type="button" className="button button--primary" onClick={() => void controller.retryClip()} disabled={controller.busy}>
+            <Icon name="repeat" size={18} /> Clip erneut laden
+          </button>
+        )}
+        {room.me === room.hostId && hasError && (
+          <button type="button" className="button button--secondary" onClick={() => void controller.replaceClip()} disabled={controller.busy}>
+            Clip ersetzen <Icon name="arrow" size={18} />
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function Countdown({ seconds }: { seconds: number | null }) {
+  return (
+    <section className="panel stage-panel phase-panel countdown" aria-labelledby="countdown-heading">
+      <div>
+        <p className="eyebrow">Gemeinsamer Start</p>
+        <h1 id="countdown-heading">Kopfhörer auf.</h1>
+        <p className="muted">Mit dem ersten Ton öffnen sich die Tippfelder.</p>
+      </div>
+      <div className="countdown-dial" role="timer" aria-label="Sekunden bis zum Rundenstart">
+        <strong>{seconds ?? '–'}</strong>
+        <span>Sek.</span>
+      </div>
+    </section>
+  );
+}
+
+function TipDock({ open, guessing, feedback }: { open: boolean; guessing: boolean; feedback: string | null }) {
+  const dockRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const dock = dockRef.current;
+    const viewport = window.visualViewport;
+    if (!dock || !viewport) return;
+    let frame = 0;
+    let keepFieldVisible = false;
+
+    function syncViewport() {
+      if (!dock || !viewport) return;
+
+      // Some mobile browsers pan and resize only the visual viewport for the keyboard.
+      const visibleBottom = viewport.offsetTop + viewport.height;
+      dock.style.setProperty('--visual-bottom', `${Math.max(0, window.innerHeight - visibleBottom)}px`);
+      dock.style.setProperty('--visual-left', `${Math.max(0, viewport.offsetLeft)}px`);
+      dock.style.setProperty('--visual-right', `${Math.max(0, document.documentElement.clientWidth - viewport.offsetLeft - viewport.width)}px`);
+
+      if (!keepFieldVisible) return;
+      keepFieldVisible = false;
+      const field = document.activeElement;
+      if (!(field instanceof HTMLInputElement) || field.type !== 'text' || field.form !== dock.closest('form') || getComputedStyle(dock).position !== 'fixed') return;
+      const fieldBounds = field.getBoundingClientRect();
+      const dockTop = visibleBottom - dock.offsetHeight;
+      const overlap = fieldBounds.bottom + 10 - dockTop;
+      if (overlap > 0 && dockTop - viewport.offsetTop > fieldBounds.height + 20) {
+        window.scrollBy(0, Math.ceil(overlap));
+      }
+    }
+
+    function scheduleSync() {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(syncViewport);
+    }
+
+    function onResize() {
+      keepFieldVisible = true;
+      scheduleSync();
+    }
+
+    syncViewport();
+    viewport.addEventListener('resize', onResize);
+    viewport.addEventListener('scroll', scheduleSync);
+    window.addEventListener('resize', onResize);
+    return () => {
+      viewport.removeEventListener('resize', onResize);
+      viewport.removeEventListener('scroll', scheduleSync);
+      window.removeEventListener('resize', onResize);
+      cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  return (
+    <div className="tip-dock" ref={dockRef}>
+      <div className="tip-dock-copy">
+        <p className="tip-caption">{open ? 'Ein Tipp für alle aktiven Kategorien.' : 'Tipps sind noch nicht möglich.'}</p>
+        <p className="guess-feedback" role="status">{feedback && <><Icon name="alert" size={17} />{feedback}</>}</p>
+      </div>
+      <button className="button button--primary tip-button" type="submit" disabled={!open} aria-disabled={guessing || undefined} aria-busy={guessing || undefined}>
+        Tipp abgeben {guessing ? <span className="spinner" aria-hidden="true" /> : <Icon name="arrow" size={19} />}
+      </button>
+    </div>
+  );
+}
+
+function RoundDeck({ room, controller }: { room: RoomState; controller: Controller }) {
+  const [answers, setAnswers] = useState<Answers>({});
+  const categories = CATEGORIES.filter((category) => room.rules[category] !== 'off');
+  const open = controller.canGuess;
+  if (room.phase === 'preload') return <Preload room={room} controller={controller} />;
+  if (room.phase === 'countdown' && !open) return <Countdown seconds={controller.countdownSeconds} />;
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!open || controller.guessing) return;
+    const submitted: Answers = {};
+    for (const category of categories) submitted[category] = answers[category] ?? '';
+    void controller.guess(submitted);
+  }
+
+  return (
+    <div className="stage-stack">
+      <section className="panel stage-panel playing-banner" aria-labelledby="playing-heading">
+        <div>
+          <p className="eyebrow"><Icon name="repeat" size={17} /> {open ? 'Clip läuft in Schleife' : 'Audio wird vorbereitet'}</p>
+          <h1 id="playing-heading">Hören &amp; raten</h1>
+          <p className="muted">Nur der erste komplett richtige Tipp punktet.</p>
+        </div>
+        <div className="bars" aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /></div>
+      </section>
+
+      <form className="panel stage-panel guess-form" onSubmit={submit} noValidate aria-label="Dein Tipp">
+        <div className="answers">
+          {categories.map((category) => room.rules[category] === 'choice' ? (
+            <fieldset key={category} className="answer-group" disabled={!open}>
+              <legend>{CATEGORY_LABELS[category]}</legend>
+              <div className="choice-grid">
+                {room.round?.options[category]?.map((option, index) => (
+                  <label key={option.id} className="radio-tile">
+                    <input type="radio" name={`answer-${category}`} value={option.id} checked={answers[category] === option.id} onChange={() => setAnswers((previous) => ({ ...previous, [category]: option.id }))} />
+                    <span className="choice-surface">
+                      <span className="choice-letter">{OPTION_LETTERS[index]}</span>
+                      <span className="choice-label">{option.label}</span>
+                      <span className="choice-mark" aria-hidden="true" />
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : (
+            <div key={category} className="field answer-text">
+              <label htmlFor={`answer-${category}`}>{CATEGORY_LABELS[category]}</label>
+              <input
+                id={`answer-${category}`}
+                name={category}
+                type="text"
+                inputMode={category === 'year' ? 'numeric' : 'text'}
+                maxLength={category === 'year' ? 4 : undefined}
+                placeholder={category === 'year' ? 'JJJJ' : category === 'title' ? 'Titel eingeben' : 'Interpret oder Band eingeben'}
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                enterKeyHint="send"
+                disabled={!open}
+                value={answers[category] ?? ''}
+                onChange={(event) => {
+                  const raw = event.currentTarget.value;
+                  const value = category === 'year' ? raw.replace(/[^0-9]/g, '').slice(0, 4) : raw;
+                  setAnswers((previous) => ({ ...previous, [category]: value }));
+                }}
+              />
+            </div>
+          ))}
+        </div>
+        <TipDock open={open} guessing={controller.guessing} feedback={controller.guessFeedback} />
+      </form>
+    </div>
+  );
+}
+
+function safeYoutubeLink(value: string | undefined) {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    let videoId: string | null = null;
+    if (url.hostname === 'youtu.be') {
+      videoId = /^\/([^/]+)\/?$/.exec(url.pathname)?.[1] ?? null;
+    } else if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname)) {
+      videoId = url.pathname === '/watch'
+        ? url.searchParams.get('v')
+        : /^\/(?:shorts|live)\/([^/]+)\/?$/.exec(url.pathname)?.[1] ?? null;
+    }
+    return videoId && /^[A-Za-z0-9_-]{1,32}$/.test(videoId) ? `https://www.youtube.com/watch?v=${videoId}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomState; controller: Controller }) {
+  const youtubeUrl = safeYoutubeLink(reveal.youtubeUrl);
+  const lastRound = (room.round?.number ?? 0) >= room.totalRounds;
+  return (
+    <section className="panel stage-panel result-panel" aria-labelledby="reveal-heading">
+      <div className="result-top">
+        <span className="phase-icon"><Icon name="trophy" size={29} /></span>
+        <div>
+          <p className="eyebrow">Auflösung</p>
+          <h1 id="reveal-heading">Treffer!</h1>
+          <p className="winner-line"><strong>{reveal.winnerNickname}</strong> gewinnt die Runde.</p>
+        </div>
+        <div className="points-chip"><strong>+{reveal.points}</strong> {reveal.points === 1 ? 'Punkt' : 'Punkte'}</div>
+      </div>
+      <dl className="solution">
+        <div className="solution-title"><dt>Songtitel</dt><dd>{reveal.title}</dd></div>
+        <div><dt>Interpret / Band</dt><dd>{reveal.artist}</dd></div>
+        <div><dt>Erscheinungsjahr</dt><dd>{reveal.releaseYear}</dd></div>
+      </dl>
+      <div className="result-actions">
+        {youtubeUrl && (
+          <a className="button button--secondary" href={youtubeUrl} target="_blank" rel="noopener noreferrer">
+            Auf YouTube ansehen <Icon name="external" size={17} /><span className="sr-only"> (neuer Tab)</span>
+          </a>
+        )}
+        {room.me === room.hostId ? (
+          <button className="button button--primary" type="button" onClick={() => void controller.advance()} disabled={controller.busy}>
+            {lastRound ? 'Zum Finale' : 'Nächste Runde'} <Icon name="arrow" size={18} />
+          </button>
+        ) : <p className="help">{lastRound ? 'Der Host öffnet das Finale.' : 'Der Host startet die nächste Runde.'}</p>}
+      </div>
+    </section>
+  );
+}
+
+function Finale({ room, controller }: { room: RoomState; controller: Controller }) {
+  const ranked = rankPlayers(room.players);
+  const winners = ranked.filter(({ player, rank }) => rank === 1 && player.score > 0).map(({ player }) => player.nickname);
+  return (
+    <section className="panel stage-panel result-panel" aria-labelledby="finale-heading">
+      <div className="result-top">
+        <span className="phase-icon"><Icon name="trophy" size={29} /></span>
+        <div>
+          <p className="eyebrow">Finale</p>
+          <h1 id="finale-heading">{winners.length > 1 ? 'Geteilter Sieg' : winners.length === 1 ? 'Sieg!' : 'Partie beendet'}</h1>
+          {winners.length > 0 && (
+            <p className="winner-line"><strong>{new Intl.ListFormat('de').format(winners)}</strong> {winners.length === 1 ? 'gewinnt' : 'gewinnen'} die Partie.</p>
+          )}
+        </div>
+      </div>
+      <h2 className="rank-heading">Rangliste</h2>
+      <ol className="rank-list">
+        {ranked.map(({ player, rank }) => (
+          <li key={player.id} className={rank === 1 && player.score > 0 ? 'rank-winner' : undefined}>
+            <span className="rank-number"><span className="sr-only">Platz </span>{rank}</span>
+            <strong>{player.nickname} {player.id === room.me && <span className="person-tag">Du</span>}</strong>
+            <span className="score"><strong>{player.score}</strong> Pkt.</span>
+          </li>
+        ))}
+      </ol>
+      <div className="result-actions">
+        {room.me === room.hostId ? (
+          <button className="button button--primary" type="button" onClick={() => void controller.rematch()} disabled={controller.busy}>
+            <Icon name="repeat" size={18} /> Revanche
+          </button>
+        ) : <p className="help">Der Host kann eine Revanche im selben Raum starten.</p>}
+      </div>
+    </section>
+  );
+}
+
+function Game({ room, controller }: { room: RoomState; controller: Controller }) {
+  const phase = room.phase === 'countdown' && controller.canGuess ? 'playing' : room.phase;
+  const reveal = room.round?.reveal;
+  return (
+    <>
+      <div className="room-header">
+        <div className="room-id">
+          <Icon name="lock" size={17} /><span>Raum</span> <strong>{room.code}</strong>
+        </div>
+        <div className="phase-tags">
+          {room.round && <span className="round-number">Runde {room.round.number} <span>/ {room.totalRounds}</span></span>}
+          <span className={`tag phase-tag phase-tag--${phase}`}>{PHASE_LABELS[phase]}</span>
+        </div>
+      </div>
+      <p className="sr-only" role="status">
+        {phase === 'reveal' && reveal ? `${reveal.winnerNickname} gewinnt die Runde. Die Auflösung ist da.` : PHASE_LABELS[phase]}
+      </p>
+      <div className="room-messages">
+        <ConnectionMessages controller={controller} />
+        {room.notice && room.notice !== controller.error && <Message text={room.notice} />}
+        <AudioMessage room={room} controller={controller} />
+      </div>
+      <div className="room-grid">
+        <div className="stage">
+          {phase === 'lobby' ? <Lobby room={room} controller={controller} />
+            : phase === 'finale' ? <Finale room={room} controller={controller} />
+              : phase === 'reveal' ? (
+                reveal ? <RevealPanel reveal={reveal} room={room} controller={controller} />
+                  : <section className="panel stage-panel"><h1>Auflösung</h1><p className="muted">Die Rundendaten werden geladen.</p></section>
+              ) : <RoundDeck key={room.round?.id} room={room} controller={controller} />}
+        </div>
+        <aside className="rail" aria-label="Raumübersicht">
+          {phase !== 'finale' && <People room={room} controller={controller} />}
+          <Volume controller={controller} />
+          {controller.demo && <p className="demo-note"><Icon name="note" size={17} /> Demo mit eigens erstellten Melodien und erfundenen Songdaten.</p>}
+        </aside>
+      </div>
+    </>
+  );
+}
+
+export default function App() {
+  const controller = useSongGuessr();
+  const { room, demo, canGuess } = controller;
+  const hasTipDock = room?.phase === 'playing' || (room?.phase === 'countdown' && canGuess);
+
+  return (
+    <div className={`app${hasTipDock ? ' app--tip-dock' : ''}`}>
+      <a className="skip-link" href="#inhalt">Zum Inhalt</a>
+      <header className="site-header">
+        <div className="shell header-inner">
+          <div className="wordmark"><span className="brand-icon"><Icon name="wave" size={21} /></span><span>songguessr<span className="wordmark-dot">.</span></span></div>
+          <div className="header-tags">
+            <span className="header-description">Privates Musikquiz</span>
+            {demo && <span className="tag demo-tag">Demomodus</span>}
+          </div>
+        </div>
+      </header>
+      <main id="inhalt" tabIndex={-1} className={`shell ${room ? 'room-page' : 'landing-page'}`}>
+        {room ? <Game key={room.code} room={room} controller={controller} /> : <Landing controller={controller} />}
+      </main>
+      <footer className="shell site-footer">
+        <span>SONGGUESSR</span>
+        <span>Zusammen hören. Gegeneinander raten.</span>
+      </footer>
+    </div>
+  );
+}

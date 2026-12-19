@@ -1,0 +1,177 @@
+Entwickle „SongGuessr“ als vollständig spielbares, deutschsprachiges
+Online-Musikquiz für 2 bis 6 Personen pro privatem Raum. Alle sitzen in
+einem externen Videoanruf und haben die Website auf ihrem eigenen Gerät
+offen. Die Website spielt bei allen denselben Clip möglichst zeitgleich ab.
+Alle raten während der Wiedergabe. Der Clip läuft in einer Schleife, bis
+jemand zuerst alle aktiven Kategorien richtig beantwortet. Nur diese
+Person bekommt Punkte. Setze die App im aktuellen Projekt um, nicht
+nur ein Design oder einen Plan.
+Kein eigener Videochat, keine Bildschirmfreigabe, keine Geräteübergabe und
+keine Zeitleiste. Das Spiel muss zwischen unabhängigen Browsern funktionieren.
+
+ZIELPLATTFORM: WEBSERVER MIT ISPCONFIG
+
+Prüfe zuerst den Projektstand und beachte vorhandene Konventionen. Falls
+das Projekt leer ist, verwende folgende Architektur:
+
+• React, TypeScript im Strict-Modus, Vite, CSS und Vitest. Erzeuge lokal
+  einen statischen Produktionsbuild. Auf dem Zielserver läuft kein Node.js.
+• PHP 8.3 oder neuer über PHP-FPM, PDO MySQL und mbstring, MariaDB oder
+  MySQL mit InnoDB und utf8mb4. Liefere ein importierbares SQL-Schema.
+• Frontend und JSON-API unter derselben HTTPS-Domain. Verwende direkte
+  PHP-Endpunkte und Einladungen per URL-Parameter, z. B. ?raum=K7M4QX.
+  Apache und nginx müssen ohne spezielle Rewrite-Regeln funktionieren.
+• Kurze HTTP-Anfragen statt dauerhafter Verbindungen. Kein WebSocket-
+  Dienst, Docker, Redis, Root-Zugriff oder eigener Prozessmanager nötig.
+  ISPConfig dient der Einrichtung des Webhostings, nicht als Spiel-API.
+
+LOBBY UND REGELN
+
+1. Biete „Raum erstellen“ und „Beitreten“ an. Erzeuge einen zufälligen
+   Raumcode und kopierbaren Link. Erlaube eindeutige Spitznamen ohne
+   Konto. Der Host spielt mit und hat vorab keinen Zugriff auf Lösungen.
+   Zeige Anwesenheit, Bereitschaft und die gewählten Regeln auf allen
+   Geräten. Neue Personen können nur in der Lobby beitreten.
+
+2. Zeige für jede der drei Kategorien eine eigene Auswahl:
+   Songtitel           [Aus] [A/B/C/D] [Eingabe]
+   Interpret / Band    [Aus] [A/B/C/D] [Eingabe]
+   Erscheinungsjahr    [Aus] [A/B/C/D] [Eingabe]
+   Mindestens eine Kategorie muss aktiv sein. Erlaube jede Kombination,
+   auch gemischte Formate. Nur der Host ändert die Regeln vor Spielbeginn.
+   Standard: Titel per A/B/C/D, Band per Eingabe, Jahr aus.
+
+3. Jede Person aktiviert die Audioausgabe mit „Ton testen & bereit“ per
+   Nutzeraktion. Biete einen lokalen Lautstärkeregler. Melde blockierten
+   Ton sichtbar und biete „Ton aktivieren“ erneut an. Der Host kann erst
+   starten, wenn mindestens zwei Personen im Raum und alle bereit sind.
+
+RUNDEN UND SYNCHRONISATION
+
+• Eine Partie umfasst zehn zufällig gewählte, unterschiedliche Songs.
+  Zustände: Lobby, Vorladen, Countdown, Hören und Raten, Auflösung, Finale.
+  Der Server verwaltet den verbindlichen Rundenzustand.
+• Jeder Browser lädt den aktuellen Clip direkt vom Spielserver vor und
+  bestätigt seine Bereitschaft. Plane den gemeinsamen Start mit mindestens
+  drei Sekunden Vorlauf. Übermittle Serverzeit und Startzeit. Schätze den
+  Zeitversatz anhand der Anfragelaufzeit. Plane die Wiedergabe im Browser
+  anhand dieser Zeiten, nicht bei Eingang der nächsten Statusantwort.
+• Mit dem ersten Ton werden alle aktiven Antwortfelder freigeschaltet.
+  Spiele den vorgeladenen Clip ohne Zeitlimit in einer Schleife. Sein Ende
+  startet nur die Wiedergabe von vorn, keine neue Runde. Behalte dabei
+  Optionen, Eingaben und Auswahl bei. Kein Pausieren oder Zurückspulen.
+• Sende Tipps sofort, unabhängig von Statusabfragen. Frage während des
+  Ratens den Raumstatus alle 300–500 ms ab, sonst seltener. Vermeide
+  überlappende Statusabfragen und ignoriere veraltete Antworten. Sobald
+  der Server die Auflösung meldet, stoppe auf jedem Gerät sofort den Ton
+  und sperre weitere Tipps. Warte nicht bis zum Ende des Clips.
+• Bei Ladefehlern: Betroffene anzeigen, erneutes Laden ermöglichen und
+  vor dem Countdown einen defekten Clip für alle ohne Wertung ersetzen.
+  Wenn der Vorrat nicht reicht, klar melden und die Partie nicht blockieren.
+• Nach Neuladen oder Verbindungsabbruch dieselbe Person wiedererkennen.
+  Nur bei laufender Runde wieder einsteigen: Die Abspielposition ist die
+  seit Rundenstart vergangene Zeit modulo Cliplänge. Bei bereits gelöster
+  Runde zeige die Auflösung, ohne den Clip erneut zu starten.
+  Zeige Verbindungsprobleme an. Bei dauerhaftem Ausfall des Hosts nach
+  einer Schonfrist die Leitung an eine verbundene Person übertragen.
+  Offline-Spieler dürfen das Vorladen nicht unbegrenzt aufhalten.
+
+ANTWORTEN UND WERTUNG
+
+• Pro aktiver A/B/C/D-Kategorie vier verschiedene plausible Optionen mit
+  genau einer gültigen Lösung. Mische je Kategorie unabhängig, zeige dann
+  allen dieselbe Reihenfolge. Nutze neutrale Options-IDs. Die richtige
+  Option darf vor der Auflösung nicht als solche erkennbar sein.
+• Bei Eingabe: Textfeld für Titel und Interpret, vierstelliges Zahlenfeld
+  für das Jahr. Vergleiche Texte serverseitig ohne Beachtung der Groß- und
+  Kleinschreibung, entferne äußere und vereinheitliche innere Leerzeichen.
+  Akzeptiere gepflegte Aliasnamen. Das Jahr muss exakt stimmen.
+• Ein Button „Tipp abgeben“ sendet alle aktiven Felder zusammen. Bei
+  falschen oder unvollständigen Tipps läuft die Musik weiter. Melde nur
+  der betreffenden Person „Noch nicht richtig“ und erlaube neue Versuche.
+  Verrate nicht, welche Felder bereits stimmen.
+• Nur der erste vollständig richtige Tipp gewinnt. Alle aktiven Kategorien
+  müssen im selben Versuch stimmen. Die siegreiche Person erhält einen
+  Punkt pro aktiver Kategorie, alle anderen erhalten null Punkte. Keine
+  Teilpunkte, auch nicht für früher richtig beantwortete Einzelfelder.
+• Entscheidend ist die Reihenfolge, in der der Server die Tipps für die
+  laufende Runde annimmt, nicht die Uhrzeit der Browser. Beende die Runde
+  beim ersten Treffer, ohne auf weitere Personen zu warten. Zeige allen
+  den Namen des Gewinners, Titel, Interpret, Jahr, Punkte und Zwischenstand.
+  Der Host startet die nächste Runde. Nach der letzten Auflösung folgen
+  Rangliste, geteilter Sieg bei Gleichstand und Revanche im selben Raum.
+
+LOKALE TONCLIPS UND MUSIKKATALOG
+
+• Alle Tonclips liegen als fertige Audiodateien auf dem Spielserver,
+  einschließlich der Democlips. Verwende ein für PHP lesbares Clip-
+  Verzeichnis außerhalb des öffentlichen Webverzeichnisses. Die Wiedergabe
+  muss ohne externe Musikdienste funktionieren. Nutze auch bei fehlenden
+  oder defekten Dateien keine externe Ersatzquelle.
+• Liefere einen klar markierten Testkatalog mit mindestens zwölf eigenen,
+  unterscheidbaren Demomelodien und fiktiven Daten. Keine fremden
+  Aufnahmen, Abos oder API-Schlüssel für den Testbetrieb voraussetzen.
+• Für echte Partien: serverseitiger Katalog mit id, title, artist,
+  releaseYear, clipFile sowie optional titleAliases, artistAliases und
+  youtubeUrl. Dokumentiere ein Beispiel mit einem eigenen oder für die
+  Online-Nutzung lizenzierten Clip. Es zählt die Erstveröffentlichung
+  der gehörten Aufnahme. clipFile enthält nur den lokalen Dateinamen,
+  z. B. „clip-001.mp3“, keine URL. Prüfe vor dem Start, ob genügend
+  lesbare Clips und eindeutige Antwortoptionen vorhanden sind.
+• Liefere den aktuellen Clip über einen PHP-Endpunkt derselben HTTPS-Domain
+  aus. Prüfe die Raumzugehörigkeit und bestimme die Datei serverseitig
+  anhand der laufenden Runde. Übernimm keine Dateipfade vom Browser.
+  Halte den Lösungskatalog privat und verwende neutrale Clip-Kennungen
+  und Audiodateien ohne eingebettete Titel, Cover oder Künstlerdaten.
+  Ein optionaler YouTube-Link erscheint erst nach der Auflösung und
+  dient niemals als Audioquelle für das Spiel.
+
+ZUSTAND UND OBERFLÄCHE
+
+• Der Server prüft Raumzugehörigkeit, Hostrechte, Runden-ID, Spielphase
+  und Antworten. Ein Raumcode allein ist kein Nachweis der Spieleridentität.
+  Nutze geschützte Sitzungscookies, CSRF-Schutz für schreibende Anfragen
+  und parametrisierte Datenbankabfragen. Prüfe unter einer Datenbanksperre,
+  ob die Runde noch offen ist. Speichere Sieger, Punkte und Rundenende in
+  einer Transaktion. Auch bei gleichzeitigen richtigen Tipps, Doppelklicks
+  oder wiederholten Anfragen darf es nur einen Sieger und eine Gutschrift
+  pro Runde geben. Trenne Räume und bereinige inaktive Räume.
+• Gestalte die App für Desktop und Smartphone. Verwende kontrastreiche
+  A/B/C/D-Kacheln, beschriftete Eingaben, sichtbaren Tastaturfokus und
+  einen gut lesbaren Startcountdown. Zeige Treffer mit Text und Symbolen.
+  Auf kleinen Bildschirmen muss „Tipp abgeben“ auch mit Bildschirmtastatur
+  erreichbar bleiben.
+
+INSTALLATION UND ABNAHME
+
+Liefere eine kurze Anleitung für die lokale Entwicklung und ein Paket für
+ISPConfig. Beschreibe die benötigten PHP-Erweiterungen, die Einrichtung
+von Website, PHP-FPM, HTTPS, Datenbank und Datenbankbenutzer, SQL-Import,
+lokalen Build und Upload. Trenne öffentliche Dateien im Webverzeichnis
+der Site von Konfiguration, Zugangsdaten, Katalog und Quellmaterial in
+einem für PHP lesbaren privaten Verzeichnis außerhalb des Webroots.
+Liefere Beispielwerte ohne echte Zugangsdaten. Zeige am Beispiel eines
+Clips, wo der Betreiber die Datei ablegt, wie er sie im Katalog einträgt
+und die PHP-Leserechte prüft. Teste nach dem Upload, dass alle Browser
+den Clip ausschließlich vom Spielserver laden. Veröffentliche nichts
+ohne ausdrücklichen Auftrag.
+
+Teste automatisiert insbesondere Kategorienmix, abgewiesene leere
+Konfiguration, vier eindeutige Optionen, Aliase, Jahresvergleich,
+Clipwiederholung, erneute Versuche, Raumtrennung und Revanche. Prüfe, dass
+zwei fast gleichzeitige korrekte Tipps genau einen Sieger ergeben und
+verspätete Tipps weder den Spielstand noch die nächste Runde verändern.
+
+Prüfe mit mindestens zwei unabhängigen Browsersitzungen: Lena erstellt
+den Raum und Ben tritt per Link bei. Titel ist A/B/C/D, Band ist Eingabe,
+Jahr aus. Beide können ab dem ersten Ton raten. Ben tippt „Nachtbus“,
+aber die falsche Band. Der Clip wiederholt sich ohne Punktevergabe. In
+der zweiten Schleife wählt Lena „Nachtbus“ und schreibt „ neonhafen “.
+Beide hören den Clip stoppen und sehen 2:0. Ben bekommt auch dann keinen
+Punkt, wenn sein richtiger Tipp kurz darauf eintrifft. Ein Neuladen
+ändert daran nichts. Prüfe außerdem eine reine Jahresrunde: Ohne Treffer
+läuft die Musik weiter. Kontrolliere den nächsten gemeinsamen Rundenstart.
+
+Führe Tests, Typprüfung und Produktionsbuild aus. Nenne Startbefehle,
+Paketinhalt, Ergebnisse und nicht geprüfte Punkte. Unterscheide lokalen
+Testbetrieb ausdrücklich von einem Test auf dem echten ISPConfig-Server.

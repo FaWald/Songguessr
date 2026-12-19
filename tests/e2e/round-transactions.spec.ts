@@ -1,0 +1,132 @@
+import type { APIResponse } from '@playwright/test';
+import type { RoomState } from '../../src/protocol';
+import { currentRound, expect, roomURL, scores, songForRound, test } from './game-fixture';
+import type { GameApi } from './game-fixture';
+
+async function enterPlaying(lena: GameApi, ben: GameApi, preload: RoomState) {
+  expect(preload.phase).toBe('preload');
+  const { code: room } = preload;
+  const { id: roundId } = currentRound(preload);
+  const [song, guestSong] = await Promise.all([songForRound(lena, preload), songForRound(ben, preload)]);
+  expect(guestSong.clipFile).toBe(song.clipFile);
+  const loaded = await Promise.all([lena, ben].map(client =>
+    client.action({ action: 'clipLoaded', room, roundId, ok: true })));
+  expect(loaded.some(({ state }) => state.phase === 'countdown')).toBe(true);
+
+  await expect.poll(async () => (await lena.status(room)).phase, {
+    intervals: [100, 250], timeout: 7_000,
+  }).toBe('playing');
+  return { roundId, year: String(song.releaseYear), clipFile: song.clipFile };
+}
+
+async function expectNotMember(request: Promise<APIResponse>) {
+  const response = await request;
+  try {
+    expect(response.status()).toBe(403);
+    expect(await response.json()).toMatchObject({ error: { code: 'not_member' } });
+  } finally {
+    await response.dispose();
+  }
+}
+
+test('Concurrent correct tips award one winner; stale and cross-room tips do not mutate play; rematch resets scores',
+  async ({ site }, info) => {
+    const [lena, ben, cora] = await Promise.all([site.player(), site.player(), site.player()]);
+    const { state: created } = await lena.api.action({ action: 'create', nickname: 'Lena' });
+    const room = created.code;
+    const { state: joined } = await ben.api.action({ action: 'join', room, nickname: 'Ben' });
+    const { state: other } = await cora.api.action({ action: 'create', nickname: 'Cora' });
+    expect(other.code).not.toBe(room);
+
+    const yearOnly = { title: 'off', artist: 'off', year: 'text' } as const;
+    await lena.api.action({ action: 'rules', room, rules: yearOnly });
+    await Promise.all([lena, ben].map(({ api }) => api.action({ action: 'ready', room, ready: true })));
+    const { state: initial } = await lena.api.action({ action: 'start', room });
+    const guestRaceApi = await ben.api.onRaceServer();
+    expect((await guestRaceApi.status(room)).me, 'Race listener must see Ben in the shared room DB').toBe(joined.me);
+    info.annotations.push({
+      type: 'race',
+      description: guestRaceApi === ben.api
+        ? 'Simultaneous clients on one listener; for separate PHP workers set SONGGUESSR_E2E_RACE_URL.'
+        : 'Concurrent submissions to two PHP listeners sharing the same database and session storage.',
+    });
+
+    const first = await enterPlaying(lena.api, ben.api, initial);
+    const correct = { action: 'guess', room, roundId: first.roundId, answers: { year: first.year } } as const;
+    await test.step('An unrelated room session cannot access this room, clip or guessing endpoint', async () => {
+      await expectNotMember(cora.api.rawStatus(room));
+      await expectNotMember(cora.api.clip(room, first.roundId));
+      await expectNotMember(cora.api.rawAction(correct));
+      const outside = await cora.api.status(other.code);
+      expect(outside.phase).toBe('lobby');
+      expect(outside.round).toBeNull();
+      expect(scores(outside)).toEqual({ Cora: 0 });
+    });
+
+    const scoreboard = await test.step('Submit both correct tips without waiting for either reply', async () => {
+      const entries = await Promise.all([lena.api.action(correct), guestRaceApi.action(correct)]);
+      expect(entries.map(entry => entry.guess).sort()).toEqual(['closed', 'won']);
+      const accepted = entries.find(entry => entry.guess === 'won')!;
+      const winnerId = accepted.state.me;
+      const winnerScore = winnerId === created.me ? { Lena: 1, Ben: 0 } : { Lena: 0, Ben: 1 };
+      for (const state of [...entries.map(entry => entry.state), await lena.api.status(room), await ben.api.status(room)]) {
+        expect(state.phase).toBe('reveal');
+        expect(currentRound(state)).toMatchObject({ id: first.roundId, reveal: { winnerId, points: 1 } });
+        expect(scores(state)).toEqual(winnerScore);
+      }
+      return winnerScore;
+    });
+
+    const next = await lena.api.action({ action: 'advance', room, roundId: first.roundId });
+    let active = await enterPlaying(lena.api, ben.api, next.state);
+    await test.step('An old round ID cannot score even with a correct answer for the new round', async () => {
+      expect(active.roundId).not.toBe(first.roundId);
+      const stale = await guestRaceApi.action({ ...correct, answers: { year: active.year } });
+      expect(stale.guess).toBe('closed');
+      for (const state of [stale.state, await lena.api.status(room)]) {
+        expect(state.phase).toBe('playing');
+        expect(currentRound(state)).toMatchObject({ id: active.roundId, number: 2, reveal: null });
+        expect(scores(state)).toEqual(scoreboard);
+      }
+    });
+
+    await test.step('Reach the real finale, then open a rematch for the same two players', async () => {
+      const played = new Set([first.clipFile]);
+      for (let number = 2; number <= initial.totalRounds; number++) {
+        expect(played.has(active.clipFile)).toBe(false);
+        played.add(active.clipFile);
+        const reply = await lena.api.action({
+          action: 'guess', room, roundId: active.roundId, answers: { year: active.year },
+        });
+        expect(reply.guess).toBe('won');
+        const { state } = await lena.api.action({ action: 'advance', room, roundId: active.roundId });
+        if (number === initial.totalRounds) {
+          expect(state.phase).toBe('finale');
+          expect(state.round).toBeNull();
+          expect(scores(state)).toEqual({ Lena: scoreboard.Lena + initial.totalRounds - 1, Ben: scoreboard.Ben });
+        } else {
+          active = await enterPlaying(lena.api, ben.api, state);
+        }
+      }
+      expect(played.size).toBe(initial.totalRounds);
+
+      const invite = roomURL(site.baseURL, room);
+      await Promise.all([lena, ben].map(async ({ page }) => {
+        await page.goto(invite);
+        await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
+      }));
+      await expect(ben.page.getByRole('button', { name: 'Revanche', exact: true })).toBeHidden();
+      await lena.page.getByRole('button', { name: 'Revanche', exact: true }).click();
+      for (const [player, identity] of [[lena, created.me], [ben, joined.me]] as const) {
+        await expect(player.page.getByRole('button', { name: 'Ton testen & bereit', exact: true })).toBeVisible();
+        const lobby = await player.api.status(room);
+        expect(lobby).toMatchObject({
+          phase: 'lobby', code: room, hostId: created.me, me: identity, round: null, rules: yearOnly,
+        });
+        expect(lobby.players.map(({ id, ready }) => [id, ready])).toEqual([[created.me, false], [joined.me, false]]);
+        expect(scores(lobby)).toEqual({ Lena: 0, Ben: 0 });
+      }
+      await expect(lena.page.getByRole('button', { name: 'Spiel starten', exact: true })).toBeDisabled();
+      expect(scores(await cora.api.status(other.code))).toEqual({ Cora: 0 });
+    });
+  });
