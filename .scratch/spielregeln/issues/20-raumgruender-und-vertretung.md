@@ -1,0 +1,19 @@
+# 20: Raumgründer und Host trennen
+
+**What to build:** Fällt der Host länger aus, übernimmt eine verbundene Person die Leitung. Der Raumgründer behält seinen geschützten Platz und erhält bei Rückkehr sofort wieder die Hostrolle.
+
+**Blocked by:** 01 (Testpartie reproduzierbar machen), 05 (Plätze und Spielfenster unterscheiden)
+
+**Status:** ready-for-agent
+
+**Priorität:** P1 · **Parallelgruppe:** 2
+
+**Abnahme:** AK-08 · **Bezug:** Q4, Q17, ADR 0002
+
+**TDD:** Den PHP-Test ersetzen, der der zurückkehrenden Gründerin die Hostrechte verweigert. Mit Lena, Ben und Carla den letzten Kontakt, die Übernahme und eine verspätete Aktion der Vertretung in API und Browsern prüfen.
+
+- [ ] Gründerzuordnung und aktuelle Hostrolle bleiben getrennt erhalten. Der Gründerplatz ist auch während der Vertretung vor Freigabe geschützt.
+- [ ] Nach 24,999 Sekunden ohne Kontakt bleibt Lena Host. Ab 25 Sekunden übernimmt der erste verbundene Platz in Sitzreihenfolge. Ohne verbundene Person wartet der Raum.
+- [ ] Solange ein Fenster des Hosts verbunden ist, findet keine Übernahme wegen eines anderen geschlossenen Fensters statt.
+- [ ] Bei Lenas Rückkehr wechselt die Leitung sofort zurück. Auf allen Geräten ist höchstens eine Person als Host handlungsfähig.
+- [ ] Eine danach eintreffende Aktion der Vertretung verändert nichts. Bereits wirksame Entscheidungen, Fristen und Punkte bleiben erhalten.
