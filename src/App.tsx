@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { ANSWER_SECONDS, earlyFinishDecision } from './protocol';
 import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules, Standing } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
@@ -15,6 +15,7 @@ const CATEGORY_LABELS = {
 const RULE_MODES: RuleMode[] = ['off', 'choice', 'text'];
 const RULE_LABELS = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
+const CHOICE_ARROWS: Partial<Record<string, number>> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
 const TIP_FEEDBACK = { correct: 'Richtig', late: 'Richtig, aber zu spät', wrong: 'Falsch', incomplete: 'Unvollständig' };
 const ANSWER_STATUS = {
   pending: 'Änderung ausstehend …',
@@ -771,6 +772,18 @@ function LastConfirmedAnswers({ room, categories }: { room: RoomState; categorie
   return <p className="personal-tip">Zuletzt bestätigt: <strong>{labels.join(' · ')}</strong></p>;
 }
 
+function focusChoice(event: KeyboardEvent<HTMLInputElement>, index: number) {
+  const step = CHOICE_ARROWS[event.key];
+  if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+  // Native arrows would commit a choice before the player could reach the next option.
+  event.preventDefault();
+  const { form, name } = event.currentTarget;
+  const options = form?.elements.namedItem(name);
+  if (!(options instanceof RadioNodeList)) return;
+  const next = options[(index + step + options.length) % options.length];
+  if (next instanceof HTMLInputElement) next.focus();
+}
+
 type GameProps = { room: RoomState; controller: Controller; phase: DisplayPhase };
 
 function RoundDeck({ room, controller, phase }: GameProps) {
@@ -822,6 +835,7 @@ function RoundDeck({ room, controller, phase }: GameProps) {
       </section>
 
       <form className="panel stage-panel guess-form" onSubmit={submit} noValidate aria-label="Dein Tipp">
+        {timed && <p className="sr-only" id="choice-keyboard-hint">Mit den Pfeiltasten durch die Optionen gehen und mit der Leertaste wählen.</p>}
         <div className="answers">
           {categories.map((category) => {
             if (room.rules[category] === 'choice') {
@@ -829,7 +843,7 @@ function RoundDeck({ room, controller, phase }: GameProps) {
               const selected = confirmed || answers[category];
               const statusId = selected ? `answer-${category}-status` : undefined;
               return (
-                <fieldset key={category} className="answer-group" disabled={!open} aria-describedby={statusId}>
+                <fieldset key={category} className="answer-group" disabled={!open} aria-describedby={statusId ?? 'choice-keyboard-hint'}>
                   <legend>{CATEGORY_LABELS[category]}</legend>
                   <div className="choice-grid">
                     {room.round?.options[category]?.map((option, index) => {
@@ -838,7 +852,8 @@ function RoundDeck({ room, controller, phase }: GameProps) {
                       return (
                         <label key={option.id} className="radio-tile">
                           <input type="radio" name={`answer-${category}`} value={option.id} checked={checked}
-                            disabled={!!selected && !checked} aria-disabled={checked || undefined} onChange={() => change(category, option.id)} />
+                            disabled={!!selected && !checked} aria-disabled={checked || undefined}
+                            onKeyDown={checked ? undefined : event => focusChoice(event, index)} onChange={() => change(category, option.id)} />
                           <span className="choice-surface">
                             <span className="choice-letter">{OPTION_LETTERS[index]}</span>
                             <span className="choice-label">{option.label}</span>
