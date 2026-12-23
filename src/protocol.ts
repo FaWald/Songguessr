@@ -54,6 +54,7 @@ export interface RoomState {
   revision: number;
   serverTime: number;
   me: string;
+  founderId: string;
   hostId: string;
   rules: Rules;
   answerSeconds: AnswerSeconds | null; // Text-only rounds have no time limit.
