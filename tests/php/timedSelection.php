@@ -134,6 +134,8 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
             ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
         $now = $round['startAt'] + 3_000;
         $change($ben, $answer); // Ben loses contact immediately after this save.
+        $now = $round['startAt'] + 5_000;
+        $game->status($lena, $code); // Lena keeps her window online until her last-second edit.
         $now = $round['startAt'] + 14_999;
         $visible = $game->status($lena, $code)['state'];
         gameTestCheck($visible['round']['myAnswers'] === null && $visible['round']['reveal'] === null

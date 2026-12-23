@@ -47,6 +47,7 @@ export interface Round {
   answerEndsAt: number | null;
   advanceAt: number | null;
   myAnswers: Answers | null;
+  savedInAnotherWindow?: boolean;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;
   reveal: Reveal | null;

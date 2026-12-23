@@ -155,6 +155,12 @@ final class PlayerWindows
         return $this->allAudioEnabled($now) && $this->clipProgress($roundId, $now)['status'] === 'ready';
     }
 
+    public function currentWindowReady(string $roundId): bool
+    {
+        $window = $this->byId[$this->current];
+        return $window['audio_enabled'] && $window['clip_round_id'] === $roundId && $window['clip_loaded'];
+    }
+
     private function online(int $now): array
     {
         return array_filter($this->byId,
