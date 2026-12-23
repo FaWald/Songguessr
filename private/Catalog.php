@@ -46,31 +46,7 @@ final class Catalog
             throw self::setupError('Der Katalog muss als lesbare JSON-Liste mit Songs vorliegen.');
         }
 
-        $songs = [];
-        $ids = $paths = [];
-        foreach ($rows as $row) {
-            $song = self::song($row);
-            if ($song === null || isset($ids[$song['id']])) {
-                continue;
-            }
-            $clip = $this->clip($song['clipFile']);
-            if ($clip === null) {
-                continue;
-            }
-            $path = DIRECTORY_SEPARATOR === '\\' ? strtolower($clip['path']) : $clip['path'];
-            if (isset($paths[$path])) {
-                continue;
-            }
-            $ids[$song['id']] = $paths[$path] = true;
-            $songs[] = $song;
-        }
-        if (count($songs) < 10) {
-            throw self::setupError(sprintf(
-                'Nur %d Songs haben gültige Daten und einen eindeutigen, lesbaren WAV- oder MP3-Clip. Mindestens 10 sind nötig.',
-                count($songs),
-            ));
-        }
-
+        $songs = $this->distinctSongs($rows);
         $choices = array_keys($rules, 'choice', true);
         $vocabulary = [];
         foreach (array_intersect($choices, ['title', 'artist']) as $category) {
@@ -100,11 +76,15 @@ final class Catalog
             }
             $pool[] = ['song' => $song, 'options' => $options, 'correctOptions' => $correctOptions];
         }
-        if (count($pool) < 10) {
-            throw self::setupError(sprintf(
-                'Nur %d Songs bieten vier eindeutige Optionen je A/B/C/D-Kategorie. Mindestens 10 sind nötig.',
-                count($pool),
-            ));
+        $count = count($pool);
+        if ($count < 10) {
+            $available = $count === 1 ? '1 Song' : "$count Songs";
+            $message = "Spielbar: $available. Ihr braucht mindestens 10 verschiedene Songs"
+                . ' mit gültigen Angaben und einem lesbaren WAV- oder MP3-Clip.';
+            if ($count < count($songs)) {
+                $message .= ' Jede A/B/C/D-Kategorie braucht vier eindeutige Optionen.';
+            }
+            throw self::setupError($message);
         }
         shuffle($pool);
         return $pool;
@@ -206,6 +186,42 @@ final class Catalog
         return new GameError(503, 'catalog_unavailable', $message);
     }
 
+    private function distinctSongs(array $rows): array
+    {
+        $songs = $byKey = $mergedInto = [];
+        foreach ($rows as $index => $row) {
+            $song = self::song($row);
+            if ($song === null || ($clip = $this->clip($song['clipFile'])) === null) {
+                continue;
+            }
+            $keys = [
+                'id:' . $song['id'],
+                'file:' . (DIRECTORY_SEPARATOR === '\\' ? strtolower($clip['path']) : $clip['path']),
+                'solution:' . json_encode([
+                    self::labelKey($song['title']), self::labelKey($song['artist']), $song['releaseYear'],
+                ], JSON_THROW_ON_ERROR),
+            ];
+
+            // A later excerpt can link two groups. Keep their first valid entry, regardless of which key matched.
+            $songs[$index] = $song;
+            $first = $index;
+            foreach ($keys as $key) {
+                $match = $byKey[$key] ?? $first;
+                while (isset($mergedInto[$match])) {
+                    $match = $mergedInto[$match];
+                }
+                if ($first !== $match) {
+                    $duplicate = max($first, $match);
+                    $first = min($first, $match);
+                    $mergedInto[$duplicate] = $first;
+                    unset($songs[$duplicate]);
+                }
+                $byKey[$key] = $first;
+            }
+        }
+        return $songs;
+    }
+
     private static function song(mixed $row): ?array
     {
         if (!$row instanceof stdClass) {
@@ -269,14 +285,19 @@ final class Catalog
         return array_values(array_unique($aliases));
     }
 
+    private static function labelKey(string $label): string
+    {
+        // Recordings and choices share the stricter comparison; free text keeps punctuation and spacing.
+        $folded = self::fold($label, Normalizer::FORM_KD);
+        $key = preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', $folded);
+        return $key !== '' ? $key : $folded;
+    }
+
     private static function choiceKeys(array $song, string $category): array
     {
         $keys = [];
         foreach ([$song[$category], ...$song[$category . 'Aliases']] as $label) {
-            // Only choices collapse width variants and ignore punctuation and spacing.
-            $folded = self::fold($label, Normalizer::FORM_KD);
-            $key = preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', $folded);
-            $keys[$key !== '' ? $key : $folded] = true;
+            $keys[self::labelKey($label)] = true;
         }
         return $keys;
     }

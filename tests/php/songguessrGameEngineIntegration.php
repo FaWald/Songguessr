@@ -112,8 +112,9 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
 }
 
 $db = gameTestDb();
-$game = new Game($db, require $private . 'config.example.php');
+$config = require $private . 'config.example.php';
 if (($argv[1] ?? null) === '--guess-worker') {
+    $game = new Game($db, $config);
     $payload = json_decode(base64_decode($argv[3]), true, 512, JSON_THROW_ON_ERROR);
     fwrite(STDOUT, "ready\n");
     if (trim((string) fgets(STDIN)) !== 'go') {
@@ -129,7 +130,10 @@ $ben = bin2hex(random_bytes(32));
 $outsider = bin2hex(random_bytes(32));
 $timeout = $db->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
 $rooms = [];
+$catalogFile = tempnam(__DIR__, 'recordings-');
+gameTestCheck($catalogFile !== false, 'Could not create a temporary recording catalog.');
 try {
+    $game = new Game($db, [...$config, 'catalogFile' => $catalogFile]);
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
     $other = $game->action($outsider, ['action' => 'create', 'nickname' => 'Dana'])['state'];
@@ -146,6 +150,17 @@ try {
     gameTestReject(fn() => $act($lena, 'rules', ['rules' => ['title' => 'off', 'artist' => 'off', 'year' => 'off']]), 422, 'invalid_rules');
     $act($lena, 'ready', ['ready' => true]);
     $act($ben, 'ready', ['ready' => true]);
+
+    // The last entry links a repeated file to the first recording through its solution.
+    $demo = json_decode(file_get_contents($config['catalogFile']), true, flags: JSON_THROW_ON_ERROR);
+    $nine = [
+        ...array_slice($demo, 0, 9),
+        $demo[11],
+        [...$demo[0], 'id' => 'live', 'clipFile' => $demo[11]['clipFile']],
+    ];
+    file_put_contents($catalogFile, json_encode($nine, JSON_THROW_ON_ERROR));
+    gameTestReject(fn() => $act($lena, 'start'), 503, 'catalog_unavailable');
+    file_put_contents($catalogFile, json_encode([...$nine, $demo[9], $demo[10]], JSON_THROW_ON_ERROR));
     $preload = $act($lena, 'start')['state'];
     $broken = $preload['round']['id'];
     $brokenSong = gameTestSnapshot($db, $code);
@@ -158,11 +173,15 @@ try {
     gameTestReject(fn() => $act($outsider, 'join', ['nickname' => 'Dana']), 409);
     gameTestReject(fn() => $act($lena, 'removePlayer', ['playerId' => $joined['me']]), 409);
     gameTestReject(fn() => $game->clip($outsider, $code, $broken), 403, 'not_member');
-    gameTestCheck(is_readable($game->clip($ben, $code, $broken)['path']), 'Member could not access the current preloaded clip.');
+    $brokenClip = $game->clip($ben, $code, $broken)['path'];
+    gameTestCheck(is_readable($brokenClip), 'Member could not access the current preloaded clip.');
     $failed = $act($ben, 'clipLoaded', ['roundId' => $broken, 'ok' => false])['state'];
     gameTestCheck($failed['players'][1]['clipStatus'] === 'error', 'Clip error is not visible.');
     $retried = $act($ben, 'clipLoaded', ['roundId' => $broken, 'ok' => true])['state'];
     gameTestCheck($retried['phase'] === 'preload' && $retried['players'][1]['clipStatus'] === 'ready', 'Retry did not confirm the same clip.');
+    // Ben recovered, but the clip still fails on Lena's device after a retry.
+    $act($lena, 'clipLoaded', ['roundId' => $broken, 'ok' => false]);
+    $act($lena, 'clipLoaded', ['roundId' => $broken, 'ok' => false]);
     $preload = $act($lena, 'replace', ['roundId' => $broken])['state'];
     gameTestCheck($preload['phase'] === 'preload' && $preload['round']['number'] === 1 && $preload['round']['id'] !== $broken
         && array_column($preload['players'], 'clipStatus') === ['waiting', 'waiting'], 'Replacement did not reset the same unscored round.');
@@ -173,11 +192,17 @@ try {
     // Move the deadline back only in this test room to exercise ticks without waiting for ten real countdowns.
     $setStart = $db->prepare('UPDATE sg_rooms SET start_at = ? WHERE code = ?');
     $seen = [$brokenSong['song']['id'] => true];
+    $recordings = array_column($demo, 'id', 'clipFile');
+    $recordings[$demo[11]['clipFile']] = $demo[0]['id'];
+    $played = [$recordings[basename($brokenClip)] => true];
     for ($number = 1; $number <= 10; $number++) {
         $roundId = $preload['round']['id'];
         $snapshot = gameTestSnapshot($db, $code);
         gameTestCheck($preload['round']['number'] === $number && !isset($seen[$snapshot['song']['id']]), 'Repeated or out-of-order song.');
         $seen[$snapshot['song']['id']] = true;
+        $recording = $recordings[basename($game->clip($ben, $code, $roundId)['path'])];
+        gameTestCheck(!isset($played[$recording]), 'The game repeated a recording, including the replaced clip.');
+        $played[$recording] = true;
         $tip = ['roundId' => $roundId, 'answers' => gameTestMix($snapshot)];
         $act($lena, 'clipLoaded', ['roundId' => $roundId, 'ok' => true]);
         $countdown = $act($ben, 'clipLoaded', ['roundId' => $roundId, 'ok' => true])['state'];
@@ -293,6 +318,7 @@ try {
         && $db->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn() === $timeout, 'Housekeeping affected an active room or connection setting.');
     echo "Game engine integration passed (two-process scoring race included).\n";
 } finally {
+    unlink($catalogFile);
     $delete = $db->prepare('DELETE FROM sg_rooms WHERE code = ?');
     foreach ($rooms as $room) {
         $delete->execute([$room]);
