@@ -109,7 +109,7 @@ Die konkrete Aufnahme, zu der die Gruppe rät, mit dem Jahr ihrer Erstveröffent
 Der Ausschnitt eines **Songs**, den alle während einer **Runde** in einer Schleife hören.
 
 **Musikkatalog**:
-Die Sammlung von **Songs** mit ihren **Clips**, Lösungen und zulässigen alternativen Schreibweisen.
+Die Sammlung von **Songs** mit ihren **Clips**, Lösungen, zulässigen alternativen Schreibweisen und optionalen Zuordnungen zu Genres und Playlists.
 
 **Musikauswahl**:
 Die Regel, mit der der **Host** in der **Lobby** den **Songvorrat** der **Partie** festlegt: ein Genre, eine Playlist, ein Playlist-Mix aus mindestens zwei gewählten Playlists oder „Mix aus allen“ als Voreinstellung.
@@ -127,7 +127,7 @@ Die Prüfung, ob der **Songvorrat** für die gewählten Regeln mindestens zehn v
 Die Vorbereitung einer **Runde**, in der die Geräte den **Clip** laden und die Wiedergabebereitschaft bestätigen. Bleibt eine Bestätigung 15 Sekunden aus, darf der **Host** weiter warten oder mit mindestens zwei spielbereiten Personen den **Countdown** starten.
 
 **Ersatzclip**:
-Ein anderer **Clip**, den der **Host** vor dem **Countdown** höchstens einmal pro **Runde** wertungsfrei einsetzen darf. Voraussetzung ist eine fehlende Datei oder ein nach erneutem Laden fortbestehender **Ladefehler** an mindestens einem **Platz**, an dem kein verbundenes **Spielfenster** den Clip erfolgreich geladen hat.
+Ein anderer **Clip** aus dem **Songvorrat** der **Partie**, den der **Host** vor dem **Countdown** höchstens einmal pro **Runde** wertungsfrei einsetzen darf. Voraussetzung ist eine fehlende Datei oder ein nach erneutem Laden fortbestehender **Ladefehler** an mindestens einem **Platz**, an dem kein verbundenes **Spielfenster** den Clip erfolgreich geladen hat.
 
 **Ladefehler**:
 Ein Gerät kann den aktuellen **Clip** nicht laden oder wiedergeben. Scheitert auf demselben Gerät auch der **Ersatzclip**, können mindestens zwei spielbereite Personen mit diesem Clip fortfahren; der betroffenen Person bleibt der **Wiedereinstieg** offen.
