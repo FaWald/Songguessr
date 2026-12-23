@@ -55,6 +55,7 @@ function playbackRound(room: RoomState | null) {
 }
 
 type Timer = ReturnType<typeof setTimeout>;
+type PendingGuess = { roundId: string; answers: Answers; earlyEntry: boolean };
 type Scope = {
   code: string;
   abort: AbortController;
@@ -90,7 +91,7 @@ export class SongGuessrClient {
   private clip: Clip | null = null;
   private entry: AbortController | null = null;
   private command: object | null = null;
-  private pendingGuess: { roundId: string; answers: Answers } | null = null;
+  private pendingGuess: PendingGuess | null = null;
   private sequence = 0;
   private audioSequence = 0;
   private booting = false;
@@ -223,6 +224,12 @@ export class SongGuessrClient {
     });
   }
 
+  entryEdited(): void {
+    if (!this.pendingGuess?.earlyEntry) return;
+    this.pendingGuess = null;
+    this.updatePlayback();
+  }
+
   async guess(answers: Answers): Promise<void> {
     const scope = this.scope;
     const round = playbackRound(this.view.room);
@@ -230,13 +237,22 @@ export class SongGuessrClient {
     if (!scope || !round || !this.audio.isPlaying(round.id)) return;
     // Timed changes are sent immediately, even while a previous save is in flight.
     if (this.pendingGuess && round.answerEndsAt === null) return;
-    const ticket = { roundId: round.id, answers };
+    const earlyEntry = round.answerEndsAt === null && this.view.room?.phase === 'countdown';
+    const ticket = { roundId: round.id, answers, earlyEntry };
     this.pendingGuess = ticket;
     this.updatePlayback({ error: null, guessFeedback: null });
-    const sequence = ++this.sequence;
+    const submit = () => this.api.action(
+      { action: 'guess', room: scope.code, roundId: round.id, answers }, scope.abort.signal);
+    let sequence = ++this.sequence;
     try {
-      const reply = await this.api.action(
-        { action: 'guess', room: scope.code, roundId: round.id, answers }, scope.abort.signal);
+      let reply = await submit();
+      const { state, guess } = reply.value;
+      if (guess === 'closed' && state.phase === 'countdown' && state.round?.id === round.id) {
+        this.accept(scope, reply, sequence);
+        if (!await this.canRetryAtStart(ticket)) return;
+        sequence = ++this.sequence;
+        reply = await submit();
+      }
       if (this.scope !== scope) return;
       this.accept(scope, reply, sequence);
       const room = this.view.room;
@@ -261,6 +277,24 @@ export class SongGuessrClient {
         this.updatePlayback();
       }
     }
+  }
+
+  private async canRetryAtStart(ticket: PendingGuess): Promise<boolean> {
+    const room = this.view.room;
+    const round = playbackRound(room);
+    const receivedAt = this.scope?.roomReceivedAt;
+    if (this.pendingGuess !== ticket || !room || round?.id !== ticket.roundId || receivedAt === undefined) return false;
+    const timed = round.answerEndsAt !== null;
+    if (timed && !Object.values(ticket.answers).some(Boolean)) return false;
+
+    // Use the latest confirmed server time: the midpoint estimate may have started the clip too early.
+    const elapsed = Math.max(0, this.now() - receivedAt);
+    const delay = Math.ceil(round.startAt - room.serverTime - elapsed);
+    if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay));
+    if (this.pendingGuess !== ticket) return false;
+    if (timed) this.updatePlayback(); // A suspended tab may already be past the deadline.
+    // Any saved answer for this seat is newer than a countdown rejection.
+    return this.audio.isPlaying(round.id) && (!timed || this.view.room?.round?.myAnswers == null);
   }
 
   private publish(patch: Partial<SongGuessrView>): void {
