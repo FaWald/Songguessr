@@ -526,9 +526,11 @@ describe('multiplayer playback', () => {
     await game.client.start();
     await tick();
     expect(game.view.audioIssue).toContain('Clip');
+    expect(game.view.windowClipStatus).toBe('error');
     expect(game.view.room?.players[0].clipStatus).toBe('error');
     await game.client.retryClip();
     expect(game.view.audioIssue).toBeNull();
+    expect(game.view.windowClipStatus).toBe('ready');
     expect(calls.filter(call => call.body.action === 'clipLoaded').map(call => [call.body.roundId, call.body.ok]))
       .toEqual([[ROUND, false], [ROUND, true]]);
   });
@@ -906,7 +908,7 @@ describe('room and session lifecycle', () => {
   it('initializes an invite before authentication with no playable state', () => {
     expect(initialSongGuessrView(inviteFromSearch('?raum=%20abc123%20'))).toEqual({
       inviteCode: ROOM, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
-      audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
+      audioIssue: null, audioEnabled: false, windowClipStatus: 'waiting', volume: 0.75, canGuess: false, countdownSeconds: null,
       answerSecondsLeft: null, pendingAnswers: null, answerStatus: null, advanceSeconds: null,
       guessFeedback: null, busy: false, guessing: false,
     });
