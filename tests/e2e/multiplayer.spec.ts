@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
 import { currentRound, demoClips, expect, roomURL, scores, songForRound, test } from './game-fixture';
@@ -155,6 +156,39 @@ test('polling speeds up at first sound and a pending countdown response cannot b
   expect(await delivered?.json()).toMatchObject({ state: { phase: 'countdown' } });
   await stopped(lena.page, 0);
   await expect(tip(lena.page)).toBeHidden();
+});
+
+test('a slow browser schedules the common start and keeps its loop when responses speed up', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  // Delay both legs of every clock sample, including the initial join and clip acknowledgement.
+  let delayed = true;
+  await ben.page.route('**/api/{action,status}.php', async route => {
+    if (!delayed) return route.fallback();
+    await delay(600);
+    const response = await route.fetch();
+    await delay(600);
+    await route.fulfill({ response });
+  });
+  const roundTrips = () => ben.page.evaluate(() => (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+    .filter(entry => entry.responseStart > 0 && /\/api\/(action|status)\.php$/.test(entry.name))
+    .map(entry => entry.responseStart - entry.startTime));
+
+  try {
+    const { code } = await enterRoom(lena, ben);
+    await readyBoth(lena, ben);
+    await clickAction(lena.page, 'Spiel starten', 'start');
+    const startAt = await duringCountdown(lena, ben, code);
+    await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], startAt);
+    const slow = await roundTrips();
+    expect(slow.length).toBeGreaterThan(0);
+    expect(Math.min(...slow)).toBeGreaterThan(1_100);
+
+    delayed = false;
+    await expect.poll(async () => Math.min(...await roundTrips())).toBeLessThan(1_000);
+    await afterNaturalLoop(ben.page, 0);
+  } finally {
+    await ben.page.unrouteAll({ behavior: 'wait' });
+  }
 });
 
 test('Both browsers keep the same A/B/C/D options through a loop and re-entry', async ({ site }) => {

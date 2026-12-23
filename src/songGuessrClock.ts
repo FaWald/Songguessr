@@ -1,25 +1,27 @@
-const MAX_SAMPLE_RTT_MS = 1_000;
 const BEST_SAMPLE_WINDOW_MS = 10_000;
 
 export class ServerClock {
-  private sample: { offset: number; rtt: number; receivedAt: number } | null = null;
+  private samples: { offset: number; rtt: number; receivedAt: number }[] = [];
 
   observe(serverTime: number, sentAt: number, receivedAt: number): void {
     const rtt = receivedAt - sentAt;
-    if (!Number.isFinite(serverTime) || !Number.isFinite(rtt) || rtt < 0 || rtt > MAX_SAMPLE_RTT_MS) {
+    if (!Number.isFinite(serverTime) || !Number.isFinite(rtt) || rtt < 0 || rtt > BEST_SAMPLE_WINDOW_MS) {
       return;
     }
 
-    const best = this.sample;
-    if (!best || (receivedAt >= best.receivedAt
-      && (rtt <= best.rtt || receivedAt - best.receivedAt >= BEST_SAMPLE_WINDOW_MS))) {
-      // Map the server epoch to the performance.now() timeline using the RTT midpoint.
-      this.sample = { offset: serverTime - (sentAt + rtt / 2), rtt, receivedAt };
-    }
+    const latest = this.samples.at(-1);
+    if (latest && receivedAt < latest.receivedAt) return;
+
+    // The shortest RTT gives the tightest midpoint estimate. Keep it first, with slower
+    // responses as fallbacks only if they will outlive the faster samples.
+    this.samples = this.samples.filter(sample =>
+      receivedAt - sample.receivedAt < BEST_SAMPLE_WINDOW_MS && sample.rtt < rtt);
+    this.samples.push({ offset: serverTime - (sentAt + rtt / 2), rtt, receivedAt });
   }
 
   now(monotonicTime: number): number | null {
-    return this.sample ? monotonicTime + this.sample.offset : null;
+    const best = this.samples[0];
+    return best ? monotonicTime + best.offset : null;
   }
 }
 
