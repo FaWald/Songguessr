@@ -12,6 +12,7 @@ final class Catalog
     public function __construct(
         private readonly string $catalogFile,
         private readonly string $clipDir,
+        private readonly ?Closure $orderSongs = null,
     ) {
     }
 
@@ -124,6 +125,9 @@ final class Catalog
                 'Nur %d Songs bieten vier eindeutige Optionen je A/B/C/D-Kategorie. Mindestens 10 sind nötig.',
                 count($pool),
             ));
+        }
+        if ($this->orderSongs !== null) {
+            return ($this->orderSongs)($pool);
         }
         shuffle($pool);
         return $pool;
