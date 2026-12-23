@@ -142,6 +142,46 @@ function gameTestStableCatalogPoints(Game $game, int &$now, array &$rooms, strin
     }
 }
 
+function gameTestDiscardedChoiceKeepsHit(Game $game, int &$now, array &$rooms, string $lena, string $ben, string $catalogFile): void
+{
+    $rules = ['title' => 'off', 'artist' => 'text', 'year' => 'choice'];
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
+    $tip = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id']];
+    $years = array_column($round['options']->year, 'id', 'label');
+    $year = $years['2014'];
+    $decoy = array_values(array_diff($years, [$year]))[0];
+    $now = $round['startAt'];
+    $secondWindow = gameTestAudio(true, 1, 'second');
+    $game->action($lena, ['action' => 'clipLoaded', 'ok' => true] + $secondWindow + $tip);
+    $first = ['artist' => 'Neonhfen', 'year' => $year];
+    $game->action($lena, $tip + ['changeId' => 'first-hit', 'answers' => $first]);
+    $now++;
+    $game->action($ben, $tip + ['changeId' => 'later-hit', 'answers' => ['artist' => 'Neonhafen', 'year' => $year]]);
+
+    $catalog = file_get_contents($catalogFile);
+    $changed = json_decode($catalog, true, flags: JSON_THROW_ON_ERROR);
+    $changed[1]['artistAliases'][] = 'Neonhfen';
+    file_put_contents($catalogFile, json_encode($changed, JSON_THROW_ON_ERROR));
+    try {
+        $now++;
+        $late = $game->action($lena, $tip + $secondWindow + [
+            'changeId' => 'other-choice', 'choiceOnly' => true, 'answers' => ['year' => $decoy],
+        ]);
+        gameTestCheck($late['guess'] === 'saved' && (array) $late['state']['round']['myAnswers'] == $first,
+            'Die spätere Wahl aus einem zweiten Fenster darf den bestätigten Antwortstand nicht ändern.');
+
+        $now = $round['answerEndsAt'];
+        $result = $game->status($lena, $code)['state'];
+        gameTestCheck(array_column($result['players'], 'score') === [2, 2]
+            && $result['round']['myCorrectCategories'] === ['artist', 'year'],
+            'Die verworfene Wahl darf den zuvor gewerteten Tippfehler nicht neu bewerten.');
+        gameTestCheck($result['round']['reveal']['winnerNickname'] === 'Lena',
+            'Lenas ursprünglicher Trefferzeitpunkt muss vor Bens späterem vollständigem Treffer bleiben.');
+    } finally {
+        file_put_contents($catalogFile, $catalog);
+    }
+}
+
 function gameTestLegacyTimedAnswers(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];

@@ -46,7 +46,12 @@ final class TimedRound
         }
         if ($choiceOnly) {
             // A choice from any window must not replace text or supersede a queued text edit.
-            $answers += $previous['answers'] ?? [];
+            $previousAnswers = $previous['answers'] ?? [];
+            $answers = array_diff($answers, ['']) + $previousAnswers;
+            if ($answers == $previousAnswers) {
+                // Acknowledge the delivery without rating an unchanged stand again.
+                return;
+            }
         }
         ['correctCategories' => $correct, 'complete' => $complete] = Catalog::evaluateTip($round, $rules, $answers, $catalog);
         // The locked room revision orders new hits accepted in the same millisecond.

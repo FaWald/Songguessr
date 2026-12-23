@@ -283,6 +283,7 @@ try {
     gameTestLastInputPoints($game, $now, $rooms, $lena, $ben);
     gameTestPartialDeadline($db, $game, $now, $rooms, $lena, $ben);
     gameTestStableCatalogPoints($game, $now, $rooms, $lena, $ben, $catalogFile);
+    gameTestDiscardedChoiceKeepsHit($game, $now, $rooms, $lena, $ben, $catalogFile);
     gameTestLegacyTimedAnswers($db, $game, $now, $rooms, $lena, $ben);
     gameTestLegacyReveal($db, $game, $now, $rooms, $lena, $ben);
     gameTestAbandonedPartialInput($game, $now, $rooms, $lena, $ben);
