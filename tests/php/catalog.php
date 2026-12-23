@@ -216,6 +216,7 @@ try {
     catalogCheck($catalog->clip($name('padding.mp3')) === null, 'Nonempty data hidden in ID3 padding is malformed.');
     foreach ([
         [3, 'TIT2', "\0Nachtbus"], [4, 'TPE1', "\3Neonhafen"], [3, 'TPE2', "\0Neonhafen"],
+        [4, 'TSOT', "\3Nachtbus"], [4, 'TSOP', "\3Neonhafen"],
         [4, 'APIC', "\0image/jpeg\0\3\0\xff\xd8\xff\xd9"],
         [2, 'TT2', "\0Nachtbus"], [2, 'TP1', "\0Neonhafen"], [2, 'PIC', "\0JPG\3\0\xff\xd8\xff\xd9"],
     ] as [$version, $field, $value]) {
@@ -259,6 +260,7 @@ try {
 
     $write('operator.log', '');
     $problems = ['title.wav' => 'Titel', 'artist.wav' => 'Interpret', 'APIC.mp3' => 'Cover',
+        'TSOT.mp3' => 'Titel', 'TSOP.mp3' => 'Interpret',
         'cut.mp3' => 'abgeschnitten', 'missing.wav' => 'lesbar', 'bad name.wav' => 'Dateiname'];
     $rows = [];
     foreach (array_keys($problems) as $index => $file) {
@@ -271,9 +273,12 @@ try {
         $catalog->prepare($text);
         throw new RuntimeException('A catalog of rejected clips cannot start a game.');
     } catch (GameError $error) {
-        catalogCheck($error->errorCode === 'catalog_unavailable' && str_contains($error->getMessage(), '0 Songs')
-            && !preg_match('/reject-|Privat|\.mp3|\.wav|INAM|APIC/', $error->getMessage()),
+        catalogCheck($error->errorCode === 'catalog_unavailable'
+            && $error->playerMessage === 'Spielbar: 0 Songs. Ihr braucht mindestens 10 verschiedene Songs.',
             'The player-facing catalog error must only disclose the shortage.');
+        catalogCheck(str_contains($error->getMessage(), $error->playerMessage)
+            && str_contains($error->getMessage(), 'einen lesbaren WAV- oder MP3-Clip'),
+            'The operator must also receive the advice on checking the clips.');
     }
     $log = file($path('operator.log'));
     catalogCheck((bool) array_filter($log, static fn ($line) => str_contains($line, 'reject-incomplete') && str_contains($line, 'Songdaten')),
