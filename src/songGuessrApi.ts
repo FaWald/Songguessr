@@ -1,4 +1,4 @@
-import type { Answers, AnswerSeconds, RoomResponse, Rules, SessionResponse } from './protocol';
+import type { Answers, AnswerSeconds, EarlyFinishTarget, RoomResponse, Rules, SessionResponse } from './protocol';
 
 /**
  * Ordered within a windowVersion. clipLoaded.ok describes decoding independently of output.
@@ -15,7 +15,7 @@ export type MemberAction =
   | { action: 'rematch' }
   | ({ action: 'clipLoaded'; roundId: string; ok: boolean } & WindowAudio)
   | ({ action: 'startCountdown'; roundId: string } & WindowAudio)
-  | ({ action: 'finishEarly'; roundId: string; earlyFinishAt: number } & WindowAudio)
+  | ({ action: 'finishEarly'; roundId: string; earlyFinishAt: number; earlyFinishTarget: EarlyFinishTarget } & WindowAudio)
   | { action: 'replace' | 'advance'; roundId: string }
   | ({ action: 'guess'; roundId: string; answers: Answers; changeId?: string } & Partial<WindowAudio>);
 

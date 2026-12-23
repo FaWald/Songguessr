@@ -188,11 +188,12 @@ test('two tabs share Ben’s seat and score through reload, closing and rejoinin
   await expect(watchedSeat.getByText('Online', { exact: true })).toBeVisible();
 });
 
-test('Ben needs working audio and fresh consent after reloading the lobby', async ({ site }) => {
+test('Ben needs working audio and fresh consent after reloading the lobby with three seconds left', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code, me } = await enterRoom(lena, ben);
-  await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  await readyBoth(lena, ben);
   await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
+  const running = await lena.api.status(code);
 
   await ben.page.addInitScript(() => {
     const NativeAudio = window.AudioContext;
@@ -203,20 +204,27 @@ test('Ben needs working audio and fresh consent after reloading the lobby', asyn
       },
     });
   });
+  await advanceRoomTime(code, 7_000, [lena.api, ben.api]);
+  await expect.poll(() => lobbyTimer(ben.page).textContent(), { intervals: [100] }).toBe('Spielstart in 3 s');
   await ben.page.reload();
   for (const page of [ben.page, lena.page]) {
     await expect(benInLobby(page).getByText('Nicht bereit', { exact: true })).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'Ben hat die Lobby neu geladen' })).toContainText('Noch bestätigen: Ben.');
+    await expect(lobbyTimer(page)).toHaveCount(0);
   }
   await expect(button(ben.page, 'Ton aktivieren')).toBeVisible();
   await button(ben.page, 'Ton testen & bereit').click();
   await expect(ben.page.getByRole('status').filter({ hasText: 'Ton aktivieren' })).toBeVisible();
-  await button(ben.page, 'Ton aktivieren').click();
+  await clickAction(ben.page, 'Ton aktivieren', 'audio');
   await expect(button(ben.page, 'Ton aktivieren')).toBeHidden();
-  expect((await lena.api.status(code)).players).toMatchObject([
-    { nickname: 'Lena' }, { id: me, nickname: 'Ben', onlineWindows: 1, ready: false },
-  ]);
+  await expect.poll(async () => (await lena.api.status(code)).serverTime).toBeGreaterThanOrEqual(running.lobbyEndsAt!);
+  expect(await lena.api.status(code)).toMatchObject({ phase: 'lobby', lobbyEndsAt: null, round: null, players: [
+    { nickname: 'Lena', ready: true },
+    { id: me, nickname: 'Ben', onlineWindows: 1, audioEnabled: true, consented: false, ready: false },
+  ] });
   await clickAction(ben.page, 'Ton testen & bereit', 'ready');
   await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
+  await expect(lobbyTimer(lena.page)).toBeVisible();
 });
 
 test('Ben consents once, needs audio in both tabs and stays unready after closing the tab that withdrew', async ({ site }) => {

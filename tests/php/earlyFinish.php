@@ -11,6 +11,120 @@ function gameTestStayOnline(Game $game, int &$now, string $code, int $until, str
     }
 }
 
+function gameTestBlockedReplacement(Game $game, array $preload, string $lena, string $ben): string
+{
+    $code = $preload['code'];
+    $report = ['action' => 'clipLoaded', 'room' => $code, 'ok' => false, 'audioEnabled' => true];
+    foreach ([2, 3] as $sequence) {
+        $game->action($ben, $report + ['roundId' => $preload['round']['id'], 'audioSequence' => $sequence]);
+    }
+    $replace = ['action' => 'replace', 'room' => $code];
+    $roundId = $game->action($lena, $replace + ['roundId' => $preload['round']['id']])['state']['round']['id'];
+    foreach ([$lena, $ben] as $identity) {
+        foreach ([4, 5] as $sequence) {
+            $game->action($identity, $report + ['roundId' => $roundId, 'audioSequence' => $sequence]);
+        }
+    }
+    gameTestReject(fn() => $game->action($lena, $replace + ['roundId' => $roundId]), 409, 'clip_not_replaceable');
+    return $roundId;
+}
+
+function gameTestBlockedStart(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $preload = gameTestCountdownPreload($game, $now, $rooms, $lena, $ben);
+    $code = $preload['code'];
+    $deadline = $now + 60_000;
+    $now += 5_000;
+    $roundId = gameTestBlockedReplacement($game, $preload, $lena, $ben);
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $roundId, 'earlyFinishAt' => $deadline];
+    gameTestStayOnline($game, $now, $code, $deadline - 1, $lena, $ben);
+    gameTestReject(fn() => $game->action($lena, $finish), 409, 'early_finish_unavailable');
+    $now++;
+    $host = $game->status($lena, $code)['state'];
+    $guest = $game->status($ben, $code)['state'];
+    gameTestCheck($host['phase'] === 'preload' && $host['round']['id'] === $roundId && !$host['round']['canReplaceClip']
+        && array_column($host['players'], 'clipStatus') === ['error', 'error']
+        && $host['round']['earlyFinishAt'] === $now && $guest['round']['earlyFinishAt'] === null,
+        'After 60 seconds with no playable seat only the host may end the wait, even after a failed replacement.');
+    gameTestReject(fn() => $game->action($ben, $finish), 409, 'early_finish_unavailable');
+    $lobby = $game->action($lena, $finish)['state'];
+    gameTestCheck($lobby['phase'] === 'lobby' && $lobby['round'] === null && $lobby['lobbyEndsAt'] === null
+        && $lobby['code'] === $code && $lobby['rules'] === $preload['rules'] && $lobby['previousReveal'] === null
+        && array_column($lobby['players'], 'consented') === [false, false] && array_column($lobby['players'], 'ready') === [false, false],
+        'Without a completed round both players must return to the same lobby and confirm again.');
+    gameTestReject(fn() => $game->action($lena, $finish), 409, 'stale_round');
+    gameTestReject(fn() => $game->action($ben, ['action' => 'ready', 'room' => $code, 'ready' => true,
+        'revision' => $preload['revision'], 'audioEnabled' => true, 'audioSequence' => 6]), 409, 'stale_consent');
+    gameTestStayOnline($game, $now, $code, $now + 15_000, $lena, $ben);
+    $waiting = $game->status($ben, $code)['state'];
+    gameTestCheck($waiting['phase'] === 'lobby' && $waiting['lobbyEndsAt'] === null && $waiting['round'] === null,
+        'Staying online after a blocked start must not trigger another game.');
+}
+
+function gameTestBlockedAfterReveal(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $rules = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
+    foreach ([0, 1] as $points) {
+        ['code' => $code, 'round' => $first] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+        $now = $first['startAt'];
+        if ($points === 1) {
+            $year = array_column($first['options']->year, 'id', 'label')['2014'];
+            $game->action($ben, ['action' => 'guess', 'room' => $code, 'roundId' => $first['id'], 'answers' => ['year' => $year]]);
+        }
+        gameTestStayOnline($game, $now, $code, $first['answerEndsAt'], $lena, $ben);
+        $reveal = $game->status($lena, $code)['state']['round'];
+        $now = $reveal['advanceAt'];
+        $next = $game->action($lena, ['action' => 'advance', 'room' => $code, 'roundId' => $first['id']])['state'];
+        $roundId = gameTestBlockedReplacement($game, $next, $lena, $ben);
+        gameTestStayOnline($game, $now, $code, $now + 60_000, $lena, $ben);
+        $host = $game->status($lena, $code)['state'];
+        gameTestCheck(($host['round']['earlyFinishTarget'] ?? null) === 'finale' && $host['round']['earlyFinishAt'] === $now,
+            'A completed round must offer the host a finale even without a hit.');
+        $finale = $game->action($lena, ['action' => 'finishEarly', 'room' => $code, 'roundId' => $roundId, 'earlyFinishAt' => $now])['state'];
+        foreach ([$finale, $game->status($ben, $code)['state']] as $state) {
+            gameTestCheck($state['phase'] === 'finale' && $state['totalRounds'] === 1 && $state['round'] === null
+                && $state['previousReveal'] === ['roundId' => $first['id'], 'roundNumber' => 1] + $reveal['reveal']
+                && array_column($state['players'], 'score') === [0, $points],
+                "Discarding a failed replacement must preserve the first round and the 0:$points score for both players.");
+        }
+    }
+}
+
+function gameTestEarlyFinishHandover(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $input = ['title' => 'off', 'artist' => 'text', 'year' => 'off'];
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
+    $now = $round['startAt'];
+    $game->status($lena, $code, audioEnabled: false, audioSequence: 2);
+    $game->status($ben, $code, audioEnabled: false, audioSequence: 2);
+    gameTestStayOnline($game, $now, $code, $now + 60_000, $ben);
+    $acting = $game->status($ben, $code)['state'];
+    gameTestCheck($acting['hostId'] === $acting['me'] && $acting['round']['earlyFinishAt'] === $now
+        && $acting['round']['earlyFinishTarget'] === 'lobby',
+        'The acting host can end an unscored first input round when nobody has audio.');
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'], 'earlyFinishAt' => $now];
+    $returned = $game->status($lena, $code)['state'];
+    gameTestCheck($returned['hostId'] === $returned['me'] && $returned['round']['earlyFinishAt'] === $now,
+        'The founder immediately regains the choice without restarting the wait.');
+    gameTestReject(fn() => $game->action($ben, $finish), 409, 'early_finish_unavailable');
+
+    $alone = $game->status($lena, $code, audioEnabled: true, audioSequence: 3)['state'];
+    gameTestCheck($alone['round']['earlyFinishTarget'] === 'finale', 'A sole playable host can now choose the finale.');
+    // A confirmation sent while Lena was still silent must not open a different destination.
+    gameTestReject(fn() => $game->action($lena, $finish + ['earlyFinishTarget' => 'lobby']), 409, 'early_finish_unavailable');
+    $game->status($lena, $code, audioEnabled: false, audioSequence: 4);
+    $guest = $game->status($ben, $code, audioEnabled: true, audioSequence: 3)['state'];
+    gameTestCheck($guest['round']['earlyFinishAt'] === $now && $guest['round']['earlyFinishTarget'] === 'finale'
+        && $game->status($lena, $code)['state']['round']['earlyFinishAt'] === null,
+        'As soon as Ben can play, only he may decide on the original deadline.');
+    gameTestReject(fn() => $game->action($lena, $finish), 409, 'early_finish_unavailable');
+    $game->status($lena, $code, audioEnabled: true, audioSequence: 5);
+    gameTestReject(fn() => $game->action($ben, $finish), 409, 'early_finish_unavailable');
+    $both = $game->status($ben, $code)['state'];
+    gameTestCheck($both['phase'] === 'playing' && $both['round']['earlyFinishAt'] === null,
+        'Two playable seats revoke the choice and the same input round continues.');
+}
+
 function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $input = ['title' => 'off', 'artist' => 'text', 'year' => 'off'];

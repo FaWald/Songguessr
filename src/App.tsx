@@ -384,9 +384,10 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
               <strong className="lobby-timer" role="timer" aria-label="Sekunden bis zum Spielstart">
                 {lobbySecondsLeft > 0 ? `Spielstart in ${lobbySecondsLeft} s` : 'Start wird geprüft …'}
               </strong>
-              <p className="help" role="status">Alle sind bereit. Gleich laden wir den ersten Clip.</p>
+              <p className="help" role="status">{online.length < room.players.length
+                ? 'Wer offline ist, kann später einsteigen.' : 'Alle sind bereit. Gleich laden wir den ersten Clip.'}</p>
             </div>
-          ) : !room.notice && (
+          ) : !room.catalogBlocked && (
             <p className="help">{online.length < 2 ? 'Für den Start müssen mindestens zwei Personen online sein.'
               : 'Sobald alle Anwesenden bereit sind, startet der 15-Sekunden-Timer.'}</p>
           )}
@@ -536,7 +537,9 @@ function AudioMessage({ room, controller }: { room: RoomState; controller: Contr
 function EarlyFinish({ room, controller }: { room: RoomState; controller: Controller }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const disabled = controller.busy || controller.guessing || controller.connectionIssue;
-  if (room.round?.earlyFinishAt == null || room.serverTime < room.round.earlyFinishAt) return null;
+  if (room.round?.earlyFinishAt == null || room.round.earlyFinishTarget == null
+    || room.serverTime < room.round.earlyFinishAt) return null;
+  const toLobby = room.round.earlyFinishTarget === 'lobby';
 
   function confirm() {
     dialog.current?.close();
@@ -547,18 +550,25 @@ function EarlyFinish({ room, controller }: { room: RoomState; controller: Contro
     <>
       <div className="message message--action">
         <Icon name="people" />
-        <p role="status">Nur du bist spielbereit. Du kannst weiter warten oder ins Finale wechseln.</p>
+        <p role="status">
+          {room.round.earlyFinishAsHost ? 'Niemand ist spielbereit.' : 'Nur du bist spielbereit.'}{' '}
+          Du kannst weiter warten oder {toLobby ? 'in die Lobby zurückkehren' : 'ins Finale wechseln'}.
+        </p>
         <button type="button" className="button button--secondary" aria-haspopup="dialog"
           onClick={() => dialog.current?.showModal()} disabled={disabled}>Partie vorzeitig beenden</button>
       </div>
-      <dialog className="panel stage-panel confirmation" ref={dialog} aria-labelledby="finish-heading" aria-describedby="finish-hint">
-        <h2 id="finish-heading">Jetzt ins Finale?</h2>
+      <dialog key={room.round.earlyFinishTarget} className="panel stage-panel confirmation" ref={dialog}
+        aria-labelledby="finish-heading" aria-describedby="finish-hint">
+        <h2 id="finish-heading">{toLobby ? 'Zurück zur Lobby?' : 'Jetzt ins Finale?'}</h2>
         <p className="muted" id="finish-hint">
-          {room.phase !== 'reveal' && 'Diese Runde entfällt ohne Wertung. '}Alle behalten ihre bisherigen Punkte.
+          {room.phase !== 'reveal' && 'Diese Runde entfällt ohne Wertung. '}
+          {toLobby ? 'Alle müssen ihre Bereitschaft erneut bestätigen.' : 'Alle behalten ihre bisherigen Punkte.'}
         </p>
         <div className="phase-actions">
           <button type="button" className="button button--secondary" onClick={() => dialog.current?.close()}>Weiter warten</button>
-          <button type="button" className="button button--warning" onClick={confirm} disabled={disabled}>Zum Finale</button>
+          <button type="button" className="button button--warning" onClick={confirm} disabled={disabled}>
+            {toLobby ? 'Zurück zur Lobby' : 'Zum Finale'}
+          </button>
         </div>
       </dialog>
     </>
