@@ -1,0 +1,94 @@
+<?php
+declare(strict_types=1);
+
+function gameTestReady(Game $game, string $identity, string $code, int $audioSequence = 1): array
+{
+    $lobby = $game->status($identity, $code)['state'];
+    return $game->action($identity, ['action' => 'ready', 'room' => $code, 'revision' => $lobby['revision'],
+        'ready' => true, 'audioEnabled' => true, 'audioSequence' => $audioSequence])['state'];
+}
+
+function gameTestLobbyReadiness(Game $game, int &$now, array &$rooms): void
+{
+    $lena = bin2hex(random_bytes(32));
+    $ben = bin2hex(random_bytes(32));
+    $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
+    $main = ['room' => $code, 'windowId' => 'main'];
+    $joined = $game->action($ben, $main + ['action' => 'join', 'nickname' => 'Ben'])['state'];
+    $first = $main + ['action' => 'ready', 'revision' => $joined['revision'],
+        'ready' => true, 'audioEnabled' => true, 'audioSequence' => 1];
+    gameTestReject(fn() => $game->action($ben, ['audioEnabled' => false] + $first), 409, 'audio_required');
+    $game->action($ben, $first);
+    $settings = ['action' => 'rules', 'room' => $code, 'rules' => $joined['rules']];
+    $unchanged = $game->action($lena, $settings)['state'];
+    gameTestCheck($unchanged['players'][1]['ready'], 'Saving the same rules must not revoke consent.');
+    $changed = $game->action($lena, $settings + ['answerSeconds' => 30])['state'];
+    gameTestCheck(!$changed['players'][1]['consented'] && !$changed['players'][1]['ready']
+        && $changed['players'][1]['audioEnabled'], 'Consent only applies to the current rules; audio stays active.');
+    gameTestReject(fn() => $game->action($ben, $first), 409, 'stale_consent');
+    $game->action($ben, ['revision' => $changed['revision'], 'audioSequence' => 2] + $first);
+    $game->status($ben, $code, 'background', 1, false, 1);
+
+    $now += 9_999;
+    $both = $game->status($ben, $code, 'main', 1, true, 3)['state']['players'][1];
+    gameTestCheck($both['onlineWindows'] === 2 && $both['consented'] && !$both['ready'],
+        'A silent background window must still block the seat at 9,999 ms.');
+    $now++;
+    $one = $game->status($lena, $code)['state']['players'][1];
+    gameTestCheck($one['onlineWindows'] === 1 && $one['ready'],
+        'A silent window must drop out at 10,000 ms without revoking consent.');
+    $back = $game->status($ben, $code, 'background', 1, false, 2)['state']['players'][1];
+    gameTestCheck($back['onlineWindows'] === 2 && !$back['ready'], 'The returning silent window must count again.');
+    $audible = $game->status($ben, $code, 'background', 1, true, 3)['state']['players'][1];
+    gameTestCheck($audible['ready'], 'One consent and two active audio outputs must suffice.');
+
+    $now += 10_000;
+    $offline = $game->status($lena, $code)['state']['players'][1];
+    gameTestCheck(!$offline['online'] && !$offline['ready'], 'An offline seat cannot be ready.');
+    $lobby = $game->status($ben, $code, 'main', 1, true, 4)['state'];
+    $returned = $lobby['players'][1];
+    gameTestCheck($returned['id'] === $one['id'] && !$returned['consented'] && !$returned['ready'],
+        'After the entire seat was offline, restoring audio must not replace fresh consent.');
+
+    $ready = $main + ['action' => 'ready', 'ready' => true, 'revision' => $lobby['revision'], 'windowVersion' => 1,
+        'audioEnabled' => true, 'audioSequence' => 10];
+    $game->action($ben, $ready);
+    $game->status($ben, $code, 'main', 1, false, 12);
+    $delayed = $game->status($ben, $code, 'main', 1, true, 11)['state']['players'][1];
+    gameTestCheck($delayed['consented'] && !$delayed['ready'],
+        'A delayed positive report cannot override a newer interruption in the same window.');
+    $game->status($ben, $code, 'main', 2, false, 1);
+    gameTestReject(fn() => $game->action($ben, $ready), 409, 'stale_window');
+    $enabled = $game->status($ben, $code, 'main', 2, true, 2)['state']['players'][1];
+    gameTestCheck(!$enabled['consented'] && !$enabled['ready'],
+        'Neither the replaced window nor reactivating audio may restore pre-reload consent.');
+
+    $fresh = $game->status($ben, $code, 'main', 2)['state'];
+    $confirmed = ['windowVersion' => 2, 'revision' => $fresh['revision'], 'audioSequence' => 3] + $ready;
+    $game->action($ben, $confirmed);
+    $other = $game->status($ben, $code, 'background', 1, true, 4)['state'];
+    gameTestCheck($other['players'][1]['ready'], 'The new window must be able to consent.');
+    $game->action($ben, ['action' => 'ready', 'room' => $code, 'windowId' => 'background',
+        'ready' => false, 'revision' => $other['revision'], 'audioEnabled' => true, 'audioSequence' => 5]);
+    gameTestReject(fn() => $game->action($ben, $confirmed), 409, 'stale_consent');
+    $seen = $game->status($lena, $code)['state']['players'][1];
+    gameTestCheck(!$seen['consented'] && !$seen['ready'], 'An old confirmation must not undo withdrawal from another window.');
+
+    $lobby = gameTestReady($game, $lena, $code);
+    $game->action($ben, ['revision' => $lobby['revision'], 'audioSequence' => 4] + $confirmed);
+    $game->status($ben, $code, 'background', 1, false, 6);
+    $start = ['action' => 'start', 'room' => $code];
+    gameTestReject(fn() => $game->action($lena, $start), 409, 'players_not_ready');
+    $game->status($ben, $code, 'background', 1, true, 7);
+    $preload = $game->action($lena, $start)['state'];
+    $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $preload['round']['id'], 'ok' => true];
+    $game->action($lena, $loaded + ['audioEnabled' => true, 'audioSequence' => 2]);
+    $game->action($ben, $loaded + ['windowId' => 'background', 'audioEnabled' => false, 'audioSequence' => 8]);
+    $waiting = $game->action($ben, $loaded + $main + ['windowVersion' => 2,
+        'audioEnabled' => true, 'audioSequence' => 5])['state'];
+    gameTestCheck($waiting['phase'] === 'preload' && $waiting['round']['startAt'] === null
+        && !$waiting['players'][1]['audioEnabled'] && $waiting['players'][1]['clipStatus'] === 'ready',
+        'Decoding in both windows cannot compensate for missing audio or turn it into a clip error.');
+    $restored = $game->status($ben, $code, 'background', 1, true, 9)['state'];
+    gameTestCheck($restored['phase'] === 'countdown', 'Restoring audio should reuse the successfully decoded clip.');
+}

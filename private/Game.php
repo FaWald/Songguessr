@@ -35,7 +35,7 @@ final class Game
         if ($action === 'create') {
             return $this->create(self::sessionKey($identity), $payload);
         }
-        if (!in_array($action, ['join', 'rules', 'ready', 'removePlayer', 'start', 'clipLoaded',
+        if (!in_array($action, ['join', 'rules', 'ready', 'audio', 'removePlayer', 'start', 'clipLoaded',
             'replace', 'guess', 'advance', 'rematch'], true)) {
             throw new GameError(400, 'invalid_action', 'Unbekannte Spielaktion.');
         }
@@ -43,9 +43,17 @@ final class Game
         return $this->roomRequest($identity, self::code($payload['room'] ?? null), $payload);
     }
 
-    public function status(string $identity, string $code, mixed $windowId = null, mixed $windowVersion = 1): array
+    public function status(
+        string $identity,
+        string $code,
+        mixed $windowId = null,
+        mixed $windowVersion = 1,
+        mixed $audioEnabled = null,
+        mixed $audioSequence = null,
+    ): array
     {
-        return $this->roomRequest($identity, self::code($code), compact('windowId', 'windowVersion'));
+        return $this->roomRequest($identity, self::code($code),
+            compact('windowId', 'windowVersion', 'audioEnabled', 'audioSequence'));
     }
 
     public function clip(string $identity, string $code, string $roundId): array
@@ -128,12 +136,13 @@ final class Game
             $me = null;
             $windows = PlayerWindows::inRoom($this->db, $code);
             foreach ($this->query(
-                'SELECT id, session_key, nickname, nickname_key, seat, is_ready, score, clip_status
+                'SELECT id, session_key, nickname, nickname_key, seat, has_consented, consent_reset_revision, score, clip_status
                  FROM sg_players WHERE room_code = ? ORDER BY seat',
                 [$code]
             )->fetchAll(PDO::FETCH_ASSOC) as $player) {
                 $id = $player['id'];
-                $player['is_ready'] = (int) $player['is_ready'];
+                $player['has_consented'] = (int) $player['has_consented'];
+                $player['consent_reset_revision'] = (int) $player['consent_reset_revision'];
                 $player['score'] = (int) $player['score'];
                 $player['windows'] = $windows[$id] ?? new PlayerWindows();
                 $players[$id] = $player;
@@ -168,7 +177,13 @@ final class Game
             }
 
             // Presence is time-derived. Repeated polls do not constitute a new revision.
-            $players[$me]['windows']->heartbeat($payload, $now);
+            $myWindows = $players[$me]['windows'];
+            $returning = isset($beforePlayers[$me]) && $myWindows->onlineCount($now) === 0;
+            $hadAudio = $myWindows->allAudioEnabled($now);
+            $reloaded = $myWindows->heartbeat($payload, $now);
+            if ($room['phase'] === 'lobby' && ($reloaded || ($returning && $players[$me]['has_consented']))) {
+                self::resetConsent($players[$me], $room);
+            }
             $this->electHost($room, $players, $now);
             if ($room['phase'] === 'countdown' && $now >= (int) $room['start_at']) {
                 $room['phase'] = 'playing';
@@ -177,15 +192,18 @@ final class Game
             $guess = $this->applyAction($room, $players, $me, $payload, $now);
             if ($room['phase'] === 'preload') {
                 $online = self::onlinePlayers($players, $now);
-                if ($online !== [] && array_diff(array_column($online, 'clip_status'), ['ready']) === []) {
+                $waiting = array_filter($online, static fn(array $player): bool =>
+                    $player['clip_status'] !== 'ready' || !$player['windows']->allAudioEnabled($now));
+                if ($online !== [] && $waiting === []) {
                     $room['phase'] = 'countdown';
                     $room['start_at'] = $this->now() + self::START_DELAY_MS;
                 }
             }
 
             $playerChanged = $this->savePlayers($code, $beforePlayers, $players);
-            $players[$me]['windows']->save($this->db, $code, $me);
-            $visibleChange = $playerChanged || $room !== $beforeRoom;
+            $myWindows->save($this->db, $code, $me);
+            $visibleChange = $playerChanged || $room !== $beforeRoom
+                || (in_array($room['phase'], ['lobby', 'preload'], true) && $hadAudio !== $myWindows->allAudioEnabled($now));
             $cleanupDue = $now - (int) $room['active_at'] >= self::ACTIVITY_MS;
             if ($cleanupDue) {
                 $room['active_at'] = $now;
@@ -220,6 +238,13 @@ final class Game
                     $payload['rules'] ?? null,
                     array_key_exists('answerSeconds', $payload) ? $payload['answerSeconds'] : (int) $room['answer_seconds'],
                 );
+                if ($settings === Catalog::gameRules(self::decode($room['rules_json']), (int) $room['answer_seconds'])) {
+                    break;
+                }
+                foreach ($players as &$player) {
+                    self::resetConsent($player, $room);
+                }
+                unset($player);
                 $room['rules_json'] = self::encode($settings['rules']);
                 // Remember the host's previous duration while text-only rules are active.
                 $room['answer_seconds'] = $settings['answerSeconds'] ?? $room['answer_seconds'];
@@ -227,7 +252,19 @@ final class Game
 
             case 'ready':
                 $this->expectPhase($room, 'lobby');
-                $players[$me]['is_ready'] = (int) self::boolean($payload, 'ready');
+                $consent = self::boolean($payload, 'ready');
+                $revision = $payload['revision'] ?? null;
+                if (!is_int($revision) || $revision < 1 || $revision > (int) $room['revision']
+                    || $revision < $players[$me]['consent_reset_revision']) {
+                    throw new GameError(409, 'stale_consent', 'Die Lobby hat sich geändert. Prüfe deine Bereitschaft erneut.');
+                }
+                if (!$consent) {
+                    self::resetConsent($players[$me], $room);
+                } elseif (($payload['audioEnabled'] ?? null) !== true || !$players[$me]['windows']->currentAudioEnabled()) {
+                    throw new GameError(409, 'audio_required', 'Aktiviere zuerst den Ton in diesem Spielfenster.');
+                } else {
+                    $players[$me]['has_consented'] = 1;
+                }
                 break;
 
             case 'removePlayer':
@@ -247,7 +284,8 @@ final class Game
                 $this->expectHost($room, $me);
                 $this->expectPhase($room, 'lobby');
                 $online = self::onlinePlayers($players, $now);
-                if (count($online) < 2 || in_array(0, array_column($online, 'is_ready'), true)) {
+                $waiting = array_filter($online, static fn(array $player): bool => !self::isReady($player, $now));
+                if (count($online) < 2 || $waiting !== []) {
                     throw new GameError(409, 'players_not_ready', 'Mindestens zwei Personen müssen online und alle verbundenen Personen bereit sein.');
                 }
                 $pool = $this->catalog->prepare(self::decode($room['rules_json']));
@@ -305,7 +343,7 @@ final class Game
                 $this->finish($room, $players, 'lobby');
                 foreach ($players as &$player) {
                     $player['score'] = 0;
-                    $player['is_ready'] = 0;
+                    self::resetConsent($player, $room);
                 }
                 unset($player);
                 break;
@@ -416,7 +454,9 @@ final class Game
             'serverTime' => $now, 'me' => $me, 'hostId' => $room['host_id'],
             ...Catalog::gameRules($rules, (int) $room['answer_seconds']),
             'players' => array_values(array_map(static fn(array $player): array => [
-                'id' => $player['id'], 'nickname' => $player['nickname'], 'ready' => (bool) $player['is_ready'],
+                'id' => $player['id'], 'nickname' => $player['nickname'],
+                'consented' => (bool) $player['has_consented'], 'ready' => self::isReady($player, $now),
+                'audioEnabled' => $player['windows']->allAudioEnabled($now),
                 'online' => self::isOnline($player, $now), 'score' => $player['score'],
                 'onlineWindows' => $player['windows']->onlineCount($now),
                 'clipStatus' => $player['clip_status'],
@@ -438,6 +478,18 @@ final class Game
         }
     }
 
+    private static function resetConsent(array &$player, array $room): void
+    {
+        $player['has_consented'] = 0;
+        // Other seats may confirm concurrently. Only a reset for this seat invalidates older clicks.
+        $player['consent_reset_revision'] = (int) $room['revision'] + 1;
+    }
+
+    private static function isReady(array $player, int $now): bool
+    {
+        return $player['has_consented'] && $player['windows']->allAudioEnabled($now);
+    }
+
     private static function isOnline(array $player, int $now): bool
     {
         return $player['windows']->onlineCount($now) > 0;
@@ -453,7 +505,8 @@ final class Game
         return [
             'id' => self::opaqueId(), 'session_key' => $sessionKey, 'nickname' => $nickname,
             'nickname_key' => hash('sha256', mb_convert_case($nickname, MB_CASE_FOLD, 'UTF-8')),
-            'seat' => $seat, 'is_ready' => 0, 'score' => 0, 'clip_status' => 'waiting', 'windows' => new PlayerWindows(),
+            'seat' => $seat, 'has_consented' => 0, 'consent_reset_revision' => 0,
+            'score' => 0, 'clip_status' => 'waiting', 'windows' => new PlayerWindows(),
         ];
     }
 
@@ -479,12 +532,11 @@ final class Game
                 $visibleChange = true;
             } elseif ($before[$id] !== $player) {
                 $this->query(
-                    'UPDATE sg_players SET is_ready = ?, score = ?, clip_status = ?
+                    'UPDATE sg_players SET has_consented = ?, consent_reset_revision = ?, score = ?, clip_status = ?
                      WHERE room_code = ? AND id = ?',
-                    [$player['is_ready'], $player['score'], $player['clip_status'], $code, $id]
+                    [$player['has_consented'], $player['consent_reset_revision'], $player['score'], $player['clip_status'], $code, $id]
                 );
-                $visibleChange = $visibleChange || $before[$id]['is_ready'] !== $player['is_ready']
-                    || $before[$id]['score'] !== $player['score'] || $before[$id]['clip_status'] !== $player['clip_status'];
+                $visibleChange = true;
             }
         }
         return $visibleChange;

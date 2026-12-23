@@ -357,11 +357,12 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
 
         <div className="ready-actions">
           <div className="action-group">
-            <button type="button" className={`button ${me?.ready ? 'button--secondary' : 'button--primary'}`} onClick={() => { if (!controller.busy) void controller.toggleReady(); }} aria-disabled={controller.busy || undefined}>
-              <Icon name={me?.ready ? 'check' : 'headphones'} size={18} />
-              {me?.ready ? 'Nicht mehr bereit' : 'Ton testen & bereit'}
+            <button type="button" className={`button ${me?.consented ? 'button--secondary' : 'button--primary'}`} onClick={() => { if (!controller.busy) void controller.toggleReady(); }} aria-disabled={controller.busy || undefined}>
+              <Icon name={me?.consented ? 'check' : 'headphones'} size={18} />
+              {me?.consented ? 'Nicht mehr bereit' : 'Ton testen & bereit'}
             </button>
-            <p className="help">{me?.ready ? 'Du bist bereit.' : 'Ein kurzer Testton startet.'}</p>
+            <p className="help">{!me?.consented ? 'Ein kurzer Testton startet.' : me.ready ? 'Du bist bereit.'
+              : 'Du hast zugesagt. Aktiviere den Ton in allen Spielfenstern.'}</p>
           </div>
           {host ? (
             <div className="action-group action-group--start">
@@ -420,6 +421,9 @@ function People({ room, controller }: { room: RoomState; controller: Controller 
                 <span className={`presence${player.online ? ' presence--online' : ''}`}>{player.online ? 'Online' : 'Offline'}</span>
                 {player.onlineWindows > 1 && <span>{player.onlineWindows} Spielfenster</span>}
                 {room.phase === 'lobby' && <span>{player.ready ? 'Bereit' : 'Nicht bereit'}</span>}
+                {player.online && !player.audioEnabled && (room.phase === 'preload' || (room.phase === 'lobby' && player.consented)) && (
+                  <span>Ton fehlt</span>
+                )}
                 {room.phase === 'preload' && (
                   <span className={player.clipStatus === 'error' ? 'clip-error' : ''}>{CLIP_STATUS[player.clipStatus]}</span>
                 )}
@@ -497,7 +501,7 @@ function Preload({ room, controller }: { room: RoomState; controller: Controller
       <span className="phase-icon"><Icon name="note" size={32} /></span>
       <p className="eyebrow">Clip wird vorgeladen</p>
       <h1 id="preload-heading">Gleich kommt Musik.</h1>
-      <p className="muted">Ihr startet gemeinsam, sobald der Clip geladen ist.</p>
+      <p className="muted">Ihr startet gemeinsam, sobald alle den Clip geladen und den Ton aktiviert haben.</p>
       <p className="load-status" role="status">{loaded} von {online.length} online haben den Clip geladen.</p>
       {hasError && (
         <p className="field-warning">Bei mindestens einer Person konnte der Clip nicht geladen werden. Die betroffenen Geräte sind im Zwischenstand markiert.</p>

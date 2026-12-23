@@ -58,7 +58,10 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', hostId: 'p1',
     rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null,
-    players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, onlineWindows: 1, score: 0, clipStatus: 'waiting' }],
+    players: [{
+      id: 'p1', nickname: 'Ada', consented: false, audioEnabled: false, ready: false,
+      online: true, onlineWindows: 1, score: 0, clipStatus: 'waiting',
+    }],
     round: phase === 'lobby' || phase === 'finale' ? null : {
       id: ROUND, number: 1, startAt, options: {},
       reveal: phase === 'reveal'
@@ -372,6 +375,80 @@ describe('multiplayer playback', () => {
     expect(calls.filter(call => call.url.startsWith('api/clip.php'))).toHaveLength(1);
   });
 
+  it('reports audio separately in Ben’s two windows even if a running context fails to play the test tone', async () => {
+    const first = makeClient();
+    const second = makeClient();
+    const room = state('lobby', 1);
+    room.players[0] = { ...room.players[0], nickname: 'Ben', onlineWindows: 2 };
+    const calls = serve(({ url, body }) => {
+      if (body.action === 'ready') {
+        room.players[0].consented = true;
+        room.revision++;
+      }
+      if (url === 'api/status.php' || body.action === 'ready' || body.action === 'audio') {
+        return reply({ ...room, serverTime: serverNow() });
+      }
+    });
+    first.client.followInvite(ROOM);
+    second.client.followInvite(ROOM);
+    await tick();
+    const reports = () => calls.filter(call => call.url === 'api/status.php').map(call => call.body);
+    const [main, other] = reports();
+    expect(main.windowId).not.toBe(other.windowId);
+    await first.client.toggleReady();
+    expect(first.context.tones[0].start).toHaveBeenCalledOnce();
+    expect(first.view.room?.players[0]).toMatchObject({ consented: true, ready: false });
+
+    vi.spyOn(second.context, 'createOscillator').mockImplementationOnce(() => { throw new Error('Blocked'); });
+    expect(await second.client.enableAudio()).toBe(false);
+    expect(second.view.audioIssue).toContain('Testton');
+    await tick(1_400);
+    const latest = (windowId: unknown) => reports().filter(report => report.windowId === windowId).at(-1);
+    expect(latest(main.windowId)?.audioEnabled).toBe(true);
+    expect(latest(other.windowId)?.audioEnabled).toBe(false);
+
+    first.context.setState('suspended');
+    expect(first.view.audioIssue).toContain('Ton aktivieren');
+    expect(await second.client.enableAudio()).toBe(true);
+    expect(second.context.tones[0].start).toHaveBeenCalledOnce();
+    await tick(1_400);
+    expect(latest(main.windowId)?.audioEnabled).toBe(false);
+    expect(latest(other.windowId)?.audioEnabled).toBe(true);
+    expect(calls.filter(call => call.body.action === 'ready')).toHaveLength(1);
+  });
+
+  it('reports a decoded clip separately from audio and restores output during a pending preload poll', async () => {
+    const held = deferred<Response>();
+    const room = state('preload', 3);
+    let polls = 0;
+    const calls = serve(({ url, body }) => {
+      if (url === 'api/status.php') return ++polls === 1 ? reply(room) : held.promise;
+      if (body.action === 'clipLoaded') return reply(room);
+      if (body.action === 'audio') return reply({
+        ...room, revision: 4, players: [{ ...room.players[0], audioEnabled: true, clipStatus: 'ready' }],
+      });
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    const decoded = calls.find(call => call.body.action === 'clipLoaded')!.body;
+    expect(decoded).toMatchObject({ roundId: ROUND, ok: true, audioEnabled: false });
+    expect(game.view.audioIssue).toContain('Ton aktivieren');
+
+    game.client.wake();
+    await tick();
+    expect(await game.client.enableAudio()).toBe(true);
+    await tick();
+    const restored = calls.at(-1)!.body;
+    expect(restored).toMatchObject({ windowId: decoded.windowId, audioEnabled: true });
+    expect(restored.audioSequence).toBeGreaterThan(decoded.audioSequence as number);
+    expect(polls).toBe(2);
+    expect(game.context.decodeAudioData).toHaveBeenCalledOnce();
+    held.resolve(reply(room));
+    await tick();
+    expect(game.view.room?.players[0]).toMatchObject({ audioEnabled: true, clipStatus: 'ready' });
+  });
+
   it('only marks the player ready after producing a test tone, and retries failed clips individually', async () => {
     let room = state('lobby', 1);
     const game = makeClient();
@@ -379,7 +456,7 @@ describe('multiplayer playback', () => {
       if (call.url === 'api/status.php') return reply(room);
       if (call.body.action === 'ready') {
         expect(game.context.tones[0].start).toHaveBeenCalled();
-        room = { ...state('lobby', 2), players: [{ ...room.players[0], ready: true }] };
+        room = { ...state('lobby', 2), players: [{ ...room.players[0], consented: true, audioEnabled: true, ready: true }] };
         return reply(room);
       }
       if (call.body.action === 'start') {

@@ -9,6 +9,7 @@ if (PHP_SAPI !== 'cli') {
 $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR;
 require_once $private . 'Game.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
+require_once __DIR__ . '/lobbyReadiness.php';
 
 function gameTestDb(): PDO
 {
@@ -149,6 +150,7 @@ $outsider = bin2hex(random_bytes(32));
 $timeout = $db->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
 $rooms = [];
 try {
+    gameTestLobbyReadiness($game, $now, $rooms);
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
     $other = $game->action($outsider, ['action' => 'create', 'nickname' => 'Dana'])['state'];
@@ -200,8 +202,8 @@ try {
 
     gameTestReject(fn() => $act($ben, 'start'), 403, 'host_only');
     gameTestReject(fn() => $act($lena, 'start'), 409, 'players_not_ready');
-    $act($lena, 'ready', ['ready' => true]);
-    $act($ben, 'ready', ['ready' => true]);
+    gameTestReady($game, $lena, $code);
+    gameTestReady($game, $ben, $code);
     $preload = $act($lena, 'start')['state'];
     gameTestReject(fn() => $act($lena, 'rules', ['rules' => $alternative, 'answerSeconds' => 30]), 409, 'invalid_phase');
     $locked = $game->status($ben, $code)['state'];
@@ -284,8 +286,8 @@ try {
         'Rematch did not reset the same room with a newer revision.');
 
     $act($lena, 'rules', ['rules' => ['title' => 'off', 'artist' => 'off', 'year' => 'text']]);
-    $act($lena, 'ready', ['ready' => true]);
-    $act($ben, 'ready', ['ready' => true]);
+    gameTestReady($game, $lena, $code, 2);
+    gameTestReady($game, $ben, $code, 2);
     $preload = $act($lena, 'start')['state'];
     gameTestCheck($preload['round']['options'] instanceof stdClass && (array) $preload['round']['options'] === [],
         'Year-only text game did not serialize an empty options map.');
@@ -293,7 +295,7 @@ try {
     $waiting = $act($lena, 'clipLoaded', ['roundId' => $roundId, 'ok' => true])['state'];
     gameTestCheck($waiting['phase'] === 'preload', 'Counted an online waiting player as ready.');
     $now += 11_000;
-    $countdown = $game->status($lena, $code)['state'];
+    $countdown = $game->status($lena, $code, audioEnabled: true, audioSequence: 3)['state'];
     gameTestCheck($countdown['phase'] === 'countdown' && !$countdown['players'][1]['online'], 'An offline player blocked preload.');
     $now += 26_000;
     $playing = $game->status($ben, $code)['state'];
@@ -319,7 +321,8 @@ try {
         && $short['totalRounds'] === 2 && $short['notice'] !== null && array_column($short['players'], 'score') === [0, 1],
         'A failed clip ended the party instead of using the remaining playable reserve.');
     $shortId = $short['round']['id'];
-    $countdown = $act($ben, 'clipLoaded', ['roundId' => $shortId, 'ok' => true])['state'];
+    $countdown = $act($ben, 'clipLoaded', ['roundId' => $shortId, 'ok' => true,
+        'audioEnabled' => true, 'audioSequence' => 3])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The remaining clip could not be played.');
     $now = $countdown['round']['startAt'];
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
