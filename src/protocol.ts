@@ -56,6 +56,7 @@ export interface Round {
   earlyFinishTarget: EarlyFinishTarget | null;
   earlyFinishAsHost: boolean; // True when acting for a room with no playable seats.
   myAnswers: Answers | null;
+  myAnswerRevision?: number; // Room revision that accepted this seat's current timed answer.
   savedInAnotherWindow?: boolean;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;

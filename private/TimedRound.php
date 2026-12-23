@@ -39,7 +39,9 @@ final class TimedRound
         $hit = Catalog::correct($round, $rules, $answers)
             ? ($round['responses'][$playerId]['hit'] ?? [$now, $revision])
             : null;
-        $round['responses'][$playerId] = ['answers' => $answers, 'hit' => $hit, 'windowId' => $windowId];
+        $round['responses'][$playerId] = [
+            'answers' => $answers, 'hit' => $hit, 'windowId' => $windowId, 'revision' => $revision,
+        ];
     }
 
     public static function winner(array $round): ?string

@@ -19,15 +19,22 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     foreach (['', null, [], str_repeat('a', 65)] as $invalid) {
         gameTestReject(fn() => $game->action($ben, ['changeId' => $invalid] + $hit), 400, 'invalid_payload');
     }
+    foreach ([-1, null, '0', false] as $invalid) {
+        gameTestReject(fn() => $game->action($ben, $hit + ['expectedAnswerRevision' => $invalid]), 400, 'invalid_payload');
+    }
     gameTestReject(fn() => $game->action($ben, ['answers' => ['title' => 'Nachtbus']] + $hit), 422, 'invalid_answers');
     $saved = $game->action($ben, $hit);
     gameTestCheck((array) $saved['state']['round']['myAnswers'] === $hit['answers'],
         'An early or invalid attempt must not consume the change ID.');
     // The early window still has no poll showing the other window’s save.
-    $retried = $game->action($ben, $delayed + ['onlyIfUnanswered' => true]);
+    $retried = $game->action($ben, $delayed + ['expectedAnswerRevision' => 0]);
     gameTestCheck($retried['guess'] === 'superseded' && $retried['state']['revision'] === $saved['state']['revision']
         && (array) $retried['state']['round']['myAnswers'] === $hit['answers'],
         'An automatic countdown retry must not overwrite another window’s newer hit.');
+    $saveRevision = $saved['state']['revision'];
+    gameTestCheck(($retried['state']['round']['myAnswerRevision'] ?? null) === $saveRevision
+        && !isset($game->status($lena, $code)['state']['round']['myAnswerRevision']),
+        'Only Ben’s own windows can distinguish his save revision from other room activity.');
     $check = ['pendingChangeId' => 'first-hit', 'roundId' => $round['id']];
     $confirmed = $game->status($ben, $code, $check + $clear);
     gameTestCheck(($confirmed['pendingChangeAccepted'] ?? null) === true
@@ -40,14 +47,19 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
             'An acknowledgement cannot transfer across windows, edits or rounds.');
     }
     $now++;
-    $cleared = $game->action($ben, $clear)['state'];
-    $retried = $game->action($ben, $delayed + ['onlyIfUnanswered' => true]);
+    $cleared = $game->action($ben, $clear + ['expectedAnswerRevision' => $saveRevision])['state'];
+    gameTestCheck((array) $cleared['round']['myAnswers'] === [], 'The guarded correction is still current.');
+    $obsolete = $game->action($ben, $delayed + ['expectedAnswerRevision' => $saveRevision]);
+    gameTestCheck($obsolete['guess'] === 'superseded' && (array) $obsolete['state']['round']['myAnswers'] === [],
+        'An edit waiting for the clip confirmation must not undo a different window’s correction.');
+    $retried = $game->action($ben, $delayed + ['expectedAnswerRevision' => 0]);
     gameTestCheck($retried['guess'] === 'superseded' && (array) $retried['state']['round']['myAnswers'] === [],
         'A saved deletion is also newer than a countdown retry.');
     $now++;
     gameTestReject(fn() => $game->action($ben, $tip + ['answers' => $hit['answers']]), 400, 'invalid_payload');
     $retry = $game->action($ben, $hit);
     gameTestCheck($retry['guess'] === 'saved' && $retry['state']['revision'] === $cleared['revision']
+        && $retry['state']['round']['myAnswerRevision'] === $cleared['revision']
         && (array) $retry['state']['round']['myAnswers'] === [],
         'Retrying an accepted change must return the current cleared answer without restoring the hit.');
 

@@ -492,9 +492,18 @@ final class Game
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
                 $changeKey = isset($round['answerEndsAt']) ? self::timedChangeKey($payload) : null;
-                // Another window may have answered since the countdown rejection, even with a deletion.
-                if (($payload['onlyIfUnanswered'] ?? false) === true && isset($round['responses'][$me])) {
-                    return 'superseded';
+                // Countdown retries require an unanswered seat (0). A correction delayed by the
+                // clip report may replace only the answer the player actually edited.
+                if (array_key_exists('expectedAnswerRevision', $payload)) {
+                    $expected = $payload['expectedAnswerRevision'];
+                    if (!is_int($expected) || $expected < 0) {
+                        throw new GameError(400, 'invalid_payload', 'Der erwartete Antwortstand ist ungültig.');
+                    }
+                    $previous = $round['responses'][$me] ?? null;
+                    $currentRevision = $previous === null ? 0 : ($previous['revision'] ?? null);
+                    if ($expected !== $currentRevision) {
+                        return 'superseded';
+                    }
                 }
                 if ($changeKey !== null) {
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
@@ -803,6 +812,9 @@ final class Game
                 'options' => (object) $options,
                 'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
             ];
+            if (isset($personal['revision'])) {
+                $round['myAnswerRevision'] = $personal['revision'];
+            }
             if ($windowId !== null && ($personal['windowId'] ?? $windowId) !== $windowId) {
                 $round['savedInAnotherWindow'] = true;
             }

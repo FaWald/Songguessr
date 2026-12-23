@@ -17,7 +17,10 @@ export type MemberAction =
   | ({ action: 'startCountdown'; roundId: string } & WindowAudio)
   | ({ action: 'finishEarly'; roundId: string; earlyFinishAt: number; earlyFinishTarget: EarlyFinishTarget } & WindowAudio)
   | { action: 'replace' | 'advance'; roundId: string }
-  | ({ action: 'guess'; roundId: string; answers: Answers; changeId: string; onlyIfUnanswered?: true } & Partial<WindowAudio>);
+  | ({
+      action: 'guess'; roundId: string; answers: Answers; changeId: string;
+      expectedAnswerRevision?: number; // Automatic retries only; 0 means no prior answer.
+    } & Partial<WindowAudio>);
 
 export type Action =
   | { action: 'create'; nickname: string }

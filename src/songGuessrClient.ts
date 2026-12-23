@@ -70,9 +70,9 @@ type PendingGuess = {
   answers: Answers;
   timed: boolean;
   sequence: number;
+  baseAnswerRevision: number;
   failure?: SaveFailure;
   retry?: boolean;
-  sawOtherSave?: boolean;
 };
 type Scope = {
   code: string;
@@ -278,26 +278,30 @@ export class SongGuessrClient {
 
   async guess(answers: Answers): Promise<void> {
     const scope = this.scope;
-    const round = playbackRound(this.view.room);
+    const { room } = this.view;
+    const round = playbackRound(room);
     if (round?.answerEndsAt != null) this.updatePlayback();
-    if (!scope || !round || !this.audio.isPlaying(round.id)) return;
+    if (!scope || !room || !round || !this.audio.isPlaying(round.id)) return;
     // Only suppress a double click on the same entry. A correction can win immediately.
     const timed = round.answerEndsAt !== null;
     if (!timed && this.pendingGuess && sameAnswers(this.pendingGuess.answers, answers)) return;
     const sequence = ++this.sequence;
-    const ticket: PendingGuess = { roundId: round.id, answers, timed, sequence, changeId: String(sequence) };
+    const ticket: PendingGuess = {
+      roundId: round.id, answers, timed, sequence, changeId: String(sequence),
+      baseAnswerRevision: room.round?.myAnswerRevision ?? 0,
+    };
     this.pendingGuess = ticket;
     return this.sendGuess(scope, ticket);
   }
 
-  private async sendGuess(scope: Scope, ticket: PendingGuess, onlyIfUnanswered?: true): Promise<void> {
+  private async sendGuess(scope: Scope, ticket: PendingGuess, expectedAnswerRevision?: number): Promise<void> {
     const { roundId, answers, changeId, timed, sequence } = ticket;
     const duringCountdown = this.view.room?.phase === 'countdown';
     const waitingForClip = this.clip?.report !== 'done';
     this.updatePlayback({ error: null, guessFeedback: null });
     try {
       const reply = await this.api.action({
-        action: 'guess', room: scope.code, roundId, answers, changeId, onlyIfUnanswered, ...this.windowAudio(),
+        action: 'guess', room: scope.code, roundId, answers, changeId, expectedAnswerRevision, ...this.windowAudio(),
       }, scope.abort.signal);
       if (this.scope !== scope) return;
       this.accept(scope, reply, sequence);
@@ -324,11 +328,8 @@ export class SongGuessrClient {
           return;
         }
         const interrupted = isRequestConnectionIssue(error);
-        ticket.retry = interrupted && (duringCountdown || waitingForClip || onlyIfUnanswered === true);
-        if (timed) {
-          ticket.failure = interrupted ? 'interrupted' : 'rejected';
-          if (interrupted && ticket.sawOtherSave) this.pendingGuess = null;
-        }
+        ticket.retry = interrupted && (duringCountdown || waitingForClip || expectedAnswerRevision !== undefined);
+        if (timed) ticket.failure = interrupted ? 'interrupted' : 'rejected';
         this.requestFailed(scope, sequence, error, !timed && !ticket.retry);
       }
     } finally {
@@ -336,6 +337,26 @@ export class SongGuessrClient {
         if (!ticket.failure && !ticket.retry) this.pendingGuess = null;
         this.updatePlayback();
       }
+    }
+  }
+
+  private reconcilePendingGuess(room: RoomState | null, closed: boolean): void {
+    const pending = this.pendingGuess;
+    if (!pending) return;
+    const round = room?.round;
+    const newer = (round?.myAnswerRevision ?? 0) > pending.baseAnswerRevision;
+    // The poll and the network error can arrive in either order. Only a newer save by
+    // another window supersedes an interrupted draft, even if the value is unchanged.
+    if (pending.failure === 'interrupted' && round?.savedInAnotherWindow && newer) {
+      this.pendingGuess = null;
+      return;
+    }
+    if (!pending.retry) return;
+    const withdrawn = pending.timed && pending.baseAnswerRevision === 0 && !Object.values(pending.answers).some(Boolean);
+    if (closed || newer || withdrawn) {
+      // An earlier edit from this window prevents a retry, but cannot acknowledge a lost request.
+      pending.retry = false;
+      if (!pending.failure) this.pendingGuess = null;
     }
   }
 
@@ -358,7 +379,7 @@ export class SongGuessrClient {
     ticket.retry = false;
     ticket.failure = undefined;
     ticket.sequence = ++this.sequence;
-    void this.sendGuess(scope, ticket, true);
+    void this.sendGuess(scope, ticket, ticket.baseAnswerRevision);
   }
 
   private publish(patch: Partial<SongGuessrView>): void {
@@ -518,16 +539,7 @@ export class SongGuessrClient {
     if (next.phase !== 'lobby') this.audio.stopTone();
     const changedRound = previous?.round?.id !== next.round?.id;
     const changedPhase = previous?.phase !== next.phase;
-    const pending = this.pendingGuess;
-    const prior = previous?.round?.myAnswers;
-    const confirmed = next.round?.answerEndsAt != null ? next.round.myAnswers : null;
-    // A new save from another window supersedes an interrupted draft only once its request has failed.
-    if (changedRound) this.pendingGuess = null;
-    else if (pending && sequence >= pending.sequence && next.round?.savedInAnotherWindow
-      && confirmed && (!prior || !sameAnswers(prior, confirmed))) {
-      pending.sawOtherSave = true;
-      if (pending.failure === 'interrupted') this.pendingGuess = null;
-    }
+    if (changedRound || (next.phase === 'reveal' && this.pendingGuess?.timed)) this.pendingGuess = null;
     if (changedRound || changedPhase) this.command = null;
 
     // Disconnect a finished/replaced source before making the room snapshot visible to React.
@@ -669,11 +681,7 @@ export class SongGuessrClient {
 
     const consented = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.consented);
     const reportIssue = clip?.report === 'retry' || clip?.report === 'failed';
-    const queued = this.pendingGuess;
-    if (queued?.retry && (!round || answerSecondsLeft === 0
-      || (queued.timed && (room?.round?.myAnswers != null || !Object.values(queued.answers).some(Boolean))))) {
-      this.pendingGuess = null;
-    }
+    this.reconcilePendingGuess(room, !round || answerSecondsLeft === 0);
     const pending = timed ? this.pendingGuess : null;
     let answerStatus: SongGuessrView['answerStatus'] = timed && room?.round?.myAnswers ? 'saved' : null;
     if (pending) {
