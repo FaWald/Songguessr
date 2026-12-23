@@ -399,6 +399,40 @@ function rankPlayers(players: Player[]) {
 
 const CLIP_STATUS = { waiting: 'Clip lädt', ready: 'Clip geladen', error: 'Clip-Fehler' };
 
+function SeatRelease({ player, serverTime, controller }: { player: Player; serverTime: number; controller: Controller }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const offlineAt = useRef(serverTime);
+  const heading = `release-${player.id}`;
+
+  function ask() {
+    // Keep the snapshot the host saw, even as status polls continue behind the dialog.
+    offlineAt.current = serverTime;
+    dialog.current?.showModal();
+  }
+
+  function confirm() {
+    dialog.current?.close();
+    void controller.removePlayer(player.id, offlineAt.current);
+  }
+
+  return (
+    <>
+      <button type="button" className="button button--secondary seat-release" aria-haspopup="dialog"
+        aria-label={`Platz freigeben: ${player.nickname}`} onClick={ask} disabled={controller.busy}>
+        Platz freigeben
+      </button>
+      <dialog className="panel stage-panel seat-confirmation" ref={dialog} aria-labelledby={heading} aria-describedby={`${heading}-hint`}>
+        <h2 id={heading}>Platz von {player.nickname} freigeben?</h2>
+        <p className="muted" id={`${heading}-hint`}>Auch der Spitzname wird frei. {player.nickname} muss dem Raum erneut beitreten.</p>
+        <div className="phase-actions">
+          <button type="button" className="button button--secondary" onClick={() => dialog.current?.close()}>Abbrechen</button>
+          <button type="button" className="button button--warning" onClick={confirm} disabled={controller.busy}>Ja, Platz freigeben</button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 function People({ room, controller }: { room: RoomState; controller: Controller }) {
   const rows = room.phase === 'lobby'
     ? room.players
@@ -436,15 +470,7 @@ function People({ room, controller }: { room: RoomState; controller: Controller 
                 )}
               </div>
               {canFreeSeats && !player.online && player.id !== room.me && player.id !== room.founderId && (
-                <button
-                  type="button"
-                  className="button button--secondary seat-release"
-                  aria-label={`Platz freigeben: ${player.nickname}`}
-                  onClick={() => void controller.removePlayer(player.id)}
-                  disabled={controller.busy}
-                >
-                  Platz freigeben
-                </button>
+                <SeatRelease player={player} serverTime={room.serverTime} controller={controller} />
               )}
             </div>
             <span className="score"><strong>{player.score}</strong> Pkt.</span>

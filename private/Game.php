@@ -294,6 +294,14 @@ final class Game
                 if ($target === $me || self::isOnline($players[$target], $now)) {
                     throw new GameError(409, 'player_online', 'Der Platz einer verbundenen Person kann nicht freigegeben werden.');
                 }
+                $confirmedOfflineAt = $payload['confirmedOfflineAt'] ?? null;
+                if (!is_int($confirmedOfflineAt) || $confirmedOfflineAt > $now) {
+                    throw new GameError(400, 'confirmation_required', 'Bitte bestätige die Freigabe des Platzes.');
+                }
+                // Even after a second timeout, the latest contact must predate the original prompt by ten seconds.
+                if (self::isOnline($players[$target], $confirmedOfflineAt)) {
+                    throw new GameError(409, 'stale_confirmation', 'Die Person war inzwischen wieder online. Bitte bestätige die Freigabe erneut.');
+                }
                 unset($players[$target]);
                 break;
 
