@@ -10,6 +10,7 @@ $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEP
 require_once $private . 'Game.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
 require_once __DIR__ . '/lobbyReadiness.php';
+require_once __DIR__ . '/countdown.php';
 require_once __DIR__ . '/timedSelection.php';
 
 function gameTestDb(): PDO
@@ -180,6 +181,7 @@ try {
     gameTestCheck(copy($config['catalogFile'], $catalogFile), 'Could not seed the temporary catalog for the default rules.');
     $game = new Game($db, [...$config, 'catalogFile' => $catalogFile], orderSongs: $orderSongs, clock: $clock);
     gameTestLobbyReadiness($game, $now, $rooms);
+    gameTestCountdown($game, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
@@ -390,9 +392,18 @@ try {
     $roundId = $preload['round']['id'];
     $waiting = $act($lena, 'clipLoaded', ['roundId' => $roundId, 'ok' => true])['state'];
     gameTestCheck($waiting['phase'] === 'preload', 'Counted an online waiting player as ready.');
-    $now += 11_000;
-    $countdown = $game->status($lena, $code, audioEnabled: true, audioSequence: 3)['state'];
-    gameTestCheck($countdown['phase'] === 'countdown' && !$countdown['players'][1]['online'], 'An offline player blocked preload.');
+    $now += 9_999;
+    $game->status($lena, $code);
+    $act($lena, 'clipLoaded', ['roundId' => $roundId, 'ok' => true, 'windowId' => 'second',
+        'audioEnabled' => true, 'audioSequence' => 1]);
+    $now++;
+    $alone = $game->status($lena, $code)['state'];
+    gameTestCheck($alone['phase'] === 'preload' && $alone['round']['startAt'] === null
+        && $alone['players'][0]['onlineWindows'] === 2 && !$alone['players'][1]['online'],
+        'Two prepared windows on Lena’s seat cannot start a countdown without Ben.');
+    $countdown = $act($ben, 'clipLoaded', ['roundId' => $roundId, 'ok' => true,
+        'audioEnabled' => true, 'audioSequence' => 3])['state'];
+    gameTestCheck($countdown['phase'] === 'countdown', 'The returning second seat should complete preload.');
     $now += 26_000;
     $playing = $game->status($ben, $code)['state'];
     gameTestCheck($playing['hostId'] === $joined['me'] && $playing['phase'] === 'playing', 'Host role did not transfer to the online player.');
@@ -436,7 +447,7 @@ try {
     $shortId = $short['round']['id'];
     $act($lena, 'clipLoaded', ['roundId' => $shortId, 'ok' => true, 'audioEnabled' => true, 'audioSequence' => 4]);
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $shortId, 'ok' => true,
-        'audioEnabled' => true, 'audioSequence' => 3])['state'];
+        'audioEnabled' => true, 'audioSequence' => 4])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The remaining clip could not be played.');
     $now = $countdown['round']['startAt'];
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];

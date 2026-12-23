@@ -425,7 +425,7 @@ function People({ room, controller }: { room: RoomState; controller: Controller 
                 {player.online && !player.audioEnabled && (room.phase === 'preload' || (room.phase === 'lobby' && player.consented)) && (
                   <span>Ton fehlt</span>
                 )}
-                {room.phase === 'preload' && (
+                {player.online && room.phase === 'preload' && (
                   <span className={player.clipStatus === 'error' ? 'clip-error' : ''}>{CLIP_STATUS[player.clipStatus]}</span>
                 )}
               </div>
@@ -471,7 +471,7 @@ function Volume({ controller }: { controller: Controller }) {
 function AudioMessage({ room, controller }: { room: RoomState; controller: Controller }) {
   const activeRound = room.phase === 'preload' || room.phase === 'countdown' || room.phase === 'playing';
   if (!controller.audioIssue && (controller.audioEnabled || !activeRound)) return null;
-  const failedPreload = room.phase === 'preload' && room.players.some((player) => player.id === room.me && player.clipStatus === 'error');
+  const failedPreload = room.phase === 'preload' && controller.windowClipStatus === 'error';
   return (
     <div className="message message--warning audio-message">
       <Icon name="headphones" />
@@ -497,23 +497,28 @@ function Preload({ room, controller }: { room: RoomState; controller: Controller
   const loaded = online.filter((player) => player.clipStatus === 'ready').length;
   const hasError = online.some((player) => player.clipStatus === 'error');
   const me = room.players.find((player) => player.id === room.me);
+  const otherWindowFailed = me?.clipStatus === 'error' && me.onlineWindows > 1 && controller.windowClipStatus === 'ready';
   return (
     <section className="panel stage-panel phase-panel" aria-labelledby="preload-heading">
       <span className="phase-icon"><Icon name="note" size={32} /></span>
       <p className="eyebrow">Clip wird vorgeladen</p>
-      <h1 id="preload-heading">Gleich kommt Musik.</h1>
-      <p className="muted">Ihr startet gemeinsam, sobald alle den Clip geladen und den Ton aktiviert haben.</p>
-      <p className="load-status" role="status">{loaded} von {online.length} online haben den Clip geladen.</p>
+      <h1 id="preload-heading">{online.length < 2 ? 'Wir warten noch.' : 'Gleich kommt Musik.'}</h1>
+      <p className="muted">{online.length < 2
+        ? 'Für den Countdown müssen mindestens zwei Personen spielbereit sein.'
+        : 'Ihr startet gemeinsam, sobald in allen Spielfenstern der Clip geladen und der Ton aktiv ist.'}</p>
+      <p className="load-status" role="status">Clip geladen: {loaded} von {online.length}</p>
       {hasError && (
-        <p className="field-warning">Bei mindestens einer Person konnte der Clip nicht geladen werden. Die betroffenen Geräte sind im Zwischenstand markiert.</p>
+        <p className="field-warning">{otherWindowFailed
+          ? 'In einem anderen Spielfenster konnte der Clip nicht geladen werden. Lade ihn dort erneut oder schließe das Fenster.'
+          : 'Der Clip konnte nicht überall geladen werden. Die betroffenen Personen sind im Zwischenstand markiert.'}</p>
       )}
       <div className="phase-actions">
-        {me?.clipStatus === 'error' && (
+        {controller.windowClipStatus === 'error' && (
           <button type="button" className="button button--primary" onClick={() => void controller.retryClip()} disabled={controller.busy}>
             <Icon name="repeat" size={18} /> Clip erneut laden
           </button>
         )}
-        {room.me === room.hostId && hasError && (
+        {room.me === room.hostId && room.round?.canReplaceClip && (
           <button type="button" className="button button--secondary" onClick={() => void controller.replaceClip()} disabled={controller.busy}>
             Clip ersetzen <Icon name="arrow" size={18} />
           </button>

@@ -4,6 +4,7 @@ export type Rules = Record<Category, RuleMode>;
 export const ANSWER_SECONDS = [10, 15, 20, 30, 45, 60] as const;
 export type AnswerSeconds = typeof ANSWER_SECONDS[number];
 export type Answers = Partial<Record<Category, string>>;
+export type ClipStatus = 'waiting' | 'ready' | 'error';
 export type Phase = 'lobby' | 'preload' | 'countdown' | 'playing' | 'reveal' | 'finale';
 
 export interface Player {
@@ -15,7 +16,7 @@ export interface Player {
   online: boolean;
   onlineWindows: number;
   score: number;
-  clipStatus: 'waiting' | 'ready' | 'error';
+  clipStatus: ClipStatus; // Current clip across all connected windows, independent of audio.
 }
 
 export interface AnswerOption {
@@ -42,6 +43,7 @@ export interface Round {
   id: string;
   number: number;
   startAt: number | null;
+  canReplaceClip?: boolean;
   answerEndsAt: number | null;
   advanceAt: number | null;
   myAnswers: Answers | null;

@@ -1,4 +1,4 @@
-import type { Answers, AnswerSeconds, Phase, RoomResponse, RoomState, Rules } from './protocol';
+import type { Answers, AnswerSeconds, ClipStatus, Phase, RoomResponse, RoomState, Rules } from './protocol';
 import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
 import type { Action, MemberAction, Timed, WindowAudio } from './songGuessrApi';
 import { AudioUnavailable, SongGuessrAudio } from './songGuessrAudio';
@@ -17,6 +17,7 @@ export interface SongGuessrView {
   connectionIssue: boolean;
   audioIssue: string | null;
   audioEnabled: boolean;
+  windowClipStatus: ClipStatus;
   volume: number;
   canGuess: boolean;
   countdownSeconds: number | null;
@@ -31,7 +32,7 @@ export interface SongGuessrView {
 export function initialSongGuessrView(inviteCode = ''): SongGuessrView {
   return {
     inviteCode, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
-    audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
+    audioIssue: null, audioEnabled: false, windowClipStatus: 'waiting', volume: 0.75, canGuess: false, countdownSeconds: null,
     answerSecondsLeft: null, pendingAnswers: null, advanceSeconds: null,
     guessFeedback: null, busy: false, guessing: false,
   };
@@ -578,6 +579,7 @@ export class SongGuessrClient {
     this.publish({
       ...patch,
       audioEnabled: audioEnabled && !this.playbackIssue,
+      windowClipStatus: clip?.result === false ? 'error' : clip?.result ? 'ready' : 'waiting',
       audioIssue: this.playbackIssue ?? clip?.issue
         ?? (reportIssue ? 'Die Clip-Bereitschaft konnte nicht bestätigt werden. Versuche es erneut.' : null)
         ?? (!audioEnabled && (clip || consented || this.showAudioHint) ? this.audio.issue : null),
