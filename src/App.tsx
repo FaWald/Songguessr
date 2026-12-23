@@ -785,7 +785,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (timed || !open || controller.guessing) return;
+    if (timed || !open) return;
     const submitted: Answers = {};
     for (const category of categories) submitted[category] = answers[category] ?? '';
     void controller.guess(submitted);

@@ -67,7 +67,7 @@ type PendingGuess = {
   roundId: string;
   changeId: string;
   answers: Answers;
-  earlyEntry: boolean;
+  timed: boolean;
   sequence: number;
   failure?: SaveFailure;
   sawOtherSave?: boolean;
@@ -269,7 +269,7 @@ export class SongGuessrClient {
   }
 
   entryEdited(): void {
-    if (!this.pendingGuess?.earlyEntry) return;
+    if (!this.pendingGuess || this.pendingGuess.timed) return;
     this.pendingGuess = null;
     this.updatePlayback();
   }
@@ -279,11 +279,11 @@ export class SongGuessrClient {
     const round = playbackRound(this.view.room);
     if (round?.answerEndsAt != null) this.updatePlayback();
     if (!scope || !round || !this.audio.isPlaying(round.id)) return;
-    // Timed changes are sent immediately, even while a previous save is in flight.
-    if (this.pendingGuess && round.answerEndsAt === null) return;
-    const earlyEntry = round.answerEndsAt === null && this.view.room?.phase === 'countdown';
+    // Only suppress a double click on the same entry. A correction can win immediately.
+    const timed = round.answerEndsAt !== null;
+    if (!timed && this.pendingGuess && sameAnswers(this.pendingGuess.answers, answers)) return;
     const sequence = ++this.sequence;
-    const ticket: PendingGuess = { roundId: round.id, answers, earlyEntry, sequence, changeId: String(sequence) };
+    const ticket: PendingGuess = { roundId: round.id, answers, timed, sequence, changeId: String(sequence) };
     this.pendingGuess = ticket;
     this.updatePlayback({ error: null, guessFeedback: null });
     // The first edit may overtake a poll sent before audio was enabled. Keep its ID across retries.
@@ -453,7 +453,7 @@ export class SongGuessrClient {
     let failed = false;
     try {
       const pending = this.pendingGuess;
-      const check = pending && this.view.room?.round?.answerEndsAt != null && pending.failure !== 'rejected'
+      const check = pending?.timed && pending.failure !== 'rejected'
         ? { roundId: pending.roundId, pendingChangeId: pending.changeId } : undefined;
       const reply = await this.api.status(scope.code, this.windowAudio(), scope.abort.signal, check);
       if (this.scope !== scope) return;

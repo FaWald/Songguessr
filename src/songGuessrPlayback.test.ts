@@ -234,6 +234,30 @@ describe('multiplayer playback', () => {
     expect(context.sources).toEqual([clip]);
   });
 
+  it('sends a changed entry immediately while ignoring an identical double click and obsolete feedback', async () => {
+    const held = deferred<Response>();
+    const playing = () => state('playing', 6, EPOCH);
+    const calls = serve(({ url, body }) => {
+      if (url === 'api/status.php' || body.action === 'clipLoaded') return reply(playing());
+      if (body.action === 'guess') return (body.answers as Answers).artist === 'Artist'
+        ? reply(state('reveal', 7, EPOCH), 'won') : held.promise;
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    await game.client.enableAudio();
+    await tick();
+    const entry = { title: 'Title', artist: 'Wrong' };
+    const first = game.client.guess(entry);
+    void game.client.guess({ ...entry });
+    await game.client.guess({ ...entry, artist: 'Artist' });
+    expect(calls.filter(call => call.body.action === 'guess').map(call => call.body.answers))
+      .toEqual([entry, { title: 'Title', artist: 'Artist' }]);
+    held.resolve(reply(playing(), 'wrong'));
+    await first;
+    expect(game.view).toMatchObject({ room: { phase: 'reveal' }, guessFeedback: 'Treffer!', guessing: false });
+  });
+
   it('schedules the clip during countdown when every room response takes 1,200 ms', async () => {
     // The 800 ms outbound and 400 ms return trips put the estimate 200 ms ahead until faster replies arrive.
     const speedUp = serveSlowRound(EPOCH + 1_700, 400);

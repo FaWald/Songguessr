@@ -645,6 +645,33 @@ async function holdNext(page: Page, endpoint: 'action' | 'status', trigger?: () 
   return pending;
 }
 
+test('a corrected entry can win while the previous wrong answer is still in flight', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  await enterRoom(lena, ben);
+  await preloadInputRound(lena, ben);
+  const { page } = ben;
+  await expect(artist(page)).toBeEditable();
+  await page.waitForResponse(async reply => reply.url().endsWith('/api/status.php')
+    && (await reply.json()).state.phase === 'playing');
+  await page.route('**/api/action.php', route => route.continue());
+  await artist(page).fill('Falsche Band');
+  const submit = button(page, 'Tipp abgeben');
+  const pending = await holdNext(page, 'action', () => submit.click());
+  const wrong = await pending.fetch();
+  expect(await wrong.json()).toMatchObject({ guess: 'wrong', state: { phase: 'playing' } });
+  try {
+    await artist(page).fill('Neonhafen');
+    await expect(submit).toBeEnabled({ timeout: 1_000 });
+    const result = await submitTip(page);
+    expect(result.guess).toBe('won');
+    expect(scores(result.state)).toEqual({ Lena: 0, Ben: 1 });
+  } finally {
+    await pending.fulfill({ response: wrong });
+  }
+  await expect(page.getByRole('group', { name: 'Nur für dich' })).toContainText('Richtig');
+  await expect(wrongTip(page)).toBeHidden();
+});
+
 test('a poll distinguishes a lost reselection from a lost acknowledgement', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   await enterRoom(lena, ben);
