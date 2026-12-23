@@ -293,6 +293,79 @@ test('Ben consents once, needs audio in both tabs and stays unready after closin
   await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
 });
 
+async function preloadInputRound(lena: PlayerBrowser, ben: PlayerBrowser) {
+  await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
+  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
+  await clickAction(lena.page, 'Spiel starten', 'start');
+}
+
+test('a failed retry in Ben’s second tab blocks the countdown but his loaded tab rules out replacement', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  const second = await ben.page.context().newPage();
+  await second.goto(roomURL(site.baseURL, code));
+  await clickAction(second, 'Ton aktivieren', 'audio');
+
+  const clipReport = (page: Page) => page.waitForResponse(response => response.url().endsWith('/api/action.php')
+    && response.request().postDataJSON().action === 'clipLoaded' && response.ok());
+  const loaded = clipReport(ben.page);
+  await second.route('**/api/clip.php?*', async route => {
+    await loaded; // The other tab has already confirmed the clip when this one fails.
+    await route.abort();
+  }, { times: 2 });
+  await Promise.all([clipReport(second), clipReport(lena.page), preloadInputRound(lena, ben)]);
+
+  const { state } = await clickAction(second, 'Clip erneut laden', 'clipLoaded');
+  expect(state.phase).toBe('preload');
+  expect(state.players).toMatchObject([
+    { nickname: 'Lena', clipStatus: 'ready' },
+    { nickname: 'Ben', onlineWindows: 2, audioEnabled: true, clipStatus: 'error' },
+  ]);
+  await expect(lena.page.getByRole('listitem').filter({ hasText: 'Ben' })).toContainText('Clip-Fehler');
+  await expect(button(lena.page, 'Clip ersetzen')).toBeHidden();
+  await expect(button(ben.page, 'Clip erneut laden')).toBeHidden();
+  await expect(ben.page.getByText(/anderen Spielfenster/)).toBeVisible();
+
+  const { state: restored } = await clickAction(second, 'Clip erneut laden', 'clipLoaded');
+  expect(currentRound(restored).id).toBe(currentRound(state).id);
+  const startAt = await duringCountdown(lena, ben, code);
+  await firstSound([lena.page, ben.page, second].map(page => ({ page, clipIndex: 0 })), startAt);
+});
+
+test('Lena can win after Ben drops out one second before the start, then needs him for the next countdown', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code, me } = await enterRoom(lena, ben);
+  await preloadInputRound(lena, ben);
+  const startAt = await duringCountdown(lena, ben, code);
+  await expect(ben.page.getByRole('timer', { name: 'Sekunden bis zum Rundenstart' })).toContainText('1');
+  await ben.page.goto('about:blank');
+  await firstSound([{ page: lena.page, clipIndex: 0 }], startAt);
+
+  const guest = lena.page.getByRole('listitem').filter({ hasText: 'Ben' });
+  await expect(guest.getByText('Offline')).toBeVisible({ timeout: 15_000 });
+  await artist(lena.page).fill('Neonhafen');
+  const { state: solved, guess } = await submitTip(lena.page);
+  expect(guess).toBe('won');
+  expect(currentRound(solved).startAt).toBe(startAt);
+  expect(scores(solved)).toEqual({ Lena: 1, Ben: 0 });
+
+  await expect(button(lena.page, 'Nächste Runde')).toBeEnabled();
+  await clickAction(lena.page, 'Nächste Runde', 'advance');
+  await expect(lena.page.getByText('Clip geladen', { exact: true })).toBeVisible();
+  await expect(lena.page.getByText(/mindestens zwei Personen/)).toBeVisible();
+  await expect(guest.getByText('Clip lädt')).toBeHidden();
+  const waiting = await lena.api.status(code);
+  expect(waiting.phase).toBe('preload');
+  expect(currentRound(waiting)).toMatchObject({ number: 2, startAt: null });
+
+  await ben.page.goto(roomURL(site.baseURL, code));
+  await button(ben.page, 'Ton aktivieren').click();
+  const resumed = await duringCountdown(lena, ben, code);
+  expect((await ben.api.status(code)).me).toBe(me);
+  await firstSound([{ page: lena.page, clipIndex: 1 }, { page: ben.page, clipIndex: 0 }], resumed);
+  await expectVisibleScores(ben.page, 1, 0);
+});
+
 test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);
