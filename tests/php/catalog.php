@@ -320,6 +320,21 @@ try {
             'releaseYear' => 2000, 'clipFile' => $name($file), 'artistAliases' => $aliases];
     }
 
+    // Use the same literal JSON tokens as the packaging tests, including escapes and decimal points.
+    $cases = json_decode(file_get_contents(dirname(__DIR__) . '/catalog-values.json'), true, flags: JSON_THROW_ON_ERROR);
+    foreach ($cases as ['field' => $field, 'json' => $token, 'accepted' => $accepted]) {
+        $ten = array_slice($rows, 0, 10);
+        $ten[0][$field] = 'REPLACE_TOKEN';
+        $write('catalog.json', str_replace('"REPLACE_TOKEN"', $token, json_encode($ten, JSON_THROW_ON_ERROR)));
+        if (!$accepted) {
+            catalogReject(static fn () => $catalog->prepare($text), 'catalog_unavailable');
+            continue;
+        }
+        $songs = array_column($catalog->prepare($text), 'song');
+        catalogCheck(count($songs) === 10 && ($field !== 'releaseYear'
+            || array_column($songs, 'releaseYear', 'id')['test-0'] === 2014), "Unexpected catalog value for $field: $token");
+    }
+
     $original = [...$rows[7], 'title' => 'Café am See', 'artist' => 'Möwen-Funk'];
     $recordings = [
         ...array_slice($rows, 0, 7),

@@ -1,0 +1,10 @@
+[
+  { "field": "releaseYear", "json": "2014.0", "accepted": true },
+  { "field": "releaseYear", "json": "2014.5", "accepted": false },
+  { "field": "releaseYear", "json": "\"2014\"", "accepted": true },
+  { "field": "id", "json": "\"\\u0000\"", "accepted": false },
+  { "field": "title", "json": "\"\\uD800\"", "accepted": false },
+  { "field": "title", "json": "\"\\uDC00\"", "accepted": false },
+  { "field": "title", "json": "\"\\uD834\\uDD1E\"", "accepted": true },
+  { "field": "title", "json": "\"\\u0085\"", "accepted": false }
+]

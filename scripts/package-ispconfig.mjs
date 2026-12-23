@@ -36,14 +36,21 @@ function catalog(name) {
   const message = `${name} muss als lesbare JSON-Liste mit Songs vorliegen.`;
   let rows;
   try {
-    rows = JSON.parse(decoder.decode(files[`private/${name}`]));
+    rows = JSON.parse(decoder.decode(files[`private/${name}`]), (key, value) => {
+      // PHP rejects unpaired surrogate escapes, including those in optional fields and keys.
+      if (!key.isWellFormed() || (typeof value === 'string' && !value.isWellFormed())) {
+        throw new SyntaxError('Ungültige Unicode-Zeichen im Katalog.');
+      }
+      return value;
+    });
   } catch (cause) {
     throw new Error(message, { cause });
   }
   if (!Array.isArray(rows) || !rows.length) throw new Error(message);
   for (const [index, row] of rows.entries()) {
     const year = row?.releaseYear;
-    if (!['id', 'title', 'artist', 'clipFile'].every(key => typeof row?.[key] === 'string' && row[key].trim())
+    if (!['id', 'title', 'artist', 'clipFile'].every(key => typeof row?.[key] === 'string'
+          && !row[key].includes('\0') && /\P{White_Space}/u.test(row[key]))
         || !['number', 'string'].includes(typeof year) || !/^[1-9][0-9]{3}$/.test(year)) {
       throw new Error(`${name}: Ungültige Songdaten in Eintrag ${index + 1}.`);
     }
@@ -60,9 +67,7 @@ if (demoSongs.length < 12) {
   throw new Error('Das Paket benötigt mindestens zwölf Democlips.');
 }
 for (const { clipFile } of demoSongs) {
-  if (!/\.(wav|mp3)$/i.test(clipFile)) {
-    throw new Error('Ungültiger Demo-Dateiname.');
-  }
+  // catalog() has validated the local name. PHP detects the format from the file contents.
   await add(join('private', 'demo-clips', clipFile), `private/demo-clips/${clipFile}`);
 }
 await add('schema.sql', 'schema.sql');

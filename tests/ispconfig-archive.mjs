@@ -46,7 +46,8 @@ function songs(name) {
 songs('example');
 const clips = new Set();
 for (const { clipFile } of songs('demo')) {
-  assert.match(clipFile, /^[\w.-]+\.(wav|mp3)$/i);
+  assert.match(clipFile, /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/);
+  assert(!clipFile.endsWith('.'), `Invalid clip name: ${clipFile}`);
   const digest = createHash('sha256').update(check(`private/demo-clips/${clipFile}`)).digest('hex');
   assert(!clips.has(digest), `Duplicate demo audio: ${clipFile}`);
   clips.add(digest);
