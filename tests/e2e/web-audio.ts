@@ -96,8 +96,10 @@ export interface ListeningPlayer {
 export async function firstSound(players: ListeningPlayer[], serverStartAt: number) {
   const times = await Promise.all(players.map(async ({ page, clipIndex }) => {
     const firstEditable = await page.waitForFunction(index => {
-      const fields = document.querySelectorAll('form[aria-label="Dein Tipp"] :is(input, button[type="submit"])');
-      if (fields.length < 2 || [...fields].some(field => field.matches(':disabled')
+      const fields = [...document.querySelectorAll(
+        'form[aria-label="Dein Tipp"] :is(input:not([type="hidden"]), button[type="submit"])',
+      )];
+      if (!fields.some(field => field.matches('input')) || fields.some(field => field.matches(':disabled, [readonly]')
         || field.closest('[aria-disabled="true"]'))) return null;
       return { clip: window.songGuessrAudioTrace()[index] };
     }, clipIndex, { timeout: 8_000 });

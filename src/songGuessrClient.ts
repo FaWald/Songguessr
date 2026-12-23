@@ -5,7 +5,7 @@ import { AudioUnavailable, SongGuessrAudio } from './songGuessrAudio';
 import { countdownSeconds, ServerClock } from './songGuessrClock';
 
 const PLAY_POLL_MS = 375;
-const PRELOAD_POLL_MS = 750;
+const PREPARATION_POLL_MS = 750;
 const IDLE_POLL_MS = 1_400;
 
 export interface SongGuessrView {
@@ -332,8 +332,8 @@ export class SongGuessrClient {
 
   private pollInterval(): number {
     const phase = this.view.room?.phase;
-    if (phase === 'countdown' || phase === 'playing') return PLAY_POLL_MS;
-    return phase === 'preload' ? PRELOAD_POLL_MS : IDLE_POLL_MS;
+    if (phase === 'playing') return PLAY_POLL_MS;
+    return phase === 'preload' || phase === 'countdown' ? PREPARATION_POLL_MS : IDLE_POLL_MS;
   }
 
   private queuePoll(scope: Scope, delay: number): void {
