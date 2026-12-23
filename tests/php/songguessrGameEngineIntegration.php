@@ -10,6 +10,7 @@ $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEP
 require_once $private . 'Game.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
 require_once __DIR__ . '/timedSelection.php';
+require_once __DIR__ . '/timedMixed.php';
 
 function gameTestDb(): PDO
 {
@@ -179,6 +180,8 @@ try {
     gameTestCheck(copy($config['catalogFile'], $catalogFile), 'Could not seed the temporary catalog for the default rules.');
     $game = new Game($db, [...$config, 'catalogFile' => $catalogFile], orderSongs: $orderSongs, clock: $clock);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
+    gameTestMixedContinuity($game, $now, $rooms, $lena, $ben);
+    gameTestMixedFormats($game, $now, $rooms, $lena, $ben);
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
     // Keep the default title choices in a separate room from the immediate-win race.

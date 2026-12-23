@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Answers, AnswerSeconds, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Category, Rules } from './protocol';
 import { initialSongGuessrView, inviteFromSearch, SongGuessrClient } from './songGuessrClient';
 import type { SongGuessrView } from './songGuessrClient';
 
@@ -14,6 +14,7 @@ export interface SongGuessr extends SongGuessrView {
   start(): Promise<void>;
   retryClip(): Promise<void>;
   replaceClip(): Promise<void>;
+  changeAnswer(roundId: string, category: Category, value: string): Promise<void>;
   guess(answers: Answers): Promise<void>;
   advance(): Promise<void>;
   rematch(): Promise<void>;
@@ -66,6 +67,7 @@ export function useSongGuessr(): SongGuessr {
     start: async () => { await client.current?.start(); },
     retryClip: async () => { await client.current?.retryClip(); },
     replaceClip: async () => { await client.current?.replaceClip(); },
+    changeAnswer: async (roundId, category, value) => { await client.current?.changeAnswer(roundId, category, value); },
     guess: async answers => { await client.current?.guess(answers); },
     advance: async () => { await client.current?.advance(); },
     rematch: async () => { await client.current?.rematch(); },

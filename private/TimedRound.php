@@ -20,6 +20,9 @@ final class TimedRound
             throw new GameError(422, 'invalid_answers', 'Der Antwortstand ist ungültig.');
         }
         foreach ($answers as $category => $answer) {
+            if (($rules[$category] ?? null) === 'text') {
+                continue;
+            }
             if (!isset($round['options'][$category])
                 || ($answer !== '' && !in_array($answer, array_column($round['options'][$category], 'id'), true))) {
                 throw new GameError(422, 'invalid_answers', 'Diese Auswahl gehört nicht zur aktuellen Runde.');
@@ -52,7 +55,7 @@ final class TimedRound
             return $playerId === $winnerId ? 'correct' : 'late';
         }
         foreach ($rules as $category => $mode) {
-            if ($mode !== 'off' && ($response['answers'][$category] ?? '') === '') {
+            if ($mode !== 'off' && preg_match('/\A\s*\z/u', $response['answers'][$category] ?? '')) {
                 return 'incomplete';
             }
         }

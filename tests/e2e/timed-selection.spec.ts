@@ -39,6 +39,30 @@ async function change(control: Locator, answers: Answers) {
   expect(scores(saved.state)).toEqual({ Lena: 0, Ben: 0 });
 }
 
+test('rapid edits in a mixed round retain the typed band and never restore cleared choices', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { room, round, song } = await startSelection(lena, ben, { title: 'choice', artist: 'text', year: 'choice' });
+  const { page, api } = lena;
+  const band = page.getByRole('textbox', { name: 'Interpret / Band' });
+  const title = round.options.title!.find(option => option.label === song.title)!.id;
+  const year = round.options.year!.find(option => option.label === String(song.releaseYear))!.id;
+  const saved = async () => currentRound(await api.status(room)).myAnswers;
+  await change(page.getByRole('radio', { name: song.title }), { title });
+  await change(page.getByRole('radio', { name: String(song.releaseYear) }), { title, year });
+  await band.fill(song.artist);
+  await expect.poll(saved, { timeout: 2_000 }).toEqual({ title, artist: song.artist, year });
+
+  // Both edits happen in the same browser task, before a save can be acknowledged.
+  const clear = page.getByRole('button', { name: /Auswahl löschen/ });
+  await expect(clear).toHaveCount(2);
+  await clear.evaluateAll(buttons => buttons.forEach(button => (button as HTMLButtonElement).click()));
+  await expect.poll(saved, { timeout: 2_000 }).toEqual({ artist: song.artist });
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+  await expect(band).toHaveValue(song.artist);
+  await band.clear();
+  await expect.poll(saved, { timeout: 2_000 }).toEqual({});
+});
+
 test('a timed year choice stays editable through a loop and reveals cleared and wrong answers privately', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { room, song, round } = await startSelection(lena, ben, { title: 'off', artist: 'off', year: 'choice' });
