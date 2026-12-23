@@ -201,6 +201,10 @@ export class SongGuessrClient {
     return this.memberCommand('lobby', () => ({ action: 'rules', rules, answerSeconds }));
   }
 
+  retryCatalog(): Promise<void> {
+    return this.memberCommand('lobby', room => room.catalogBlocked ? { action: 'retryCatalog' } : null);
+  }
+
   removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void> {
     return this.memberCommand('lobby', () => ({ action: 'removePlayer', playerId, confirmedOfflineAt }));
   }

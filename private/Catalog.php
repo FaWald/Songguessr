@@ -57,7 +57,9 @@ final class Catalog
             $rows = null;
         }
         if (!is_array($rows)) {
-            throw self::setupError('Der Katalog muss als lesbare JSON-Liste mit Songs vorliegen.');
+            $hint = 'Der Katalog muss als lesbare JSON-Liste mit Songs vorliegen.';
+            error_log('[SongGuessr Katalog] ' . json_encode(basename($this->catalogFile)) . ': ' . $hint);
+            throw self::setupError('Der Musikkatalog ist nicht verfügbar.', $hint);
         }
 
         $songs = $this->distinctSongs($rows);
@@ -84,6 +86,10 @@ final class Catalog
                     $decoys = self::textDecoys($vocabulary[$category], $keys);
                 }
                 if ($decoys === null) {
+                    $categoryName = match ($category) {
+                        'title' => 'Songtitel', 'artist' => 'Interpret', 'year' => 'Erscheinungsjahr',
+                    };
+                    self::reportRejection($index, $rows[$index], "$categoryName: Keine vier eindeutigen Optionen verfügbar.");
                     continue 2;
                 }
                 [$options[$category], $correctOptions[$category]] = self::board($label, $decoys);
@@ -93,12 +99,11 @@ final class Catalog
         $count = count($pool);
         if ($count < 10) {
             $available = $count === 1 ? '1 Song' : "$count Songs";
-            $message = "Spielbar: $available. Ihr braucht mindestens 10 verschiedene Songs"
-                . ' mit gültigen Angaben und einem lesbaren WAV- oder MP3-Clip.';
+            $hint = 'Jeder Song braucht gültige Angaben und einen lesbaren WAV- oder MP3-Clip.';
             if ($count < count($songs)) {
-                $message .= ' Jede A/B/C/D-Kategorie braucht vier eindeutige Optionen.';
+                $hint .= ' Jede A/B/C/D-Kategorie braucht vier eindeutige Optionen.';
             }
-            throw self::setupError($message);
+            throw self::setupError("Spielbar: $available. Ihr braucht mindestens 10 verschiedene Songs.", $hint);
         }
         if ($this->orderSongs !== null) {
             return ($this->orderSongs)($pool);
@@ -172,9 +177,9 @@ final class Catalog
         }
     }
 
-    private static function setupError(string $message): GameError
+    private static function setupError(string $message, string $operatorHint): GameError
     {
-        return new GameError(503, 'catalog_unavailable', $message);
+        return new GameError(503, 'catalog_unavailable', $message, $operatorHint);
     }
 
     private function distinctSongs(array $rows): array
@@ -212,6 +217,7 @@ final class Catalog
                     $duplicate = max($first, $match);
                     $first = min($first, $match);
                     $mergedInto[$duplicate] = $first;
+                    self::reportRejection($duplicate, $rows[$duplicate], 'Zählt zusammen mit Eintrag ' . ($first + 1) . ' nur einmal.');
                     unset($songs[$duplicate]);
                 }
                 $byKey[$key] = $first;

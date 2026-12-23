@@ -109,7 +109,9 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
    }'
    ```
 
-Die Katalogprüfung überspringt defekte Clips und Aufnahmen mit eingebettetem Titel, Interpreten oder Cover. Technische Angaben wie der Encoder bleiben zulässig. Im privaten PHP-Fehlerprotokoll stehen unter `[SongGuessr Katalog]` die Nummer des Eintrags, die vorhandene ID, der Dateiname und der Grund. Die Prüfung verändert keine Dateien. Entferne verräterische Tags in einer Kopie und ersetze damit den Clip im privaten Verzeichnis.
+Die Katalogprüfung überspringt defekte Clips und Aufnahmen mit eingebettetem Titel, Interpreten oder Cover. Technische Angaben wie der Encoder bleiben zulässig. Im privaten PHP-Fehlerprotokoll stehen unter `[SongGuessr Katalog]` die Nummer des Eintrags, die vorhandene ID, der Dateiname und der Grund. Dort siehst du auch, welche Aufnahmen doppelt vorkommen oder keine vier eindeutigen Optionen bieten. Die Prüfung verändert keine Dateien. Entferne verräterische Tags in einer Kopie und ersetze damit den Clip im privaten Verzeichnis.
+
+Bleiben weniger als zehn spielbare Songs, sieht die Gruppe die Anzahl in der Lobby. Der Starttimer bleibt gesperrt. Der Host kann die Regeln ändern oder nach einer Korrektur „Katalog erneut prüfen“ wählen. Sobald die Prüfung gelingt, bestätigen alle erneut ihre Bereitschaft. Danach läuft der Starttimer wieder volle 15 Sekunden.
 
 ## Tests
 
@@ -136,6 +138,7 @@ Für die Browser-Tests eine **separate lokale Testsite** einrichten: `npm run pa
 
 **Testhilfen für die erste Runde:**
 
+- Für `catalog-lock.spec.ts` müssen Playwright und der lokale PHP-Server dasselbe temporäre Verzeichnis verwenden. Der Test legt darin eigene Testkataloge und Clips an und entfernt sie anschließend. Nur `config.e2e.php` wertet die zugehörige Testauswahl aus.
 - PHP (`tests/php/lobbyTimer.php`): `gameTestFirstPreload($game, $now, $code, [$lena, $ben])` bestätigt beide Plätze und liefert den Stand beim Vorladen. Bei bereits laufendem Starttimer unterstützt `gameTestLobbyExpiry($game, $now, $lobby, $windows)` auch mehrere Fenster als `[Identität, Fensterkennung, Version]`. Beide Hilfen stellen `$now` auf den Ablaufzeitpunkt. `gameTestSimultaneous` sendet ohne `action` parallele Statusabrufe.
 - Playwright (`tests/e2e/game-fixture.ts`): Nach `enterRoom(lena, ben)` und der Regelwahl bestätigt `readyAndPreload(lena, ben, modes)` beide Plätze und liefert Runde 1. `modes` enthält die drei sichtbaren Formatnamen und entfällt bei Standardregeln. Für bereits bestätigte API-Clients gibt es `firstPreload(room, [lena.api, ben.api])`. Beide Wege rücken die Testuhren zweimal um 7,5 Sekunden vor. Für jedes weitere Spielfenster einen eigenen `GameApi`-Client mit `followPage` übergeben, damit alle Fenster online bleiben.
 - Für volle 15 Sekunden in Echtzeit `readyBoth(lena, ben)` und dann `waitForFirstPreload(lena.page)` verwenden.
