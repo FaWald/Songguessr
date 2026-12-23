@@ -13,6 +13,7 @@ export type MemberAction =
   | { action: 'removePlayer'; playerId: string; confirmedOfflineAt: number }
   | { action: 'rematch' }
   | ({ action: 'clipLoaded'; roundId: string; ok: boolean } & WindowAudio)
+  | ({ action: 'startCountdown'; roundId: string } & WindowAudio)
   | ({ action: 'finishEarly'; roundId: string; earlyFinishAt: number } & WindowAudio)
   | { action: 'replace' | 'advance'; roundId: string }
   | { action: 'guess'; roundId: string; answers: Answers; changeId?: string };

@@ -12,6 +12,7 @@ export interface SongGuessr extends SongGuessrView {
   updateRules(rules: Rules, answerSeconds?: AnswerSeconds): Promise<void>;
   removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void>;
   retryClip(): Promise<void>;
+  startCountdown(): Promise<void>;
   replaceClip(): Promise<void>;
   changeAnswer(roundId: string, category: Category, value: string): Promise<void>;
   entryEdited(): void;
@@ -66,6 +67,7 @@ export function useSongGuessr(): SongGuessr {
     updateRules: async (rules, answerSeconds) => { await client.current?.updateRules(rules, answerSeconds); },
     removePlayer: async (playerId, confirmedOfflineAt) => { await client.current?.removePlayer(playerId, confirmedOfflineAt); },
     retryClip: async () => { await client.current?.retryClip(); },
+    startCountdown: async () => { await client.current?.startCountdown(); },
     replaceClip: async () => { await client.current?.replaceClip(); },
     changeAnswer: async (roundId, category, value) => { await client.current?.changeAnswer(roundId, category, value); },
     entryEdited: () => client.current?.entryEdited(),
