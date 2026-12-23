@@ -8,6 +8,7 @@ export type WindowAudio = { audioEnabled: boolean; audioSequence: number };
 
 export type MemberAction =
   | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
+  | { action: 'retryCatalog' }
   | ({ action: 'ready'; ready: boolean; revision: number } & WindowAudio)
   | ({ action: 'audio' } & WindowAudio)
   | { action: 'removePlayer'; playerId: string; confirmedOfflineAt: number }

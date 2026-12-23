@@ -165,7 +165,7 @@ async function advanceClock(context: BrowserContext, ms: number) {
 }
 
 /** After consent, advance each browser once per step and keep every window connected. */
-export async function firstPreload(room: string, windows: GameApi[]) {
+export async function lobbyExpiry(room: string, windows: GameApi[]) {
   const contexts = [...new Set(windows.map(api => api.context))];
   const poll = () => Promise.all(windows.map(api => api.status(room)));
   const [lobby] = await poll();
@@ -178,7 +178,11 @@ export async function firstPreload(room: string, windows: GameApi[]) {
       .toBeGreaterThanOrEqual(7_500);
   }
   await Promise.all(contexts.map(context => advanceClock(context, 7_500)));
-  const states = await poll();
+  return poll();
+}
+
+export async function firstPreload(room: string, windows: GameApi[]) {
+  const states = await lobbyExpiry(room, windows);
   for (const state of states) {
     expect(state.phase).toBe('preload');
     expect(state.lobbyEndsAt).toBeNull();

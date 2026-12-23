@@ -364,13 +364,21 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
 
         <div className="ready-actions">
           <div className="action-group">
-            <button type="button" className={`button ${me?.consented ? 'button--secondary' : 'button--primary'}`} onClick={() => { if (!controller.busy) void controller.toggleReady(); }} aria-disabled={controller.busy || undefined}>
+            <button type="button" className={`button ${me?.consented ? 'button--secondary' : 'button--primary'}`}
+              disabled={room.catalogBlocked && !me?.consented} aria-disabled={controller.busy || undefined}
+              onClick={() => { if (!controller.busy) void controller.toggleReady(); }}>
               <Icon name={me?.consented ? 'check' : 'headphones'} size={18} />
               {me?.consented ? 'Nicht mehr bereit' : 'Ton testen & bereit'}
             </button>
-            <p className="help">{!me?.consented ? 'Ein kurzer Testton startet.' : me.ready ? 'Du bist bereit.'
+            <p className="help">{room.catalogBlocked ? 'Nach der Korrektur bestätigen alle erneut ihre Bereitschaft.'
+              : !me?.consented ? 'Ein kurzer Testton startet.' : me.ready ? 'Du bist bereit.'
               : 'Du hast zugesagt. Aktiviere den Ton in allen Spielfenstern.'}</p>
           </div>
+          {room.catalogBlocked && host && (
+            <button type="button" className="button button--primary" onClick={() => void controller.retryCatalog()} disabled={controller.busy}>
+              <Icon name="repeat" size={18} /> Katalog erneut prüfen
+            </button>
+          )}
           {lobbySecondsLeft !== null ? (
             <div className="action-group action-group--start">
               <strong className="lobby-timer" role="timer" aria-label="Sekunden bis zum Spielstart">
@@ -910,7 +918,7 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
       </p>
       <div className="room-messages">
         <ConnectionMessages controller={controller} />
-        {room.notice && room.notice !== controller.error && <Message text={room.notice} />}
+        {room.notice && room.notice !== controller.error && <Message warning={room.catalogBlocked} text={room.notice} />}
         {controller.answerSecondsLeft !== 0 && <AudioMessage room={room} controller={controller} />}
       </div>
       <div className="room-grid">

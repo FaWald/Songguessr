@@ -13,6 +13,7 @@ require_once __DIR__ . '/lobbyReadiness.php';
 require_once __DIR__ . '/lobbyTimer.php';
 require_once __DIR__ . '/countdown.php';
 require_once __DIR__ . '/clipReplacement.php';
+require_once __DIR__ . '/catalogLock.php';
 require_once __DIR__ . '/timedSelection.php';
 require_once __DIR__ . '/timedMixed.php';
 require_once __DIR__ . '/timedTransactions.php';
@@ -194,6 +195,7 @@ try {
     gameTestClipRecovery($game, $now, $rooms, $lena, $ben);
     gameTestReplacementRace($db, $game, $now, $rooms, $lena, $ben);
     gameTestMissingClip($db, $config, $clock, $now, $rooms);
+    gameTestCatalogLock($db, $clock, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestMixedContinuity($game, $now, $rooms, $lena, $ben);
     gameTestMixedFormats($game, $now, $rooms, $lena, $ben);
