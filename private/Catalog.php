@@ -7,6 +7,7 @@ require_once __DIR__ . '/ClipInspector.php';
 final class Catalog
 {
     public const DEFAULT_ANSWER_SECONDS = 15;
+    public const ALL_SONGS = ['mode' => 'all'];
     private const CATEGORIES = ['title', 'artist', 'year'];
 
     public function __construct(
@@ -47,22 +48,74 @@ final class Catalog
         return ['rules' => $rules, 'answerSeconds' => in_array('choice', $rules, true) ? $answerSeconds : null];
     }
 
-    public function prepare(array $rules): array
+    /** @return array{genres: list<string>, playlists: list<string>} */
+    public function selectionOptions(): array
+    {
+        // Lobby polls only need the labels. Clip eligibility is evaluated when preparing a pool.
+        $rows = $this->readRows() ?? [];
+        $options = [];
+        foreach (['genres', 'playlists'] as $field) {
+            $labels = [];
+            foreach ($rows as $row) {
+                foreach (self::memberships($row, $field) as $label) {
+                    $labels[$label] = $label;
+                }
+            }
+            $options[$field] = array_values($labels);
+            sort($options[$field], SORT_STRING);
+        }
+        return $options;
+    }
+
+    public function validateSelection(mixed $input): array
+    {
+        if ($input === self::ALL_SONGS) {
+            return self::ALL_SONGS;
+        }
+        $error = new GameError(422, 'invalid_song_selection',
+            'Wähle „Mix aus allen“, ein Genre, eine Playlist oder mindestens zwei verschiedene Playlists für den Mix.');
+        if (!is_array($input) || count($input) !== 2) {
+            throw $error;
+        }
+        $mode = $input['mode'] ?? null;
+        if ($mode === 'genre' || $mode === 'playlist') {
+            $field = $mode === 'genre' ? 'genres' : 'playlists';
+            $label = $input['label'] ?? null;
+            if (!in_array($label, $this->selectionOptions()[$field], true)) {
+                throw $error;
+            }
+            return ['mode' => $mode, 'label' => $label];
+        }
+
+        $playlists = $input['playlists'] ?? null;
+        if ($mode !== 'playlistMix' || !is_array($playlists) || !array_is_list($playlists)) {
+            throw $error;
+        }
+        $known = $this->selectionOptions()['playlists'];
+        foreach ($playlists as $label) {
+            if (!in_array($label, $known, true)) {
+                throw $error;
+            }
+        }
+        $playlists = array_values(array_unique($playlists));
+        if (count($playlists) < 2) {
+            throw $error;
+        }
+        sort($playlists, SORT_STRING);
+        return ['mode' => $mode, 'playlists' => $playlists];
+    }
+
+    public function prepare(array $rules, array $selection = self::ALL_SONGS): array
     {
         $rules = self::rules($rules);
-        $json = @is_file($this->catalogFile) ? @file_get_contents($this->catalogFile) : false;
-        try {
-            $rows = $json === false ? null : json_decode($json, flags: JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            $rows = null;
-        }
-        if (!is_array($rows)) {
+        $rows = $this->readRows();
+        if ($rows === null) {
             $hint = 'Der Katalog muss als lesbare JSON-Liste mit Songs vorliegen.';
             error_log('[SongGuessr Katalog] ' . json_encode(basename($this->catalogFile)) . ': ' . $hint);
             throw self::setupError('Der Musikkatalog ist nicht verfügbar.', $hint);
         }
 
-        $songs = $this->distinctSongs($rows);
+        $songs = $this->distinctSongs($rows, $selection);
         $choices = array_keys($rules, 'choice', true);
         $vocabulary = [];
         foreach (array_intersect($choices, ['title', 'artist']) as $category) {
@@ -99,11 +152,12 @@ final class Catalog
         $count = count($pool);
         if ($count < 10) {
             $available = $count === 1 ? '1 Song' : "$count Songs";
+            $prefix = $selection['mode'] === 'all' ? 'Spielbar' : 'In der Songauswahl spielbar';
             $hint = 'Jeder Song braucht gültige Angaben und einen lesbaren WAV- oder MP3-Clip.';
             if ($count < count($songs)) {
                 $hint .= ' Jede A/B/C/D-Kategorie braucht vier eindeutige Optionen.';
             }
-            throw self::setupError("Spielbar: $available. Ihr braucht mindestens 10 verschiedene Songs.", $hint);
+            throw self::setupError("$prefix: $available. Ihr braucht mindestens 10 verschiedene Songs.", $hint);
         }
         if ($this->orderSongs !== null) {
             return ($this->orderSongs)($pool);
@@ -182,7 +236,18 @@ final class Catalog
         return new GameError(503, 'catalog_unavailable', $message, $operatorHint);
     }
 
-    private function distinctSongs(array $rows): array
+    private function readRows(): ?array
+    {
+        $json = @is_file($this->catalogFile) ? @file_get_contents($this->catalogFile) : false;
+        try {
+            $rows = $json === false ? null : json_decode($json, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return null;
+        }
+        return is_array($rows) ? $rows : null;
+    }
+
+    private function distinctSongs(array $rows, array $selection): array
     {
         $songs = $byKey = $mergedInto = [];
         foreach ($rows as $index => $row) {
@@ -205,25 +270,41 @@ final class Catalog
                 ], JSON_THROW_ON_ERROR),
             ];
 
-            // A later excerpt can link two groups. Keep their first valid entry, regardless of which key matched.
-            $songs[$index] = $song;
+            // Even an unselected excerpt can link two records of the same song.
+            if (self::matchesSelection($row, $selection)) {
+                $songs[$index] = $song;
+            }
             $first = $index;
             foreach ($keys as $key) {
-                $match = $byKey[$key] ?? $first;
-                while (isset($mergedInto[$match])) {
-                    $match = $mergedInto[$match];
-                }
+                $match = self::recordingGroup($byKey[$key] ?? $first, $mergedInto);
                 if ($first !== $match) {
                     $duplicate = max($first, $match);
                     $first = min($first, $match);
                     $mergedInto[$duplicate] = $first;
-                    self::reportRejection($duplicate, $rows[$duplicate], 'Zählt zusammen mit Eintrag ' . ($first + 1) . ' nur einmal.');
-                    unset($songs[$duplicate]);
                 }
                 $byKey[$key] = $first;
             }
         }
+
+        $firstSelected = [];
+        foreach (array_keys($songs) as $index) {
+            $group = self::recordingGroup($index, $mergedInto);
+            if (isset($firstSelected[$group])) {
+                self::reportRejection($index, $rows[$index], 'Zählt zusammen mit Eintrag ' . ($firstSelected[$group] + 1) . ' nur einmal.');
+                unset($songs[$index]);
+            } else {
+                $firstSelected[$group] = $index;
+            }
+        }
         return $songs;
+    }
+
+    private static function recordingGroup(int $index, array $mergedInto): int
+    {
+        while (isset($mergedInto[$index])) {
+            $index = $mergedInto[$index];
+        }
+        return $index;
     }
 
     private static function reportRejection(int $index, mixed $row, string $reason): void
@@ -282,6 +363,33 @@ final class Catalog
         }
         $value = preg_replace('/[\p{Z}\x{0009}-\x{000D}\x{0085}]+/u', ' ', $value);
         return $value === null ? null : trim($value, ' ');
+    }
+
+    private static function matchesSelection(mixed $row, array $selection): bool
+    {
+        return match ($selection['mode']) {
+            'all' => true,
+            'genre' => in_array($selection['label'], self::memberships($row, 'genres'), true),
+            'playlist' => in_array($selection['label'], self::memberships($row, 'playlists'), true),
+            'playlistMix' => array_intersect($selection['playlists'], self::memberships($row, 'playlists')) !== [],
+            default => false,
+        };
+    }
+
+    private static function memberships(mixed $row, string $field): array
+    {
+        $values = $row->$field ?? null;
+        if (!is_array($values)) {
+            return [];
+        }
+        $labels = [];
+        foreach ($values as $value) {
+            $label = self::spacing($value);
+            if ($label !== null && $label !== '' && !preg_match('/\p{Cc}/u', $label)) {
+                $labels[] = Normalizer::normalize($label) ?: $label;
+            }
+        }
+        return $labels;
     }
 
     private static function fold(string $value, int $form = Normalizer::FORM_D): ?string

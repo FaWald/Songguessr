@@ -44,7 +44,7 @@ final class Game
             return $this->create(self::sessionKey($identity), $payload);
         }
         if (!in_array($action, ['join', 'rules', 'retryCatalog', 'ready', 'audio', 'removePlayer', 'clipLoaded',
-            'startCountdown', 'replace', 'guess', 'advance', 'finishEarly', 'rematch'], true)) {
+            'startCountdown', 'replace', 'guess', 'advance', 'finishEarly', 'rematch', 'songSelection'], true)) {
             throw new GameError(400, 'invalid_action', 'Unbekannte Spielaktion.');
         }
 
@@ -296,7 +296,7 @@ final class Game
         }
         $room['phase'] = 'countdown';
         $room['start_at'] = $this->now() + self::START_DELAY_MS;
-        ['answerSeconds' => $seconds] = Catalog::gameRules(self::decode($room['rules_json']), (int) $room['answer_seconds']);
+        ['answerSeconds' => $seconds] = Catalog::gameRules(self::answerRules($room), (int) $room['answer_seconds']);
         if ($seconds !== null) {
             $round = self::decode($room['round_json']);
             $round['answerEndsAt'] = $room['start_at'] + $seconds * 1_000;
@@ -358,8 +358,9 @@ final class Game
 
     private function checkCatalog(array &$room): ?array
     {
+        $selection = self::songSelection($room);
         try {
-            $pool = $this->catalog->prepare(self::decode($room['rules_json']));
+            $pool = $this->catalog->prepare(self::answerRules($room), $selection);
             $room['catalog_error'] = null;
             return $pool;
         } catch (GameError $error) {
@@ -367,9 +368,19 @@ final class Game
                 throw $error;
             }
             // Persist only the player-facing shortage. Polling must not retry the check.
+            $options = $selection['mode'] === 'all' ? 'die Regeln' : 'die Songauswahl oder die Regeln';
             $room['catalog_error'] = $error->playerMessage
-                . ' Der Host kann die Regeln ändern oder den Katalog nach einer Korrektur erneut prüfen.';
+                . " Der Host kann $options ändern oder den Katalog nach einer Korrektur erneut prüfen.";
             return null;
+        }
+    }
+
+    private function lobbySettingsChanged(array &$room, array &$players, string $reason): void
+    {
+        self::cancelLobbyTimer($room, $reason);
+        self::resetAllConsent($players, $room);
+        if ($room['catalog_error'] !== null) {
+            $this->checkCatalog($room);
         }
     }
 
@@ -383,19 +394,26 @@ final class Game
                     $payload['rules'] ?? null,
                     array_key_exists('answerSeconds', $payload) ? $payload['answerSeconds'] : (int) $room['answer_seconds'],
                 );
-                $previous = Catalog::gameRules(self::decode($room['rules_json']), (int) $room['answer_seconds']);
+                $previous = Catalog::gameRules(self::answerRules($room), (int) $room['answer_seconds']);
                 if ($settings === $previous) {
                     break;
                 }
-                self::cancelLobbyTimer($room, $settings['rules'] === $previous['rules']
-                    ? 'Die Antwortzeit hat sich geändert.' : 'Die Spielregeln haben sich geändert.');
-                self::resetAllConsent($players, $room);
-                $room['rules_json'] = self::encode($settings['rules']);
+                $room['rules_json'] = self::encode($settings['rules'] + ['songSelection' => self::songSelection($room)]);
                 // Remember the host's previous duration while text-only rules are active.
                 $room['answer_seconds'] = $settings['answerSeconds'] ?? $room['answer_seconds'];
-                if ($room['catalog_error'] !== null) {
-                    $this->checkCatalog($room);
+                $this->lobbySettingsChanged($room, $players, $settings['rules'] === $previous['rules']
+                    ? 'Die Antwortzeit hat sich geändert.' : 'Die Spielregeln haben sich geändert.');
+                break;
+
+            case 'songSelection':
+                $this->expectHost($room, $me);
+                $this->expectPhase($room, 'lobby');
+                $selection = $this->catalog->validateSelection($payload['songSelection'] ?? null);
+                if ($selection === self::songSelection($room)) {
+                    break;
                 }
+                $room['rules_json'] = self::encode(self::answerRules($room) + ['songSelection' => $selection]);
+                $this->lobbySettingsChanged($room, $players, 'Die Songauswahl hat sich geändert.');
                 break;
 
             case 'retryCatalog':
@@ -488,7 +506,7 @@ final class Game
                 if (!$players[$me]['windows']->currentWindowReady($room['round_id'])) {
                     throw new GameError(409, 'window_not_ready', 'Zum Mitraten brauchst du in diesem Spielfenster Ton und den aktuellen Clip.');
                 }
-                $rules = self::decode($room['rules_json']);
+                $rules = self::answerRules($room);
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
                 $changeKey = isset($round['answerEndsAt']) ? self::timedChangeKey($payload) : null;
@@ -588,7 +606,7 @@ final class Game
         $room['winner_id'] = $winnerId;
         $room['award'] = 0;
         if ($winnerId !== null) {
-            $room['award'] = count(array_diff(self::decode($room['rules_json']), ['off']));
+            $room['award'] = count(array_diff(self::answerRules($room), ['off']));
             $players[$winnerId]['score'] += $room['award'];
         }
     }
@@ -782,7 +800,7 @@ final class Game
         if ($room['phase'] === 'lobby' && $room['notice'] !== null) {
             $room['notice'] = self::lobbyTimerNotice($room, $players, $now);
         }
-        $rules = self::decode($room['rules_json']);
+        $rules = self::answerRules($room);
         $round = null;
         $totalRounds = $room['phase'] === 'finale' ? (int) $room['round_number'] : self::TOTAL_ROUNDS;
         if ($room['round_id'] !== null) {
@@ -837,6 +855,9 @@ final class Game
             'rematchAt' => self::rematchAt($room),
             'catalogBlocked' => $room['catalog_error'] !== null,
             ...Catalog::gameRules($rules, (int) $room['answer_seconds']),
+            'songSelection' => self::songSelection($room),
+            ...($room['phase'] === 'lobby' && $me === $room['host_id']
+                ? ['songSelectionOptions' => $this->catalog->selectionOptions()] : []),
             'players' => array_values(array_map(static fn(array $player): array => [
                 'id' => $player['id'], 'nickname' => $player['nickname'],
                 'consented' => (bool) $player['has_consented'], 'ready' => self::isReady($player, $now),
@@ -848,6 +869,18 @@ final class Game
             'round' => $round, 'totalRounds' => $totalRounds, 'notice' => $room['catalog_error'] ?? $room['notice'],
             ...self::previousResults($room, $me),
         ];
+    }
+
+    private static function answerRules(array $room): array
+    {
+        $rules = self::decode($room['rules_json']);
+        unset($rules['songSelection']);
+        return $rules;
+    }
+
+    private static function songSelection(array $room): array
+    {
+        return self::decode($room['rules_json'])['songSelection'] ?? Catalog::ALL_SONGS;
     }
 
     private function electHost(array &$room, array $players, int $now): void

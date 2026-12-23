@@ -270,7 +270,7 @@ h1, h2, p, dl, dd { margin: 0; }
 .field label, .invite-heading, .volume-label { font-weight: 710; font-size: .88rem; }
 .field small { color: var(--muted); font-size: .75rem; font-weight: 500; }
 
-.field input, .invite input {
+.field input, .field select, .invite input {
   width: 100%;
   min-width: 0;
   min-height: 2.9rem;
@@ -285,7 +285,7 @@ h1, h2, p, dl, dd { margin: 0; }
 
 input::placeholder { opacity: 1; color: #b19dbe; }
 input[aria-invalid="true"] { border-color: var(--warning); }
-.field input:disabled { opacity: .65; }
+.field input:disabled, .field select:disabled { opacity: .65; }
 .code-input { font-family: var(--mono); letter-spacing: .07em; }
 .code-input::placeholder { font-family: system-ui, sans-serif; letter-spacing: normal; }
 
@@ -488,6 +488,26 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 .rule-name { padding-inline-start: .25rem; font-size: .9rem; font-weight: 720; }
 .rule-summary { margin-block-start: .84rem; color: var(--lilac); font-weight: 720; line-height: 1.45; }
 .tag--active { border-color: #9879b4; background: #3a284c; color: #f1e1ff; }
+
+.song-selection {
+  margin-block-start: 1.12rem;
+  padding-block-start: 1.06rem;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.song-selection-form { display: grid; gap: .65rem; margin-block-start: .65rem; }
+.song-selection-form > .button { justify-self: start; }
+.song-selection-playlists {
+  display: grid;
+  gap: .35rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: .5rem .75rem;
+  border: 1px solid var(--control);
+  border-radius: .56rem;
+}
+.song-selection-playlists label { display: flex; align-items: center; gap: .5rem; min-height: 2rem; }
+.song-selection-playlists input { flex: none; accent-color: var(--lilac); }
 
 .segments, .choice-grid { display: grid; gap: .38rem; min-width: 0; }
 .segments { grid-template-columns: repeat(3, minmax(0, 1fr)); }

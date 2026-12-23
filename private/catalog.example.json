@@ -5,6 +5,8 @@
     "artist": "Studio Beispiel",
     "releaseYear": 2024,
     "clipFile": "clip-001.mp3",
+    "genres": ["Indie-Pop", "Synthpop"],
+    "playlists": ["Indie-Abend", "2020er"],
     "titleAliases": ["Hinter den Fenstern (Original)"],
     "artistAliases": ["Beispielstudio"]
   }

@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { ANSWER_SECONDS, earlyFinishDecision } from './protocol';
 import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules, Standing } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
+import { SongSelectionSettings } from './SongSelectionSettings';
 
 type Controller = ReturnType<typeof useSongGuessr>;
 
@@ -376,6 +377,9 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
         <p className="rule-summary" role="status">
           {room.answerSeconds === null ? 'Eingaberunde ohne Zeitlimit' : `Zeitrunde · ${room.answerSeconds} Sekunden Antwortzeit`}
         </p>
+
+        <SongSelectionSettings selection={room.songSelection} options={room.songSelectionOptions}
+          busy={controller.busy} onSave={controller.updateSongSelection} />
 
         <div className="ready-actions">
           <div className="action-group">
