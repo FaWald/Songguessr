@@ -675,27 +675,8 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
   );
 }
 
-function safeYoutubeLink(value: string | undefined) {
-  if (!value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
-    let videoId: string | null = null;
-    if (url.hostname === 'youtu.be') {
-      videoId = /^\/([^/]+)\/?$/.exec(url.pathname)?.[1] ?? null;
-    } else if (['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(url.hostname)) {
-      videoId = url.pathname === '/watch'
-        ? url.searchParams.get('v')
-        : /^\/(?:shorts|live)\/([^/]+)\/?$/.exec(url.pathname)?.[1] ?? null;
-    }
-    return videoId && /^[A-Za-z0-9_-]{1,32}$/.test(videoId) ? `https://www.youtube.com/watch?v=${videoId}` : null;
-  } catch {
-    return null;
-  }
-}
-
 function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomState; controller: Controller }) {
-  const youtubeUrl = safeYoutubeLink(reveal.youtubeUrl);
+  const { youtubeUrl } = reveal;
   const lastRound = (room.round?.number ?? 0) >= room.totalRounds;
   return (
     <section className="panel stage-panel result-panel" aria-labelledby="reveal-heading">
