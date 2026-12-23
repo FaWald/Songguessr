@@ -139,7 +139,7 @@ Reine statische Prüfung; keine Dateien verändert und keine Tests ausgeführt. 
 
 ## Finale QA
 
-Die Prüfvermerke beziehen sich auf die jeweiligen Korrekturstände und Wiederholungsläufe. Der optionale Symlink-Fall wurde unter Windows übersprungen, weil sich der Link nicht anlegen ließ. Die [lokale Paketabnahme von `0f8aeb6`](abnahme.md) dokumentiert die endgültigen Testzahlen nach dem Merge. [Ticket 37](issues/37-ispconfig-domainabnahme.md) bleibt bis zur Freigabe des konkreten ISPConfig-Ziels und zur Bereitstellung realer Mobilgeräte blockiert.
+Die Prüfvermerke beziehen sich auf die jeweiligen Korrekturstände und Wiederholungsläufe. Der optionale Symlink-Fall wurde unter Windows übersprungen, weil sich der Link nicht anlegen ließ. Die [lokale Paketabnahme von `0f8aeb6`](abnahme.md) dokumentiert die endgültigen Testzahlen nach dem Merge. [Ticket 37](issues/37-ispconfig-domainabnahme.md) war zum Zeitpunkt des Reviews offen und wurde nach dem vom Betreiber gemeldeten Servertest geschlossen.
 
 ## Bilanz vor den Korrekturen
 

@@ -20,4 +20,4 @@
 
 ## Comments
 
-23.12.2026: Eindeutige Optionen mit Unicode-Normalisierung integriert (Merge `271a7ec`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden. Die nun erforderliche PHP-Erweiterung `intl` ist auf dem Zielhosting noch in [Ticket 37](37-ispconfig-domainabnahme.md) zu prüfen.
+23.12.2026: Eindeutige Optionen mit Unicode-Normalisierung integriert (Merge `271a7ec`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden. Die Prüfung der erforderlichen PHP-Erweiterung `intl` auf dem Zielhosting gehört zur [Betriebsabnahme in Ticket 37](37-ispconfig-domainabnahme.md).

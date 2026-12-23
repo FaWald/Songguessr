@@ -20,4 +20,4 @@
 
 ## Comments
 
-23.12.2026: Bedienung beider Spielweisen integriert (Merge `ccb240d`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden: Tastaturtests in Chromium, emulierte Touchbedienung und simulierte Sichtbereiche. **Keine physischen Geräte geprüft.** Die gesonderte Prüfung mit echter Bildschirmtastatur und hörbarer Ausgabe bleibt in [Ticket 37](37-ispconfig-domainabnahme.md) offen.
+23.12.2026: Bedienung beider Spielweisen integriert (Merge `ccb240d`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden: Tastaturtests in Chromium, emulierte Touchbedienung und simulierte Sichtbereiche. Physische Geräte waren nicht Teil des lokalen Laufs. Die gesonderte Prüfung mit echter Bildschirmtastatur und hörbarer Ausgabe steht im Prüfplan von [Ticket 37](37-ispconfig-domainabnahme.md).

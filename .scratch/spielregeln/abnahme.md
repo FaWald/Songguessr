@@ -2,7 +2,7 @@
 
 ## Abschluss nach dem Review am 23. Dezember 2026
 
-**AK-47 lokal bestanden.** Der erste vollständige Lauf nach den [Review-Korrekturen](review.md) prüfte `0f8aeb6` auf `integration/spielregeln` (`0f8aeb6b984b9b1e2bd4ad922bca2428502d5121`). Zwei unabhängige Browserprofile spielten die Demo aus dem entpackten Produktionspaket. Die [Abnahme auf der echten ISPConfig-Domain und auf physischen Geräten](issues/37-ispconfig-domainabnahme.md) bleibt blockiert. Für Upload oder Deployment liegt keine Freigabe vor.
+**AK-47 lokal bestanden.** Der erste vollständige Lauf nach den [Review-Korrekturen](review.md) prüfte `0f8aeb6` auf `integration/spielregeln` (`0f8aeb6b984b9b1e2bd4ad922bca2428502d5121`). Zwei unabhängige Browserprofile spielten die Demo aus dem entpackten Produktionspaket. Die [Betriebsabnahme in Ticket 37](issues/37-ispconfig-domainabnahme.md) wurde anschließend nach dem vom Betreiber gemeldeten Servertest geschlossen.
 
 ### Geprüftes Release
 
@@ -62,10 +62,10 @@ Die private, temporäre Testhilfe `verify-zip.mjs` koordinierte den Ablauf und d
 
 4. **Browser:** Nur in der Testsite `tests/e2e/config.e2e.php` als `private/config.php` einsetzen. Wie im [README](../../README.md#playwright-am-ausgepackten-produktionsbuild) zwei PHP-Server auf getrennten Ports von `127.0.0.1` mit `web/` als Dokumentstamm, der **zweiten** Testdatenbank und gemeinsamer Sitzungsablage starten. Beide Server und Playwright müssen dasselbe temporäre Verzeichnis verwenden. `SONGGUESSR_E2E_URL` und `SONGGUESSR_E2E_RACE_URL` auf die beiden Server setzen. Aus `.local/abnahme/` mit `node ../../node_modules/@playwright/test/cli.js test --forbid-only` den vollständigen Lauf starten. Der entsprechende Projektbefehl im Quellverzeichnis lautet `npm run test:e2e -- --forbid-only`.
 
-### Offene Prüfungen und Grenzen
+### Grenzen der lokalen Prüfung
 
-- **Geräte:** [Ticket 35](issues/35-mobile-bedienung-und-tastatur.md) umfasst Tastaturbedienung in Chromium, emulierte Touchbedienung, verkleinerte bzw. verschobene Sichtbereiche und Web-Audio-Messungen. Echte Mobilgeräte, Bildschirmtastaturen und hörbare Wiedergabe über Lautsprecher oder Kopfhörer wurden nicht geprüft.
-- **Betrieb:** Für [Ticket 37 / AK-48](issues/37-ispconfig-domainabnahme.md) fehlen die ausdrückliche Freigabe, das konkrete ISPConfig-Ziel und reale Mobilgeräte. Offen sind insbesondere HTTPS, PHP-FPM einschließlich `intl`, Datenbankzugriff, private Leserechte, `open_basedir`, Cliplieferung und ggf. der Website-Zugangsschutz auf der Domain. Es gab keinen Upload und kein Deployment auf Staging oder Produktion.
+- **Geräte:** [Ticket 35](issues/35-mobile-bedienung-und-tastatur.md) umfasst Tastaturbedienung in Chromium, emulierte Touchbedienung, verkleinerte bzw. verschobene Sichtbereiche und Web-Audio-Messungen. Echte Mobilgeräte, Bildschirmtastaturen und hörbare Wiedergabe über Lautsprecher oder Kopfhörer waren nicht Teil des lokalen Laufs.
+- **Betrieb:** Die lokale Paketabnahme prüfte keine ISPConfig-Domain. Für den vom Betreiber gemeldeten Test in [Ticket 37 / AK-48](issues/37-ispconfig-domainabnahme.md) liegen keine Angaben zu Domain, Geräten oder einzelnen Prüfergebnissen vor.
 - **Daten:** Geprüft wurden frische MariaDB-Datenbanken und Testkataloge. MySQL, Betreiberaufnahmen, Bestandsdaten und Datenmigration wurden nicht geprüft. `CREATE TABLE IF NOT EXISTS` migriert kein altes Schema. Der [Versionswechsel](../../README.md#versionswechsel) erfordert Sicherungen und eine getrennte Neuinstallation; die leere Datenbank übernimmt keine bisherigen Räume, Spielstände oder Punkte.
 
 ## Historische Nachweise vor den Review-Korrekturen

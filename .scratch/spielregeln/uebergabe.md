@@ -4,7 +4,18 @@
 
 Die [Spezifikation](spec.md) ist für die Tickets 01–36 auf `integration/spielregeln` umgesetzt. Die [Review-Korrekturen](review.md) sind in `0f8aeb6` enthalten. Die [lokale Paketabnahme](abnahme.md) dieses Stands ist bestanden.
 
-**Offen und blockiert:** [Ticket 37 – Domain- und Geräteabnahme](issues/37-ispconfig-domainabnahme.md) erfordert eine ausdrückliche Freigabe, ein konkretes ISPConfig-Ziel und reale Mobilgeräte. Upload und Deployment sind nicht autorisiert.
+**Abgeschlossen:** [Ticket 37 – Abnahme auf echtem Hosting](issues/37-ispconfig-domainabnahme.md) wurde nach dem vom Betreiber gemeldeten Servertest geschlossen. Die einzelnen Prüfschritte und Geräte sind nicht gesondert dokumentiert.
+
+## Feedback aus dem ersten Servertest
+
+| Ticket | Ziel | Status |
+| --- | --- | --- |
+| [38](issues/38-host-sofortstart.md) | „Jetzt starten“ überspringt den 15-Sekunden-Starttimer in der Lobby. | `ready-for-agent` |
+| [39](issues/39-erste-abcd-auswahl-festschreiben.md) | Jede A/B/C/D-Kategorie lässt pro Runde nur eine verbindliche Auswahl zu. | `ready-for-agent` |
+| [40](issues/40-teilpunkte-je-kategorie.md) | Richtige Einzelantworten geben auch bei einem nur teilweise richtigen Tipp Punkte. | `needs-info`: Vergabe und Eingaberunden |
+| [41](issues/41-logo-und-schriftzug-zur-startseite.md) | Logo und Schriftzug „songguessr.“ führen zur Startseite. | `ready-for-agent` |
+| [42](issues/42-genres-und-playlists-auswaehlen.md) | Der Host wählt ein Genre, eine Playlist, alle Songs oder mehrere Playlists. | `needs-info`: Verteilung beim Playlist-Mix |
+| [43](issues/43-tippfehler-bei-titel-und-interpret.md) | Freitext für Songtitel und Interpret toleriert kleine Tippfehler und ignoriert Groß-/Kleinschreibung. | `ready-for-agent` |
 
 ## Historischer Gesprächsstand vom 22.12.2026
 
