@@ -337,11 +337,12 @@ final class Game
                 $this->expectHost($room, $me);
                 $this->expectRound($room, $payload);
                 $this->expectPhase($room, 'preload');
-                if (!self::hasReplaceableError($players, $room['round_id'], $now)
-                    && $this->catalog->clip(self::decode($room['round_json'])['song']['clipFile']) !== null) {
-                    throw new GameError(409, 'clip_not_replaceable', 'Für diesen Clip ist kein Ersatz nötig.');
+                $round = self::decode($room['round_json']);
+                if (!$this->canReplaceClip($players, $room['round_id'], $round, $now)) {
+                    throw new GameError(409, 'clip_not_replaceable', ($round['isReplacement'] ?? false)
+                        ? 'Ihr habt den Clip in dieser Runde schon ersetzt.' : 'Für diesen Clip ist kein Ersatz nötig.');
                 }
-                $this->preload($room, $this->pool($room['code']), (int) $room['round_number']);
+                $this->preload($room, $this->pool($room['code']), (int) $room['round_number'], isReplacement: true);
                 break;
 
             case 'guess':
@@ -409,7 +410,7 @@ final class Game
         }
     }
 
-    private function preload(array &$room, array $pool, int $number): void
+    private function preload(array &$room, array $pool, int $number, bool $isReplacement = false): void
     {
         foreach ($pool as $index => $round) {
             if ($this->catalog->clip($round['song']['clipFile']) === null) {
@@ -418,6 +419,7 @@ final class Game
             $remaining = array_slice($pool, $index + 1);
             $totalRounds = min(self::TOTAL_ROUNDS, $number + count($remaining));
             $round['totalRounds'] = $totalRounds;
+            $round['isReplacement'] = $isReplacement;
             $this->query('UPDATE sg_rooms SET pool_json = ? WHERE code = ?', [
                 self::encode($remaining), $room['code'],
             ]);
@@ -511,7 +513,7 @@ final class Game
                 'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
             ];
             if ($room['phase'] === 'preload' && $me === $room['host_id']) {
-                $round['canReplaceClip'] = self::hasReplaceableError($players, $room['round_id'], $now);
+                $round['canReplaceClip'] = $this->canReplaceClip($players, $room['round_id'], $snapshot, $now);
             }
             if ($round['reveal'] !== null && $round['answerEndsAt'] !== null) {
                 $round['myFeedback'] = TimedRound::feedback($snapshot, $rules, $me, $room['winner_id']);
@@ -564,14 +566,17 @@ final class Game
         return $player['has_consented'] && $player['windows']->allAudioEnabled($now);
     }
 
-    private static function hasReplaceableError(array $players, string $roundId, int $now): bool
+    private function canReplaceClip(array $players, string $roundId, array $snapshot, int $now): bool
     {
+        if ($snapshot['isReplacement'] ?? false) {
+            return false;
+        }
         foreach ($players as $player) {
             if ($player['windows']->clipProgress($roundId, $now)['allowsReplacement']) {
                 return true;
             }
         }
-        return false;
+        return !$this->catalog->hasClipFile($snapshot['song']['clipFile']);
     }
 
     private static function isOnline(array $player, int $now): bool

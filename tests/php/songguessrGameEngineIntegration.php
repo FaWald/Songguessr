@@ -11,6 +11,7 @@ require_once $private . 'Game.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
 require_once __DIR__ . '/lobbyReadiness.php';
 require_once __DIR__ . '/countdown.php';
+require_once __DIR__ . '/clipReplacement.php';
 require_once __DIR__ . '/timedSelection.php';
 require_once __DIR__ . '/timedMixed.php';
 
@@ -183,6 +184,9 @@ try {
     $game = new Game($db, [...$config, 'catalogFile' => $catalogFile], orderSongs: $orderSongs, clock: $clock);
     gameTestLobbyReadiness($game, $now, $rooms);
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
+    gameTestClipRecovery($game, $rooms, $lena, $ben);
+    gameTestReplacementRace($db, $game, $now, $rooms, $lena, $ben);
+    gameTestMissingClip($db, $config, $clock, $rooms);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestMixedContinuity($game, $now, $rooms, $lena, $ben);
     gameTestMixedFormats($game, $now, $rooms, $lena, $ben);
@@ -279,13 +283,15 @@ try {
     gameTestReject(fn() => $game->clip($outsider, $code, $broken), 403, 'not_member');
     $brokenClip = $game->clip($ben, $code, $broken)['path'];
     gameTestCheck(is_readable($brokenClip), 'Member could not access the current preloaded clip.');
-    $failed = $act($ben, 'clipLoaded', ['roundId' => $broken, 'ok' => false])['state'];
+    $clip = ['roundId' => $broken, 'audioEnabled' => true];
+    $failed = $act($ben, 'clipLoaded', $clip + ['ok' => false, 'audioSequence' => 2])['state'];
     gameTestCheck($failed['players'][1]['clipStatus'] === 'error', 'Clip error is not visible.');
-    $retried = $act($ben, 'clipLoaded', ['roundId' => $broken, 'ok' => true])['state'];
+    $retried = $act($ben, 'clipLoaded', $clip + ['ok' => true, 'audioSequence' => 3])['state'];
     gameTestCheck($retried['phase'] === 'preload' && $retried['players'][1]['clipStatus'] === 'ready', 'Retry did not confirm the same clip.');
+    gameTestReject(fn() => $act($lena, 'replace', ['roundId' => $broken]), 409, 'clip_not_replaceable');
     // Ben recovered, but the clip still fails on Lena's device after a retry.
-    $act($lena, 'clipLoaded', ['roundId' => $broken, 'ok' => false]);
-    $act($lena, 'clipLoaded', ['roundId' => $broken, 'ok' => false]);
+    $act($lena, 'clipLoaded', $clip + ['ok' => false, 'audioSequence' => 2]);
+    $act($lena, 'clipLoaded', $clip + ['ok' => false, 'audioSequence' => 3]);
     $preload = $act($lena, 'replace', ['roundId' => $broken])['state'];
     gameTestCheck($preload['phase'] === 'preload' && $preload['round']['number'] === 1 && $preload['round']['id'] !== $broken
         && array_column($preload['players'], 'clipStatus') === ['waiting', 'waiting'], 'Replacement did not reset the same unscored round.');
@@ -388,8 +394,8 @@ try {
         'Rematch did not reset the same room with a newer revision.');
 
     $act($lena, 'rules', ['rules' => ['title' => 'off', 'artist' => 'off', 'year' => 'text']]);
-    gameTestReady($game, $lena, $code, 2);
-    gameTestReady($game, $ben, $code, 2);
+    gameTestReady($game, $lena, $code, 4);
+    gameTestReady($game, $ben, $code, 4);
     $preload = $act($lena, 'start')['state'];
     gameTestCheck($preload['previousReveal'] === null, 'A new game must not expose the previous game’s solution.');
     gameTestCheck($preload['round']['options'] instanceof stdClass && (array) $preload['round']['options'] === [],
@@ -407,7 +413,7 @@ try {
         && $alone['players'][0]['onlineWindows'] === 2 && !$alone['players'][1]['online'],
         'Two prepared windows on Lena’s seat cannot start a countdown without Ben.');
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $roundId, 'ok' => true,
-        'audioEnabled' => true, 'audioSequence' => 3])['state'];
+        'audioEnabled' => true, 'audioSequence' => 5])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The returning second seat should complete preload.');
     $now += 26_000;
     $playing = $game->status($ben, $code)['state'];
@@ -444,15 +450,17 @@ try {
     $readPool->execute([$code]);
     $reserve = array_slice(json_decode($readPool->fetchColumn(), true, 512, JSON_THROW_ON_ERROR), 0, 1);
     $db->prepare('UPDATE sg_rooms SET pool_json = ? WHERE code = ?')->execute([json_encode($reserve, JSON_THROW_ON_ERROR), $code]);
-    $act($ben, 'clipLoaded', ['roundId' => $next['round']['id'], 'ok' => false]);
+    $error = ['roundId' => $next['round']['id'], 'ok' => false, 'audioEnabled' => true];
+    $act($ben, 'clipLoaded', $error + ['audioSequence' => 6]);
+    $act($ben, 'clipLoaded', $error + ['audioSequence' => 7]);
     $short = $act($lena, 'replace', ['roundId' => $next['round']['id']])['state'];
     gameTestCheck($short['phase'] === 'preload' && $short['round']['number'] === 2 && $short['round']['id'] !== $next['round']['id']
         && $short['totalRounds'] === 2 && $short['notice'] !== null && array_column($short['players'], 'score') === [0, 1],
         'A failed clip ended the party instead of using the remaining playable reserve.');
     $shortId = $short['round']['id'];
-    $act($lena, 'clipLoaded', ['roundId' => $shortId, 'ok' => true, 'audioEnabled' => true, 'audioSequence' => 4]);
+    $act($lena, 'clipLoaded', ['roundId' => $shortId, 'ok' => true, 'audioEnabled' => true, 'audioSequence' => 5]);
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $shortId, 'ok' => true,
-        'audioEnabled' => true, 'audioSequence' => 4])['state'];
+        'audioEnabled' => true, 'audioSequence' => 8])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The remaining clip could not be played.');
     $now = $countdown['round']['startAt'];
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
@@ -620,7 +628,7 @@ try {
         && $newBen['players'][1]['score'] === 0 && !$newBen['players'][1]['consented'] && !$newBen['players'][1]['ready']
         && $newBen['round'] === null && $newBen['previousReveal'] === null,
         'A replacement in the rematch lobby must start with a fresh seat and no earlier results.');
-    echo "Game engine integration passed (two-process join and scoring races included).\n";
+    echo "Game engine integration passed (two-process join, clip replacement and scoring races included).\n";
 } finally {
     unlink($catalogFile);
     $delete = $db->prepare('DELETE FROM sg_rooms WHERE code = ?');

@@ -157,6 +157,12 @@ final class Catalog
         return true;
     }
 
+    /** Check whether a file validated at game setup still exists without scanning every MP3 frame on each poll. */
+    public function hasClipFile(string $clipFile): bool
+    {
+        return is_file($this->clipDir . DIRECTORY_SEPARATOR . $clipFile);
+    }
+
     public function clip(string $clipFile): ?array
     {
         try {

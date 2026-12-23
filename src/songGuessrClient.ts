@@ -88,6 +88,7 @@ type Clip = {
   result: AudioBuffer | false | null;
   issue: string | null;
   report: 'none' | 'pending' | 'done' | 'retry' | 'failed';
+  reportAudio?: WindowAudio;
 };
 
 const messageOf = (error: unknown) =>
@@ -658,11 +659,13 @@ export class SongGuessrClient {
   private async reportClip(clip: Clip): Promise<void> {
     if (this.clip !== clip || clip.result === null || clip.report === 'pending') return;
     clip.report = 'pending';
+    // Redelivery keeps the original sequence. Only loading the clip again creates a new result.
+    clip.reportAudio ??= this.windowAudio();
     const scope = clip.scope;
     const sequence = ++this.sequence;
     try {
       const reply = await this.api.action(
-        { action: 'clipLoaded', room: scope.code, roundId: clip.roundId, ok: clip.result !== false, ...this.windowAudio() },
+        { action: 'clipLoaded', room: scope.code, roundId: clip.roundId, ok: clip.result !== false, ...clip.reportAudio },
         clip.abort.signal,
       );
       if (this.clip !== clip) return;
