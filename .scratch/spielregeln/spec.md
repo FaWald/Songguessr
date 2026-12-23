@@ -6,6 +6,8 @@ Status: ready-for-agent
 
 **Verbindlichkeit.** Maßgeblich sind die 43 bestätigten Entscheidungen aus der Übergabe, das Glossar und ADR 0001 bis 0004. Sie haben bei Widersprüchen Vorrang vor dem ursprünglichen SongGuessr-Auftrag. Alle weiter gültigen Anforderungen des Auftrags sind hier übernommen. Der geprüfte Anwendungsstand `135c5a9` und der Dokumentationsstand `1d7e033` bilden die Vergleichsbasis. Die Regeln beschreiben den Zielzustand. Die [Abnahmefälle](#testing-decisions) legen seine überprüfbaren Ergebnisse fest; die [Änderungsübersicht](#further-notes) ordnet die bisherigen Anforderungen, Tests und Reviewbefunde ein.
 
+Für die Umsetzung der Tickets 38–43 hat das [Feedback aus dem ersten Spieltest](#feedback-aus-dem-ersten-spieltest) bei Widerspruch Vorrang.
+
 ## Problem Statement
 
 Zwei bis sechs Personen möchten im eigenen Videoanruf ein Musikquiz spielen. Jede Person hört auf ihrem Gerät denselben Ausschnitt und rät selbst mit. Wer den Raum leitet, soll mit denselben Gewinnchancen mitspielen können. Die Gruppe braucht eine eindeutige Antwort darauf, welcher Tipp zählt, wenn Personen ihre Auswahl ändern, die Verbindung verlieren oder praktisch gleichzeitig richtig liegen.
@@ -332,6 +334,38 @@ Die Browserabnahme prüft mindestens zwei unabhängige Personen. Für Unterzahl,
 | AK-46 | B, H | Beide Spielweisen mit Tastatur und bei schmalem Fenster mit eingeblendeter Bildschirmtastatur bedienen. Ton blockieren und per Aktion wieder aktivieren. | Felder, Auswahl, Fokus, Zeitangaben, Speicherstatus und erforderliche Schaltflächen bleiben bedienbar und beschriftet. Rückmeldungen sind ohne Farberkennung verständlich. Lokale Lautstärke verändert keinen anderen Platz. |
 | AK-47 | H, B, K | Lokal Typprüfung, automatisierte Tests, Produktionsbuild und Paketierung ausführen. Archiv in eine leere Testumgebung entpacken, Schema importieren und Demo zu zweit spielen. | Installation mit dokumentierten Voraussetzungen reproduzierbar. Mindestens zwölf eigenständige Demomelodien; alle mitgelieferten Clips passen zum Katalog. Private Bestandteile liegen außerhalb des Dokumentstamms. Keine echten Zugangsdaten im Paket. Der Produktionsbrowser lädt Spielmedien ausschließlich vom Spielserver. |
 | AK-48 | H | Nach ausdrücklich autorisiertem Upload mit zwei unabhängigen Browsern auf der echten ISPConfig-Domain per Einladung beitreten und eine Runde spielen. Netzwerk, Ton und Rechte prüfen. | HTTPS, PHP-FPM, Datenbank, private Dateileserechte und lokale Cliplieferung funktionieren. Beide Browser erhalten erfolgreiche Audioantworten derselben Domain. Ein privater Katalog ist nicht öffentlich abrufbar. Reale Mobilgeräte und gegebenenfalls der optionale Website-Zugangsschutz sind getrennt protokolliert. |
+
+## Feedback aus dem ersten Spieltest
+
+Die folgenden Regeln sind **verbindliche Arbeitsannahmen für diese Umsetzung** der Tickets 38–43. Bei Widerspruch hat diese Ergänzung Vorrang vor den bisherigen Festlegungen dieser Spezifikation, den betroffenen Erwartungen in AK-01 bis AK-48, dem [Glossar](../../GLOSSARY.md) und [ADR 0003](../../docs/adr/0003-antwortstand-und-wertung-in-zeitrunden.md). Die übrigen Anforderungen und Prüfungen gelten weiter. Für die Abnahme gelten die verlinkten Ticket-Checklisten zusammen mit den jeweiligen Präzisierungen.
+
+### [Ticket 38: Starttimer als Host überspringen](issues/38-host-sofortstart.md)
+
+Der aktuelle Host kann den Lobby-Starttimer mit „Jetzt starten“ überspringen, sobald mindestens zwei verschiedene Personen online und alle Anwesenden bereit sind. Der Server prüft dabei dieselben Startvoraussetzungen und den Musikkatalog wie beim automatischen Start. Ohne Klick bleibt der automatische 15-Sekunden-Starttimer unverändert. Vorladen und gemeinsamer Countdown laufen wie bisher.
+
+### [Ticket 39: A/B/C/D nur einmal je Kategorie wählen](issues/39-erste-abcd-auswahl-festschreiben.md)
+
+Die erste vom Server bestätigte A/B/C/D-Auswahl je Platz, aktiver Kategorie und Runde kann weder geändert noch zurückgenommen werden. Das gilt auch über mehrere Spielfenster und beim Wiedereinstieg. Freitext bleibt in Zeitrunden bis zum Fristende änderbar. Der Speicherstatus bleibt sichtbar; vor der Auflösung geben Oberfläche und API keine Hinweise auf Richtigkeit.
+
+### [Ticket 40: Teilpunkte je Kategorie](issues/40-teilpunkte-je-kategorie.md)
+
+Bei regulärer Auflösung erhält jede Person genau einen Punkt je richtiger aktiver Kategorie ihres letzten vom Server angenommenen Tipps, auch wenn eine andere Person vollständig getroffen hat. Falsche, fehlende und inaktive Antworten geben keine Punkte. Frühere Versuche werden nicht zusammengezählt. Der früheste vollständige Treffer entscheidet weiterhin den Rundensieg, ohne Bonuspunkte. Ohne vollständigen Treffer kann es Teilpunkte geben, aber keinen Rundensieg.
+
+Die Zeitrunde läuft bis zum Ende der vollen Antwortzeit. Für den Rundensieg zählt weiterhin der früheste durchgehend richtige Antwortstand, der bei Fristende noch gilt. Bei gleichem Trefferzeitpunkt entscheidet die Annahmereihenfolge des Servers. Die reine Eingaberunde endet beim ersten angenommenen vollständigen Treffer und wertet für jeden Platz den letzten vom Server angenommenen Tipp. Vor der Auflösung gibt es keine Teilhinweise oder Teilpunkte. Abgebrochene Durchgänge bleiben ungewertet. Bereits bestätigte Wertungen und Punktestände werden nicht rückwirkend neu berechnet.
+
+### [Ticket 41: Über Logo und Schriftzug zur Startseite wechseln](issues/41-logo-und-schriftzug-zur-startseite.md)
+
+Beide Teile der Wortmarke, Logo und Schriftzug, führen zur Startseite mit „Raum erstellen“ und „Beitreten“ ohne den Parameter `raum`. Der laufende Clip endet im navigierenden Spielfenster. Raum, Platz und Spielstand bleiben gemäß den bestehenden Wiedereinstiegsregeln erhalten.
+
+### [Ticket 42: Genre, Playlist und Songmix](issues/42-genres-und-playlists-auswaehlen.md)
+
+Der Host wählt in der Lobby aus vier Modi: ein Genre, eine Playlist, Mix aus mehreren ausgewählten Playlists oder „Mix aus allen“ als Voreinstellung. Genres und Playlists stammen aus lokalen Katalogdaten. „Mix aus allen“ funktioniert auch ohne Zuordnungen; Demo und eigener Katalog bleiben getrennt. Die Auswahl gilt für die gesamte Partie und erfordert bei einer wirksamen Änderung erneute Bereitschaft.
+
+Beim Playlist-Mix wird zufällig und ohne Quoten aus dem gemeinsamen Vorrat der ausgewählten Playlists gezogen. Ein Song in mehreren dieser Playlists zählt nur einmal. Reguläre Clips und Ersatzclips kommen aus dem gewählten Vorrat; kein Song wird innerhalb derselben Partie wiederholt. Die Katalogprüfung verlangt mindestens zehn unterschiedliche spielbare Songs aus dem gewählten Vorrat.
+
+### [Ticket 43: Tippfehler bei Songtitel und Interpret tolerieren](issues/43-tippfehler-bei-titel-und-interpret.md)
+
+Bei Freitext für Titel und Interpret bleiben Unicode- und Leerraumnormalisierung, Vergleich ohne Groß- und Kleinschreibung (Casefolding) sowie gepflegte Aliase erhalten. In beiden Rundenarten zählen auch kleine eindeutige Buchstabenfehler. Mehrdeutige und deutlich falsche Antworten bleiben falsch. Das Jahr muss weiterhin exakt vierstellig stimmen; bei A/B/C/D zählt nur die korrekte Options-ID.
 
 ## Out of Scope
 
