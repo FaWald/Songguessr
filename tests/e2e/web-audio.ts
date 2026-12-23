@@ -114,12 +114,12 @@ export async function firstSound(players: ListeningPlayer[], serverStartAt: numb
   expect(Math.max(...times) - Math.min(...times), 'Scheduled starts in the two browsers (ms)').toBeLessThan(300);
 }
 
-export async function afterNaturalLoop(page: Page, clipIndex: number) {
+export async function afterNaturalLoop(page: Page, clipIndex: number, loops = 1) {
   const initial = (await audioTrace(page))[clipIndex];
-  const wrapped = await page.waitForFunction(index => {
+  const wrapped = await page.waitForFunction(({ index, loops }) => {
     const clip = window.songGuessrAudioTrace()[index];
-    return clip && clip.contextTime - clip.start.when + clip.start.offset > clip.duration;
-  }, clipIndex, { timeout: Math.ceil(initial.duration * 1_000) + 5_000 });
+    return clip && clip.contextTime - clip.start.when + clip.start.offset > loops * clip.duration;
+  }, { index: clipIndex, loops }, { timeout: Math.ceil(loops * initial.duration * 1_000) + 5_000 });
   await wrapped.dispose();
   const trace = await audioTrace(page);
   expect(trace).toHaveLength(clipIndex + 1);

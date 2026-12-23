@@ -104,7 +104,9 @@ export class GameApi {
 
 interface DemoSong {
   title: string;
+  titleAliases?: string[];
   artist: string;
+  artistAliases?: string[];
   releaseYear: number;
   clipFile: string;
 }
