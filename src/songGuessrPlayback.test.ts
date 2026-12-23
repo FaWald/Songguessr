@@ -533,11 +533,164 @@ describe('multiplayer playback', () => {
     await tick(1_500);
     expect(game.view).toMatchObject({ lobbySecondsLeft: null, room: { phase: 'preload' } });
     expect(game.view.audioIssue).toContain('Clip');
+    expect(game.view.windowClipStatus).toBe('error');
     expect(game.view.room?.players[0].clipStatus).toBe('error');
     await game.client.retryClip();
     expect(game.view.audioIssue).toBeNull();
+    expect(game.view.windowClipStatus).toBe('ready');
     expect(calls.filter(call => call.body.action === 'clipLoaded').map(call => [call.body.roundId, call.body.ok]))
       .toEqual([[ROUND, false], [ROUND, true]]);
+  });
+});
+
+describe('personal answers in a timed round', () => {
+  function playing(revision: number, year: string) {
+    const room = state('playing', revision, EPOCH);
+    room.rules = { title: 'off', artist: 'off', year: 'choice' };
+    room.answerSeconds = 15;
+    room.round!.answerEndsAt = EPOCH + 15_000;
+    room.round!.options.year = ['2014', '2015', '2016', '2017'].map((label, index) => ({ id: `y${index}`, label }));
+    room.round!.myAnswers = { year };
+    return room;
+  }
+
+  async function startRound(
+    save: (answers: Answers) => Response | Promise<Response>,
+    status: () => Response | Promise<Response> = () => reply(playing(6, 'y1')),
+  ) {
+    const calls = serve(({ url, body }) => {
+      if (body.action === 'guess') return save(body.answers as Answers);
+      if (url === 'api/status.php' || body.action === 'clipLoaded') return status();
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    await game.client.enableAudio();
+    return { game, calls };
+  }
+
+  it('confirms a change accepted at 14,999 ms even if the reply arrives after the deadline', async () => {
+    const confirmation = deferred<Response>();
+    const stalled = deferred<Response>();
+    const { game, calls } = await startRound(
+      () => confirmation.promise,
+      () => serverNow() >= EPOCH + 15_000 ? stalled.promise : reply(playing(6, 'y1')),
+    );
+    await tick(14_999);
+    const change = game.client.guess({ year: 'y0' });
+    await tick();
+    const accepted = reply(playing(7, 'y0'), 'saved');
+    expect(game.view).toMatchObject({
+      answerStatus: 'pending', pendingAnswers: { year: 'y0' }, room: { round: { myAnswers: { year: 'y1' } } },
+    });
+
+    await tick(1);
+    await game.client.guess({});
+    await tick(1);
+    await game.client.guess({ year: 'y2' });
+    expect(calls.filter(call => call.body.action === 'guess').map(call => call.body.answers)).toEqual([{ year: 'y0' }]);
+    expect(game.view).toMatchObject({ canGuess: false, answerSecondsLeft: 0, answerStatus: 'pending' });
+
+    confirmation.resolve(accepted);
+    await change;
+    expect(game.view).toMatchObject({
+      canGuess: false, answerSecondsLeft: 0, answerStatus: 'saved', pendingAnswers: null, guessFeedback: null,
+      room: { round: { myAnswers: { year: 'y0' }, reveal: null } },
+    });
+  });
+
+  it('keeps an interrupted deletion distinct from the previous answer after contact resumes', async () => {
+    const { game } = await startRound(() => { throw new TypeError('Offline'); });
+    await game.client.guess({});
+    expect(game.view).toMatchObject({ connectionIssue: true, guessing: false, answerStatus: 'interrupted' });
+
+    await tick(500);
+    expect(game.view.pendingAnswers).toEqual({});
+    expect(game.view).toMatchObject({
+      connectionIssue: false, error: null, answerStatus: 'interrupted',
+      room: { round: { myAnswers: { year: 'y1' } } },
+    });
+  });
+
+  it('never reports a rejected change as saved when a previous confirmation arrives', async () => {
+    const first = deferred<Response>();
+    const rejected = Response.json({ error: {
+      code: 'invalid_answers', message: 'Diese Auswahl gehört nicht zur aktuellen Runde.',
+    } }, { status: 422 });
+    const { game } = await startRound(({ year }) => year === 'y0' ? first.promise : rejected);
+    const change = game.client.guess({ year: 'y0' });
+    await tick();
+    const accepted = reply(playing(7, 'y0'), 'saved');
+    await game.client.guess({ year: 'invalid' });
+    first.resolve(accepted);
+    await change;
+    expect(game.view).toMatchObject({
+      connectionIssue: false, answerStatus: 'rejected', pendingAnswers: { year: 'invalid' }, guessFeedback: null,
+      room: { round: { myAnswers: { year: 'y0' } } },
+    });
+  });
+
+  it('recovers a lost confirmation from the personal status and ignores a superseded reply', async () => {
+    const first = deferred<Response>();
+    let current = () => playing(6, 'y1');
+    const { game } = await startRound(({ year }) => {
+      if (year === 'y0') return first.promise;
+      current = () => playing(8, 'y2');
+      throw new TypeError('Lost reply');
+    }, () => reply(current()));
+    const change = game.client.guess({ year: 'y0' });
+    await tick();
+    const older = reply(playing(7, 'y0'), 'saved');
+    await game.client.guess({ year: 'y2' });
+    expect(game.view.answerStatus).toBe('interrupted');
+
+    await tick(500);
+    expect(game.view.answerStatus).toBe('saved');
+    first.resolve(older);
+    await change;
+    expect(game.view).toMatchObject({
+      answerStatus: 'saved', pendingAnswers: null, room: { round: { myAnswers: { year: 'y2' } } },
+    });
+  });
+
+  it('trusts a fresh confirmation after an interruption even if the original request then fails', async () => {
+    const save = deferred<Response>();
+    let status = () => reply(playing(6, 'y1'));
+    const { game } = await startRound(() => save.promise, () => status());
+    const change = game.client.guess({ year: 'y2' });
+    status = () => { throw new TypeError('Offline'); };
+    await tick(500);
+    expect(game.view).toMatchObject({ answerStatus: 'interrupted', pendingAnswers: { year: 'y2' } });
+
+    status = () => reply(playing(7, 'y2'));
+    game.client.wake();
+    await tick();
+    expect(game.view).toMatchObject({ answerStatus: 'saved', pendingAnswers: null, guessing: false });
+    save.resolve(new Response(null, { status: 504 }));
+    await change;
+    expect(game.view).toMatchObject({ answerStatus: 'saved', connectionIssue: false, error: null });
+  });
+
+  it('does not confirm a reselection from an older reply for the same option', async () => {
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    const replies = [first.promise, second.promise, new Response(null, { status: 504 })];
+    let current = () => playing(6, 'y1');
+    const { game } = await startRound(() => replies.shift()!, () => reply(current()));
+    const original = game.client.guess({ year: 'y0' });
+    const correction = game.client.guess({ year: 'y2' });
+    await game.client.guess({ year: 'y0' });
+    current = () => playing(7, 'y0');
+    first.resolve(reply(current(), 'saved'));
+    await original;
+    expect(game.view.answerStatus).toBe('interrupted');
+    await tick(500); // A poll still shows the first saved selection.
+    expect(game.view.answerStatus).toBe('interrupted');
+    second.resolve(reply(playing(8, 'y2'), 'saved'));
+    await correction;
+    expect(game.view).toMatchObject({
+      answerStatus: 'interrupted', pendingAnswers: { year: 'y0' }, room: { round: { myAnswers: { year: 'y2' } } },
+    });
   });
 });
 
@@ -762,8 +915,8 @@ describe('room and session lifecycle', () => {
   it('initializes an invite before authentication with no playable state', () => {
     expect(initialSongGuessrView(inviteFromSearch('?raum=%20abc123%20'))).toEqual({
       inviteCode: ROOM, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
-      audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
-      lobbySecondsLeft: null, answerSecondsLeft: null, pendingAnswers: null, advanceSeconds: null,
+      audioIssue: null, audioEnabled: false, windowClipStatus: 'waiting', volume: 0.75, canGuess: false, countdownSeconds: null,
+      lobbySecondsLeft: null, answerSecondsLeft: null, pendingAnswers: null, answerStatus: null, advanceSeconds: null,
       guessFeedback: null, busy: false, guessing: false,
     });
   });

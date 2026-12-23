@@ -107,8 +107,12 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
         await expect(reveal).toContainText(`${winner} gewinnt die Runde.`);
         await expect(reveal).toContainText('+1 Punkt');
         expect(scores(await api.status(room))).toEqual(scoreboard);
-        // The API clients handle the following preloads without browser audio.
+        // The API now follows the reloaded tab. Let its original implicit window time out.
         await page.goto('about:blank');
+        await expect.poll(async () => {
+          const state = await api.status(room);
+          return state.players.find(player => player.id === state.me)?.onlineWindows;
+        }, { intervals: [1_000], timeout: 15_000 }).toBe(1);
       }));
     });
 

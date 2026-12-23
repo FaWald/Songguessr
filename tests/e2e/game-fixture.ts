@@ -149,7 +149,7 @@ export const lobbyTimer = (page: Page) => page.getByRole('timer', { name: 'Sekun
 
 const clockOffsets = new WeakMap<BrowserContext, number>();
 
-async function advanceClock({ context }: GameApi, ms: number) {
+async function advanceClock(context: BrowserContext, ms: number) {
   const offset = (clockOffsets.get(context) ?? 0) + ms;
   clockOffsets.set(context, offset);
   // Shift monotonic samples with the fixture server, keeping the native audio clock and timers running.
@@ -164,19 +164,20 @@ async function advanceClock({ context }: GameApi, ms: number) {
   ]);
 }
 
-/** After consent, advance the isolated fixture clock with a heartbeat from every player at each step. */
-export async function firstPreload(room: string, players: GameApi[]) {
-  const poll = () => Promise.all(players.map(api => api.status(room)));
+/** After consent, advance each browser once per step and keep every window connected. */
+export async function firstPreload(room: string, windows: GameApi[]) {
+  const contexts = [...new Set(windows.map(api => api.context))];
+  const poll = () => Promise.all(windows.map(api => api.status(room)));
   const [lobby] = await poll();
   expect(lobby.phase).toBe('lobby');
   expect(lobby.lobbyEndsAt).toBeGreaterThan(lobby.serverTime);
-  await Promise.all(players.map(api => advanceClock(api, 7_500)));
+  await Promise.all(contexts.map(context => advanceClock(context, 7_500)));
   for (const state of await poll()) {
     expect(state.lobbyEndsAt).toBe(lobby.lobbyEndsAt);
     expect(state.serverTime - lobby.serverTime, 'Use tests/e2e/config.e2e.php on the isolated PHP site')
       .toBeGreaterThanOrEqual(7_500);
   }
-  await Promise.all(players.map(api => advanceClock(api, 7_500)));
+  await Promise.all(contexts.map(context => advanceClock(context, 7_500)));
   const states = await poll();
   for (const state of states) {
     expect(state.phase).toBe('preload');
@@ -264,9 +265,9 @@ export async function readyBoth(lena: PlayerBrowser, ben: PlayerBrowser, modes =
   return replies[0].state.code;
 }
 
-export async function readyAndPreload(lena: PlayerBrowser, ben: PlayerBrowser, modes?: string[]) {
+export async function readyAndPreload(lena: PlayerBrowser, ben: PlayerBrowser, modes?: string[], ...otherWindows: GameApi[]) {
   const room = await readyBoth(lena, ben, modes);
-  return firstPreload(room, [lena.api, ben.api]);
+  return firstPreload(room, [lena.api, ben.api, ...otherWindows]);
 }
 
 interface Site {

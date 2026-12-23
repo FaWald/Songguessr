@@ -5,14 +5,18 @@ final class PlayerWindows
 {
     private const ONLINE_MS = 10_000;
 
-    /** @var array<string, array{version: int, audio_enabled: bool, audio_sequence: int, last_seen_at: int}> */
+    /**
+     * @var array<string, array{version: int, audio_enabled: bool, audio_sequence: int,
+     *     clip_round_id: ?string, clip_loaded: bool, clip_sequence: int, last_seen_at: int}>
+     */
     private array $byId = [];
     private string $current;
 
     /** @return array<string, self> Indexed by seat owner within the locked room. */
     public static function inRoom(PDO $db, string $code): array
     {
-        $query = $db->prepare('SELECT player_id, window_id, window_version, audio_enabled, audio_sequence, last_seen_at
+        $query = $db->prepare('SELECT player_id, window_id, window_version, audio_enabled, audio_sequence,
+            clip_round_id, clip_loaded, clip_sequence, last_seen_at
             FROM sg_windows WHERE room_code = ?');
         $query->execute([$code]);
         $seats = [];
@@ -21,6 +25,8 @@ final class PlayerWindows
             $windows->byId[$row['window_id']] = [
                 'version' => (int) $row['window_version'], 'audio_enabled' => (bool) $row['audio_enabled'],
                 'audio_sequence' => (int) $row['audio_sequence'], 'last_seen_at' => (int) $row['last_seen_at'],
+                'clip_round_id' => $row['clip_round_id'], 'clip_loaded' => (bool) $row['clip_loaded'],
+                'clip_sequence' => (int) $row['clip_sequence'],
             ];
         }
         return $seats;
@@ -43,7 +49,8 @@ final class PlayerWindows
         }
         $reloaded = $previous !== null && $previous['version'] < $version;
         $window = $previous === null || $reloaded
-            ? ['version' => $version, 'audio_enabled' => false, 'audio_sequence' => 0, 'last_seen_at' => $now]
+            ? ['version' => $version, 'audio_enabled' => false, 'audio_sequence' => 0, 'last_seen_at' => $now,
+                'clip_round_id' => null, 'clip_loaded' => false, 'clip_sequence' => 0]
             : $previous;
         if ($now - $window['last_seen_at'] >= self::ONLINE_MS) {
             $window['audio_enabled'] = false;
@@ -70,9 +77,11 @@ final class PlayerWindows
     {
         $window = $this->byId[$this->current];
         $query = $db->prepare('INSERT INTO sg_windows
-            (room_code, player_id, window_id, window_version, audio_enabled, audio_sequence, last_seen_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE window_version = VALUES(window_version),
-            audio_enabled = VALUES(audio_enabled), audio_sequence = VALUES(audio_sequence), last_seen_at = VALUES(last_seen_at)');
+            (room_code, player_id, window_id, window_version, audio_enabled, audio_sequence, last_seen_at,
+             clip_round_id, clip_loaded, clip_sequence)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE window_version = VALUES(window_version),
+            audio_enabled = VALUES(audio_enabled), audio_sequence = VALUES(audio_sequence), last_seen_at = VALUES(last_seen_at),
+            clip_round_id = VALUES(clip_round_id), clip_loaded = VALUES(clip_loaded), clip_sequence = VALUES(clip_sequence)');
         $query->bindValue(1, $code);
         $query->bindValue(2, $playerId);
         $query->bindValue(3, $this->current);
@@ -80,6 +89,9 @@ final class PlayerWindows
         $query->bindValue(5, (int) $window['audio_enabled'], PDO::PARAM_INT);
         $query->bindValue(6, $window['audio_sequence'], PDO::PARAM_INT);
         $query->bindValue(7, $window['last_seen_at'], PDO::PARAM_INT);
+        $query->bindValue(8, $window['clip_round_id'], $window['clip_round_id'] === null ? PDO::PARAM_NULL : PDO::PARAM_STR);
+        $query->bindValue(9, (int) $window['clip_loaded'], PDO::PARAM_INT);
+        $query->bindValue(10, $window['clip_sequence'], PDO::PARAM_INT);
         $query->execute();
     }
 
@@ -97,6 +109,50 @@ final class PlayerWindows
     {
         $online = $this->online($now);
         return $online !== [] && !in_array(false, array_column($online, 'audio_enabled'), true);
+    }
+
+    public function reportClip(string $roundId, bool $loaded, ?int $sequence): void
+    {
+        $window = &$this->byId[$this->current];
+        // Polls share the window's sequence but only a newer clip report can supersede a decode result.
+        $previous = $window['clip_round_id'] === $roundId ? $window['clip_sequence'] : 0;
+        if ($sequence !== null && $sequence <= $previous) {
+            return;
+        }
+        $window['clip_round_id'] = $roundId;
+        $window['clip_loaded'] = $loaded;
+        $window['clip_sequence'] = $sequence ?? $previous;
+    }
+
+    /** @return array{status: 'waiting'|'ready'|'error', allowsReplacement: bool} */
+    public function clipProgress(?string $roundId, int $now): array
+    {
+        if ($roundId === null) {
+            return ['status' => 'waiting', 'allowsReplacement' => false];
+        }
+        $online = $this->online($now);
+        $loaded = 0;
+        $failed = false;
+        foreach ($online as $window) {
+            if ($window['clip_round_id'] !== $roundId) {
+                continue;
+            }
+            if ($window['clip_loaded']) {
+                $loaded++;
+            } else {
+                $failed = true;
+            }
+        }
+        $allLoaded = $loaded > 0 && $loaded === count($online);
+        return [
+            'status' => $failed ? 'error' : ($allLoaded ? 'ready' : 'waiting'),
+            'allowsReplacement' => $failed && $loaded === 0,
+        ];
+    }
+
+    public function readyToPlay(string $roundId, int $now): bool
+    {
+        return $this->allAudioEnabled($now) && $this->clipProgress($roundId, $now)['status'] === 'ready';
     }
 
     private function online(int $now): array

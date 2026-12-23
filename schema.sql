@@ -33,7 +33,6 @@ CREATE TABLE IF NOT EXISTS sg_players (
     has_consented TINYINT UNSIGNED NOT NULL DEFAULT 0,
     consent_reset_revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
     score SMALLINT UNSIGNED NOT NULL DEFAULT 0,
-    clip_status ENUM('waiting', 'ready', 'error') NOT NULL DEFAULT 'waiting',
     PRIMARY KEY (room_code, id),
     UNIQUE KEY sg_players_session (room_code, session_key),
     UNIQUE KEY sg_players_nickname (room_code, nickname_key),
@@ -48,6 +47,9 @@ CREATE TABLE IF NOT EXISTS sg_windows (
     window_version INT UNSIGNED NOT NULL,
     audio_enabled TINYINT UNSIGNED NOT NULL DEFAULT 0,
     audio_sequence INT UNSIGNED NOT NULL DEFAULT 0,
+    clip_round_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
+    clip_loaded TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    clip_sequence INT UNSIGNED NOT NULL DEFAULT 0,
     last_seen_at BIGINT UNSIGNED NOT NULL,
     PRIMARY KEY (room_code, player_id, window_id),
     CONSTRAINT sg_windows_player FOREIGN KEY (room_code, player_id) REFERENCES sg_players (room_code, id) ON DELETE CASCADE

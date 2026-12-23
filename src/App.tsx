@@ -16,6 +16,12 @@ const RULE_MODES: RuleMode[] = ['off', 'choice', 'text'];
 const RULE_LABELS = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 const TIP_FEEDBACK = { correct: 'Richtig', late: 'Richtig, aber zu spät', wrong: 'Falsch', incomplete: 'Unvollständig' };
+const ANSWER_STATUS = {
+  pending: 'Änderung ausstehend …',
+  saved: 'Gesichert',
+  interrupted: 'Übertragung unterbrochen – Änderung unbestätigt',
+  rejected: 'Änderung abgelehnt',
+};
 const PHASE_LABELS = {
   lobby: 'Lobby',
   preload: 'Vorladen',
@@ -394,6 +400,40 @@ function rankPlayers(players: Player[]) {
 
 const CLIP_STATUS = { waiting: 'Clip lädt', ready: 'Clip geladen', error: 'Clip-Fehler' };
 
+function SeatRelease({ player, serverTime, controller }: { player: Player; serverTime: number; controller: Controller }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const offlineAt = useRef(serverTime);
+  const heading = `release-${player.id}`;
+
+  function ask() {
+    // Keep the snapshot the host saw, even as status polls continue behind the dialog.
+    offlineAt.current = serverTime;
+    dialog.current?.showModal();
+  }
+
+  function confirm() {
+    dialog.current?.close();
+    void controller.removePlayer(player.id, offlineAt.current);
+  }
+
+  return (
+    <>
+      <button type="button" className="button button--secondary seat-release" aria-haspopup="dialog"
+        aria-label={`Platz freigeben: ${player.nickname}`} onClick={ask} disabled={controller.busy}>
+        Platz freigeben
+      </button>
+      <dialog className="panel stage-panel seat-confirmation" ref={dialog} aria-labelledby={heading} aria-describedby={`${heading}-hint`}>
+        <h2 id={heading}>Platz von {player.nickname} freigeben?</h2>
+        <p className="muted" id={`${heading}-hint`}>Auch der Spitzname wird frei. {player.nickname} muss dem Raum erneut beitreten.</p>
+        <div className="phase-actions">
+          <button type="button" className="button button--secondary" onClick={() => dialog.current?.close()}>Abbrechen</button>
+          <button type="button" className="button button--warning" onClick={confirm} disabled={controller.busy}>Ja, Platz freigeben</button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 function People({ room, controller }: { room: RoomState; controller: Controller }) {
   const rows = room.phase === 'lobby'
     ? room.players
@@ -426,20 +466,12 @@ function People({ room, controller }: { room: RoomState; controller: Controller 
                 {player.online && !player.audioEnabled && (room.phase === 'preload' || (room.phase === 'lobby' && player.consented)) && (
                   <span>Ton fehlt</span>
                 )}
-                {room.phase === 'preload' && (
+                {player.online && room.phase === 'preload' && (
                   <span className={player.clipStatus === 'error' ? 'clip-error' : ''}>{CLIP_STATUS[player.clipStatus]}</span>
                 )}
               </div>
               {canFreeSeats && !player.online && player.id !== room.me && player.id !== room.founderId && (
-                <button
-                  type="button"
-                  className="button button--secondary seat-release"
-                  aria-label={`Platz freigeben: ${player.nickname}`}
-                  onClick={() => void controller.removePlayer(player.id)}
-                  disabled={controller.busy}
-                >
-                  Platz freigeben
-                </button>
+                <SeatRelease player={player} serverTime={room.serverTime} controller={controller} />
               )}
             </div>
             <span className="score"><strong>{player.score}</strong> Pkt.</span>
@@ -472,7 +504,7 @@ function Volume({ controller }: { controller: Controller }) {
 function AudioMessage({ room, controller }: { room: RoomState; controller: Controller }) {
   const activeRound = room.phase === 'preload' || room.phase === 'countdown' || room.phase === 'playing';
   if (!controller.audioIssue && (controller.audioEnabled || !activeRound)) return null;
-  const failedPreload = room.phase === 'preload' && room.players.some((player) => player.id === room.me && player.clipStatus === 'error');
+  const failedPreload = room.phase === 'preload' && controller.windowClipStatus === 'error';
   return (
     <div className="message message--warning audio-message">
       <Icon name="headphones" />
@@ -498,23 +530,28 @@ function Preload({ room, controller }: { room: RoomState; controller: Controller
   const loaded = online.filter((player) => player.clipStatus === 'ready').length;
   const hasError = online.some((player) => player.clipStatus === 'error');
   const me = room.players.find((player) => player.id === room.me);
+  const otherWindowFailed = me?.clipStatus === 'error' && me.onlineWindows > 1 && controller.windowClipStatus === 'ready';
   return (
     <section className="panel stage-panel phase-panel" aria-labelledby="preload-heading">
       <span className="phase-icon"><Icon name="note" size={32} /></span>
       <p className="eyebrow">Clip wird vorgeladen</p>
-      <h1 id="preload-heading">Gleich kommt Musik.</h1>
-      <p className="muted">Ihr startet gemeinsam, sobald alle den Clip geladen und den Ton aktiviert haben.</p>
-      <p className="load-status" role="status">{loaded} von {online.length} online haben den Clip geladen.</p>
+      <h1 id="preload-heading">{online.length < 2 ? 'Wir warten noch.' : 'Gleich kommt Musik.'}</h1>
+      <p className="muted">{online.length < 2
+        ? 'Für den Countdown müssen mindestens zwei Personen spielbereit sein.'
+        : 'Ihr startet gemeinsam, sobald in allen Spielfenstern der Clip geladen und der Ton aktiv ist.'}</p>
+      <p className="load-status" role="status">Clip geladen: {loaded} von {online.length}</p>
       {hasError && (
-        <p className="field-warning">Bei mindestens einer Person konnte der Clip nicht geladen werden. Die betroffenen Geräte sind im Zwischenstand markiert.</p>
+        <p className="field-warning">{otherWindowFailed
+          ? 'In einem anderen Spielfenster konnte der Clip nicht geladen werden. Lade ihn dort erneut oder schließe das Fenster.'
+          : 'Der Clip konnte nicht überall geladen werden. Die betroffenen Personen sind im Zwischenstand markiert.'}</p>
       )}
       <div className="phase-actions">
-        {me?.clipStatus === 'error' && (
+        {controller.windowClipStatus === 'error' && (
           <button type="button" className="button button--primary" onClick={() => void controller.retryClip()} disabled={controller.busy}>
             <Icon name="repeat" size={18} /> Clip erneut laden
           </button>
         )}
-        {room.me === room.hostId && hasError && (
+        {room.me === room.hostId && room.round?.canReplaceClip && (
           <button type="button" className="button button--secondary" onClick={() => void controller.replaceClip()} disabled={controller.busy}>
             Clip ersetzen <Icon name="arrow" size={18} />
           </button>
@@ -595,12 +632,18 @@ function TipDock({ controller, timed }: { controller: Controller; timed: boolean
   }, []);
 
   if (timed) {
+    const status = controller.answerStatus;
     return (
       <div className="tip-dock" ref={dockRef}>
         <strong className="answer-clock" role="timer" aria-label="Verbleibende Antwortzeit">
           Noch {controller.answerSecondsLeft ?? '–'} s
         </strong>
-        <p role="status">{guessing ? 'Wird gespeichert …' : controller.room?.round?.myAnswers ? 'Gesichert' : 'Automatische Abgabe'}</p>
+        <p className="answer-status" role="status">
+          {status === 'pending' && <span className="spinner" aria-hidden="true" />}
+          {status === 'saved' && <Icon name="check" size={18} />}
+          {(status === 'interrupted' || status === 'rejected') && <Icon name="alert" size={18} />}
+          {status ? ANSWER_STATUS[status] : 'Automatische Abgabe'}
+        </p>
       </div>
     );
   }
@@ -618,6 +661,16 @@ function TipDock({ controller, timed }: { controller: Controller; timed: boolean
   );
 }
 
+function LastConfirmedAnswers({ room, categories }: { room: RoomState; categories: Category[] }) {
+  const saved = room.round?.myAnswers;
+  if (!saved) return <p className="personal-tip">Noch keine Antwort bestätigt.</p>;
+  const labels = categories.map(category => {
+    const value = saved[category];
+    return room.round?.options[category]?.find(option => option.id === value)?.label ?? (value || '–');
+  });
+  return <p className="personal-tip">Zuletzt bestätigt: <strong>{labels.join(' · ')}</strong></p>;
+}
+
 function RoundDeck({ room, controller }: { room: RoomState; controller: Controller }) {
   const [draft, setDraft] = useState<Answers>({});
   const timed = room.round?.answerEndsAt != null;
@@ -630,15 +683,12 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
 
   function change(category: Category, value: string) {
     if (!open) return;
-    if (!timed) {
+    if (timed && room.round) {
+      void controller.changeAnswer(room.round.id, category, value);
+    } else {
       if ((draft[category] ?? '') !== value) controller.entryEdited();
       setDraft(previous => ({ ...previous, [category]: value }));
-      return;
     }
-    const next = { ...answers };
-    if (value) next[category] = value;
-    else delete next[category];
-    void controller.guess(next);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -704,7 +754,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                enterKeyHint="send"
+                enterKeyHint={timed ? 'done' : 'send'}
                 disabled={!open}
                 value={answers[category] ?? ''}
                 onChange={(event) => {
@@ -716,6 +766,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
             </div>
           ))}
         </div>
+        {controller.pendingAnswers && <LastConfirmedAnswers room={room} categories={categories} />}
         <TipDock controller={controller} timed={timed} />
       </form>
     </div>
@@ -731,8 +782,10 @@ function PersonalTip({ room }: { room: RoomState }) {
       <p>Dein Tipp: <strong><Icon name={hit ? 'check' : 'alert'} size={17} /> {TIP_FEEDBACK[round.myFeedback]}</strong></p>
       {CATEGORIES.filter(category => room.rules[category] !== 'off').map(category => {
         const answer = round.myAnswers?.[category];
-        const selected = round.options[category]?.find(option => option.id === answer);
-        return <p key={category}>{CATEGORY_LABELS[category]}: <strong>{selected?.label ?? 'Keine Auswahl'}</strong></p>;
+        const label = room.rules[category] === 'text'
+          ? answer?.trim() || 'Keine Eingabe'
+          : round.options[category]?.find(option => option.id === answer)?.label ?? 'Keine Auswahl';
+        return <p key={category}>{CATEGORY_LABELS[category]}: <strong>{label}</strong></p>;
       })}
     </div>
   );

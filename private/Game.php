@@ -10,6 +10,7 @@ final class Game
 {
     private const DEFAULT_RULES = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
     private const CATEGORIES = ['title', 'artist', 'year'];
+    private const CLIP_PHASES = ['preload', 'countdown', 'playing'];
     private const TOTAL_ROUNDS = 10;
     private const MAX_PLAYERS = 6;
     private const HOST_GRACE_MS = 25_000;
@@ -74,7 +75,7 @@ final class Game
         if ($room['member_id'] === null) {
             throw self::notMember();
         }
-        if ($room['round_id'] === $roundId && in_array($room['phase'], ['preload', 'countdown', 'playing'], true)) {
+        if ($room['round_id'] === $roundId && in_array($room['phase'], self::CLIP_PHASES, true)) {
             $round = self::decode($room['round_json']);
             $clip = TimedRound::expired($round, $this->now()) ? null : $this->catalog->clip($round['song']['clipFile']);
             if ($clip !== null) {
@@ -141,7 +142,7 @@ final class Game
             $me = null;
             $windows = PlayerWindows::inRoom($this->db, $code);
             foreach ($this->query(
-                'SELECT id, session_key, nickname, nickname_key, seat, has_consented, consent_reset_revision, score, clip_status
+                'SELECT id, session_key, nickname, nickname_key, seat, has_consented, consent_reset_revision, score
                  FROM sg_players WHERE room_code = ? ORDER BY seat',
                 [$code]
             )->fetchAll(PDO::FETCH_ASSOC) as $player) {
@@ -189,6 +190,7 @@ final class Game
             $myWindows = $players[$me]['windows'];
             $returning = isset($beforePlayers[$me]) && $myWindows->onlineCount($now) === 0;
             $hadAudio = $myWindows->allAudioEnabled($now);
+            $previousClip = $myWindows->clipProgress($room['round_id'], $now);
             $reloaded = $myWindows->heartbeat($payload, $now);
             if ($room['phase'] === 'lobby' && ($reloaded || ($returning && $players[$me]['has_consented']))) {
                 self::resetConsent($players[$me], $room);
@@ -212,13 +214,16 @@ final class Game
             if ($room['phase'] === 'preload') {
                 $online = self::onlinePlayers($players, $now);
                 $waiting = array_filter($online, static fn(array $player): bool =>
-                    $player['clip_status'] !== 'ready' || !$player['windows']->allAudioEnabled($now));
-                if ($online !== [] && $waiting === []) {
+                    !$player['windows']->readyToPlay($room['round_id'], $now));
+                if (count($online) >= 2 && $waiting === []) {
                     $room['phase'] = 'countdown';
                     $room['start_at'] = $this->now() + self::START_DELAY_MS;
-                    if (!in_array('text', self::decode($room['rules_json']), true)) {
+                    ['answerSeconds' => $seconds] = Catalog::gameRules(
+                        self::decode($room['rules_json']), (int) $room['answer_seconds'],
+                    );
+                    if ($seconds !== null) {
                         $round = self::decode($room['round_json']);
-                        $round['answerEndsAt'] = $room['start_at'] + (int) $room['answer_seconds'] * 1_000;
+                        $round['answerEndsAt'] = $room['start_at'] + $seconds * 1_000;
                         $room['round_json'] = self::encode($round);
                     }
                 }
@@ -227,7 +232,9 @@ final class Game
             $playerChanged = $this->savePlayers($code, $beforePlayers, $players);
             $myWindows->save($this->db, $code, $me);
             $visibleChange = $playerChanged || $room !== $beforeRoom
-                || (in_array($room['phase'], ['lobby', 'preload'], true) && $hadAudio !== $myWindows->allAudioEnabled($now));
+                || (in_array($room['phase'], ['lobby', 'preload'], true) && $hadAudio !== $myWindows->allAudioEnabled($now))
+                || (in_array($room['phase'], self::CLIP_PHASES, true)
+                    && $previousClip !== $myWindows->clipProgress($room['round_id'], $now));
             $cleanupDue = $now - (int) $room['active_at'] >= self::ACTIVITY_MS;
             if ($cleanupDue) {
                 $room['active_at'] = $now;
@@ -252,7 +259,7 @@ final class Game
         return $reply;
     }
 
-    private function expireLobbyTimer(array &$room, array &$players): void
+    private function expireLobbyTimer(array &$room, array $players): void
     {
         $deadline = (int) $room['lobby_ends_at'];
         $room['lobby_ends_at'] = null;
@@ -269,7 +276,7 @@ final class Game
             $room['catalog_error'] = $error->getMessage();
             return;
         }
-        $this->preload($room, $players, $pool, 1);
+        $this->preload($room, $pool, 1);
     }
 
     private function applyAction(array &$room, array &$players, string $me, array $payload, int $now): ?string
@@ -325,15 +332,23 @@ final class Game
                 if ($target === $me || self::isOnline($players[$target], $now)) {
                     throw new GameError(409, 'player_online', 'Der Platz einer verbundenen Person kann nicht freigegeben werden.');
                 }
+                $confirmedOfflineAt = $payload['confirmedOfflineAt'] ?? null;
+                if (!is_int($confirmedOfflineAt) || $confirmedOfflineAt > $now) {
+                    throw new GameError(400, 'confirmation_required', 'Bitte bestätige die Freigabe des Platzes.');
+                }
+                // Even after a second timeout, the latest contact must predate the original prompt by ten seconds.
+                if (self::isOnline($players[$target], $confirmedOfflineAt)) {
+                    throw new GameError(409, 'stale_confirmation', 'Die Person war inzwischen wieder online. Bitte bestätige die Freigabe erneut.');
+                }
                 unset($players[$target]);
                 break;
 
             case 'clipLoaded':
                 $this->expectRound($room, $payload);
                 $ok = self::boolean($payload, 'ok');
-                // Late preload acknowledgements must not affect a scheduled or completed round.
-                if ($room['phase'] === 'preload') {
-                    $players[$me]['clip_status'] = $ok ? 'ready' : 'error';
+                // Returning windows can still confirm this clip. Only preload can schedule a start.
+                if (in_array($room['phase'], self::CLIP_PHASES, true)) {
+                    $players[$me]['windows']->reportClip($room['round_id'], $ok, $payload['audioSequence'] ?? null);
                 }
                 break;
 
@@ -341,7 +356,11 @@ final class Game
                 $this->expectHost($room, $me);
                 $this->expectRound($room, $payload);
                 $this->expectPhase($room, 'preload');
-                $this->preload($room, $players, $this->pool($room['code']), (int) $room['round_number']);
+                if (!self::hasReplaceableError($players, $room['round_id'], $now)
+                    && $this->catalog->clip(self::decode($room['round_json'])['song']['clipFile']) !== null) {
+                    throw new GameError(409, 'clip_not_replaceable', 'Für diesen Clip ist kein Ersatz nötig.');
+                }
+                $this->preload($room, $this->pool($room['code']), (int) $room['round_number']);
                 break;
 
             case 'guess':
@@ -376,16 +395,16 @@ final class Game
                 ]);
                 $next = (int) $room['round_number'] + 1;
                 if ($next > self::TOTAL_ROUNDS) {
-                    $this->finish($room, $players, 'finale', $next - 1);
+                    $this->finish($room, 'finale', $next - 1);
                 } else {
-                    $this->preload($room, $players, $this->pool($room['code']), $next);
+                    $this->preload($room, $this->pool($room['code']), $next);
                 }
                 break;
 
             case 'rematch':
                 $this->expectHost($room, $me);
                 $this->expectPhase($room, 'finale');
-                $this->finish($room, $players, 'lobby');
+                $this->finish($room, 'lobby');
                 $room['previous_reveal_json'] = null;
                 foreach ($players as &$player) {
                     $player['score'] = 0;
@@ -409,7 +428,7 @@ final class Game
         }
     }
 
-    private function preload(array &$room, array &$players, array $pool, int $number): void
+    private function preload(array &$room, array $pool, int $number): void
     {
         foreach ($pool as $index => $round) {
             if ($this->catalog->clip($round['song']['clipFile']) === null) {
@@ -421,13 +440,13 @@ final class Game
             $this->query('UPDATE sg_rooms SET pool_json = ? WHERE code = ?', [
                 self::encode($remaining), $room['code'],
             ]);
-            $this->clearRound($room, $players, 'preload', self::shortenedNotice($totalRounds));
+            $this->clearRound($room, 'preload', self::shortenedNotice($totalRounds));
             $room['round_number'] = $number;
             $room['round_id'] = self::opaqueId();
             $room['round_json'] = self::encode($round);
             return;
         }
-        $this->finish($room, $players, 'finale', $number - 1);
+        $this->finish($room, 'finale', $number - 1);
     }
 
     private function pool(string $code): array
@@ -435,10 +454,10 @@ final class Game
         return self::decode($this->query('SELECT pool_json FROM sg_rooms WHERE code = ?', [$code])->fetchColumn());
     }
 
-    private function finish(array &$room, array &$players, string $phase, int $roundsPlayed = 0): void
+    private function finish(array &$room, string $phase, int $roundsPlayed = 0): void
     {
         $this->query('UPDATE sg_rooms SET pool_json = NULL WHERE code = ?', [$room['code']]);
-        $this->clearRound($room, $players, $phase, $phase === 'finale' ? self::shortenedNotice($roundsPlayed) : null);
+        $this->clearRound($room, $phase, $phase === 'finale' ? self::shortenedNotice($roundsPlayed) : null);
         $room['round_number'] = $roundsPlayed;
     }
 
@@ -454,7 +473,7 @@ final class Game
         return "Nicht genug spielbare Tonclips: Die Partie ist auf {$length} verkürzt.";
     }
 
-    private function clearRound(array &$room, array &$players, string $phase, ?string $notice): void
+    private function clearRound(array &$room, string $phase, ?string $notice): void
     {
         $room['phase'] = $phase;
         $room['round_number'] = 0;
@@ -463,10 +482,6 @@ final class Game
         foreach (['round_id', 'round_json', 'start_at', 'ended_at', 'winner_id'] as $field) {
             $room[$field] = null;
         }
-        foreach ($players as &$player) {
-            $player['clip_status'] = 'waiting';
-        }
-        unset($player);
     }
 
     private static function advanceAt(array $room): ?int
@@ -514,6 +529,9 @@ final class Game
                 'options' => (object) $options,
                 'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
             ];
+            if ($room['phase'] === 'preload' && $me === $room['host_id']) {
+                $round['canReplaceClip'] = self::hasReplaceableError($players, $room['round_id'], $now);
+            }
             if ($round['reveal'] !== null && $round['answerEndsAt'] !== null) {
                 $round['myFeedback'] = TimedRound::feedback($snapshot, $rules, $me, $room['winner_id']);
             }
@@ -530,7 +548,7 @@ final class Game
                 'audioEnabled' => $player['windows']->allAudioEnabled($now),
                 'online' => self::isOnline($player, $now), 'score' => $player['score'],
                 'onlineWindows' => $player['windows']->onlineCount($now),
-                'clipStatus' => $player['clip_status'],
+                'clipStatus' => $player['windows']->clipProgress($room['round_id'], $now)['status'],
             ], $players)),
             'round' => $round, 'totalRounds' => $totalRounds, 'notice' => $room['catalog_error'] ?? $room['notice'],
             'previousReveal' => isset($room['previous_reveal_json']) ? self::decode($room['previous_reveal_json']) : null,
@@ -577,6 +595,16 @@ final class Game
         return count($online) >= 2;
     }
 
+    private static function hasReplaceableError(array $players, string $roundId, int $now): bool
+    {
+        foreach ($players as $player) {
+            if ($player['windows']->clipProgress($roundId, $now)['allowsReplacement']) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static function isOnline(array $player, int $now): bool
     {
         return $player['windows']->onlineCount($now) > 0;
@@ -593,7 +621,7 @@ final class Game
             'id' => self::opaqueId(), 'session_key' => $sessionKey, 'nickname' => $nickname,
             'nickname_key' => hash('sha256', mb_convert_case($nickname, MB_CASE_FOLD, 'UTF-8')),
             'seat' => $seat, 'has_consented' => 0, 'consent_reset_revision' => 0,
-            'score' => 0, 'clip_status' => 'waiting', 'windows' => new PlayerWindows(),
+            'score' => 0, 'windows' => new PlayerWindows(),
         ];
     }
 
@@ -619,9 +647,9 @@ final class Game
                 $visibleChange = true;
             } elseif ($before[$id] !== $player) {
                 $this->query(
-                    'UPDATE sg_players SET has_consented = ?, consent_reset_revision = ?, score = ?, clip_status = ?
+                    'UPDATE sg_players SET has_consented = ?, consent_reset_revision = ?, score = ?
                      WHERE room_code = ? AND id = ?',
-                    [$player['has_consented'], $player['consent_reset_revision'], $player['score'], $player['clip_status'], $code, $id]
+                    [$player['has_consented'], $player['consent_reset_revision'], $player['score'], $code, $id]
                 );
                 $visibleChange = true;
             }
