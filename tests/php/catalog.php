@@ -294,6 +294,8 @@ try {
     if (@symlink($outside, $path('escape.wav'))) {
         $fixtures[$path('escape.wav')] = true;
         catalogCheck($catalog->clip($name('escape.wav')) === null, 'A symlink may not escape the real clip directory.');
+    } else {
+        echo "SKIP: Could not create a symlink for the clip directory boundary check.\n";
     }
 
     // The bridge shares one alias with each of two otherwise compatible distractors.
