@@ -39,7 +39,7 @@ Lokal mit `npm run package:ispconfig` bauen. Das Ergebnis ist `release/songguess
    │   └── api/{session,status,action,clip}.php
    └── private/                   ← nicht per HTTP erreichbar
        ├── config.php
-       ├── Game.php, Catalog.php, GameError.php, Http.php
+       ├── Game.php, Catalog.php, ClipInspector.php, GameError.php, Http.php
        ├── catalog.demo.json
        └── demo-clips/
    ```
@@ -59,7 +59,7 @@ Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare O
 Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei verschiedene Nachbarjahre mit höchstens fünf Jahren Abstand. Keines der vier Jahre darf in der Zukunft liegen.
 
 1. Beispielsweise einen eigenen, für die Veröffentlichung freigegebenen Clip als `private/clips/clip-001.mp3` ablegen. WAV (PCM) ist ebenfalls geeignet. Keine Titel-, Cover- oder Künstler-Metadaten einbetten. Dateinamen und IDs sind neutral und `clipFile` ist nur der Dateiname, kein Pfad und keine URL.
-2. [`private/catalog.example.json`](./private/catalog.example.json) als Vorlage für `private/catalog.json` nutzen:
+2. [`private/catalog.example.json`](./private/catalog.example.json) als Vorlage für `private/catalog.json` nutzen. Die Datei enthält direkt die JSON-Liste der Songs (UTF-8 ohne BOM):
 
    ```json
    [
@@ -80,10 +80,12 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
 4. Als Site-Benutzer vom Verzeichnis oberhalb von `web/` prüfen:
 
    ```sh
-   php -r '$c = require "private/config.php"; $p = $c["clipDir"] . "/clip-001.mp3"; if (!is_file($p) || !is_readable($p)) { fwrite(STDERR, "Clip nicht lesbar\n"); exit(1); } echo "Clip lesbar\n";'
+   php -r 'require "private/ClipInspector.php"; $c = require "private/config.php"; $clip = ClipInspector::inspect($c["clipDir"], "clip-001.mp3"); echo "Clip geprüft: ", $clip["mime"], "\n";'
    ```
 
    Die tatsächlichen PHP-FPM-Rechte anschließend mit Spielstart und einer `200`-Antwort auf `api/clip.php` überprüfen. Defekte Dateien lassen sich in der Vorladephase für alle wertungsfrei ersetzen. Reicht der Vorrat nach Clip-Ausfällen nicht mehr für zehn Runden, spielt ihr die übrigen Clips weiter und seht die kürzere Rundenzahl. Es gibt keine externe Ersatzquelle.
+
+Die Katalogprüfung überspringt defekte Clips und Aufnahmen mit eingebettetem Titel, Interpreten oder Cover. Technische Angaben wie der Encoder bleiben zulässig. Im privaten PHP-Fehlerprotokoll stehen unter `[SongGuessr Katalog]` die Nummer des Eintrags, die vorhandene ID, der Dateiname und der Grund. Die Prüfung verändert keine Dateien. Entferne verräterische Tags in einer Kopie und ersetze damit den Clip im privaten Verzeichnis.
 
 ## Tests
 
