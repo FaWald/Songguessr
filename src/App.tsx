@@ -278,7 +278,7 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
   const host = room.me === room.hostId;
   const me = room.players.find((player) => player.id === room.me);
   const online = room.players.filter((player) => player.online);
-  const readyToStart = online.length >= 2 && online.every((player) => player.ready);
+  const { lobbySecondsLeft } = controller;
 
   function changeRules(rules: Rules, answerSeconds?: AnswerSeconds) {
     if (controller.busy) return;
@@ -371,16 +371,17 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
             <p className="help">{!me?.consented ? 'Ein kurzer Testton startet.' : me.ready ? 'Du bist bereit.'
               : 'Du hast zugesagt. Aktiviere den Ton in allen Spielfenstern.'}</p>
           </div>
-          {host ? (
+          {lobbySecondsLeft !== null ? (
             <div className="action-group action-group--start">
-              <button type="button" className={`button ${me?.ready ? 'button--primary' : 'button--secondary'}`} onClick={() => void controller.start()} disabled={!readyToStart || controller.busy}>
-                Spiel starten <Icon name="arrow" size={18} />
-              </button>
-              <p className="help">
-                {readyToStart ? 'Alle sind bereit.' : online.length < 2 ? 'Mindestens zwei Personen müssen online sein.' : 'Alle Personen, die online sind, müssen bereit sein.'}
-              </p>
+              <strong className="lobby-timer" role="timer" aria-label="Sekunden bis zum Spielstart">
+                {lobbySecondsLeft > 0 ? `Spielstart in ${lobbySecondsLeft} s` : 'Start wird geprüft …'}
+              </strong>
+              <p className="help" role="status">Alle sind bereit. Gleich laden wir den ersten Clip.</p>
             </div>
-          ) : <p className="help">Der Host startet die Partie.</p>}
+          ) : !room.notice && (
+            <p className="help">{online.length < 2 ? 'Für den Start müssen mindestens zwei Personen online sein.'
+              : 'Sobald alle Anwesenden bereit sind, startet der 15-Sekunden-Timer.'}</p>
+          )}
         </div>
       </section>
     </div>

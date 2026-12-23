@@ -1,25 +1,20 @@
 import type { Page } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
-import { expect, roomURL, songForRound, test } from './game-fixture';
+import { enterRoom, expect, readyAndPreload, roomURL, songForRound, test } from './game-fixture';
 
 const videoLink = (page: Page) => page.getByRole('link', { name: /Auf YouTube ansehen/ });
 const year = (page: Page) => page.getByRole('textbox', { name: 'Erscheinungsjahr' });
 
 test('Only a released solution can offer a video, opened on click without the room URL', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
-  const { state: { code: room } } = await lena.api.action({ action: 'create', nickname: 'Lena' });
-  await ben.api.action({ action: 'join', room, nickname: 'Ben' });
+  const { code: room } = await enterRoom(lena, ben);
   await lena.api.action({ action: 'rules', room, rules: { title: 'off', artist: 'off', year: 'text' } });
   const invite = roomURL(site.baseURL, room);
-  await Promise.all([lena, ben].map(async ({ page }) => {
-    await page.goto(invite);
-    await page.getByRole('button', { name: 'Ton testen & bereit' }).click();
-    await expect(videoLink(page)).toHaveCount(0);
-  }));
-  const start = lena.page.getByRole('button', { name: 'Spiel starten' });
-  if (await start.count()) await start.click();
+  await expect(lena.page.getByText('Eingaberunde ohne Zeitlimit')).toBeVisible();
+  for (const { page } of [lena, ben]) await expect(videoLink(page)).toHaveCount(0);
+  await readyAndPreload(lena, ben, ['Aus', 'Aus', 'Eingabe']);
   for (const { page, clipResponses } of [lena, ben]) {
-    await expect(year(page)).toBeEditable({ timeout: 30_000 });
+    await expect(year(page)).toBeEditable();
     await expect(videoLink(page)).toHaveCount(0);
     expect(clipResponses).toHaveLength(1);
   }

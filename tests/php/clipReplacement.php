@@ -1,16 +1,13 @@
 <?php
 declare(strict_types=1);
 
-function gameTestClipRecovery(Game $game, array &$rooms, string $lena, string $ben): void
+function gameTestClipRecovery(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $carla = bin2hex(random_bytes(32));
     $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
     $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben']);
     $game->action($carla, ['action' => 'join', 'room' => $code, 'nickname' => 'Carla']);
-    foreach ([$lena, $ben, $carla] as $identity) {
-        gameTestReady($game, $identity, $code);
-    }
-    $initial = $game->action($lena, ['action' => 'start', 'room' => $code])['state'];
+    $initial = gameTestFirstPreload($game, $now, $code, [$lena, $ben, $carla]);
     $round = $initial['round'];
     $replace = ['action' => 'replace', 'room' => $code, 'roundId' => $round['id']];
     $report = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'audioEnabled' => true];
@@ -46,7 +43,7 @@ function gameTestClipRecovery(Game $game, array &$rooms, string $lena, string $b
 function gameTestReplacementRace(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $first] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $rules, 15);
+    ['code' => $code, 'round' => $first] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
     gameTestReject(fn() => $game->action($lena, ['action' => 'replace', 'room' => $code, 'roundId' => $first['id']]),
         409, 'invalid_phase');
     $now = $first['startAt'];
@@ -94,7 +91,7 @@ function gameTestReplacementRace(PDO $db, Game $game, int &$now, array &$rooms, 
     gameTestReject(fn() => $game->action($lena, ['roundId' => $replacement['id']] + $replace), 409, 'clip_not_replaceable');
 }
 
-function gameTestMissingClip(PDO $db, array $config, Closure $clock, array &$rooms): void
+function gameTestMissingClip(PDO $db, array $config, Closure $clock, int &$now, array &$rooms): void
 {
     $directory = __DIR__ . '/clips-' . bin2hex(random_bytes(8));
     gameTestCheck(mkdir($directory), 'Could not create the disposable clip directory.');
@@ -105,7 +102,7 @@ function gameTestMissingClip(PDO $db, array $config, Closure $clock, array &$roo
         $game = new Game($db, [...$config, 'clipDir' => $directory], clock: $clock);
         $lena = bin2hex(random_bytes(32));
         $ben = bin2hex(random_bytes(32));
-        ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $rooms, $lena, $ben);
+        ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $now, $rooms, $lena, $ben);
         $replace = ['action' => 'replace', 'room' => $code, 'roundId' => $round['id']];
         $file = basename($game->clip($lena, $code, $round['id'])['path']);
         unlink($directory . '/' . $file);

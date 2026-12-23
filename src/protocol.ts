@@ -62,6 +62,7 @@ export interface RoomState {
   hostId: string;
   rules: Rules;
   answerSeconds: AnswerSeconds | null; // Text-only rounds have no time limit.
+  lobbyEndsAt: number | null; // Server time for the first preload, separate from the round countdown.
   players: Player[];
   round: Round | null;
   previousReveal: PreviousReveal | null;

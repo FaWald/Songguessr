@@ -1,21 +1,17 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Locator } from '@playwright/test';
 import type { Answers, RoomResponse, RoomState, Rules } from '../../src/protocol';
-import { currentRound, expect, roomURL, scores, songForRound, test } from './game-fixture';
+import { currentRound, enterRoom, expect, readyAndPreload, scores, songForRound, test } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, firstSound, stopped } from './web-audio';
 
 async function startSelection(lena: PlayerBrowser, ben: PlayerBrowser, rules: Rules) {
-  const { state: { code: room } } = await lena.api.action({ action: 'create', nickname: 'Lena' });
-  await ben.api.action({ action: 'join', room, nickname: 'Ben' });
+  const { code: room } = await enterRoom(lena, ben);
   await lena.api.action({ action: 'rules', room, rules, answerSeconds: 10 });
-  await Promise.all([lena, ben].map(async ({ page }) => {
-    await page.goto(roomURL(lena.api.baseURL, room));
-    await page.getByRole('button', { name: 'Ton testen & bereit' }).click();
-  }));
-  const start = lena.page.getByRole('button', { name: 'Spiel starten' });
-  if (await start.count()) await start.click();
-  await expect(lena.page.getByRole('timer', { name: 'Sekunden bis zum Rundenstart' })).toBeVisible({ timeout: 25_000 });
+  await expect(lena.page.getByRole('radio', { name: '10 Sekunden' })).toBeChecked();
+  const labels = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
+  await readyAndPreload(lena, ben, [rules.title, rules.artist, rules.year].map(mode => labels[mode]));
+  await expect(lena.page.getByRole('timer', { name: 'Sekunden bis zum Rundenstart' })).toBeVisible();
   const state = await lena.api.status(room);
   const round = currentRound(state);
   expect(round.answerEndsAt).toBe(round.startAt! + 10_000);
