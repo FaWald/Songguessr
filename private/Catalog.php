@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 final class Catalog
 {
+    public const DEFAULT_ANSWER_SECONDS = 15;
     private const CATEGORIES = ['title', 'artist', 'year'];
 
     public function __construct(
@@ -31,6 +32,16 @@ final class Catalog
             throw new GameError(422, 'invalid_rules', 'Aktiviere mindestens eine Antwortkategorie.');
         }
         return $rules;
+    }
+
+    /** @return array{rules: array, answerSeconds: ?int} Null means an untimed, text-only round. */
+    public static function gameRules(mixed $input, mixed $answerSeconds = self::DEFAULT_ANSWER_SECONDS): array
+    {
+        $rules = self::rules($input);
+        if (!in_array($answerSeconds, [10, 15, 20, 30, 45, 60], true)) {
+            throw new GameError(422, 'invalid_rules', 'Wähle als Antwortzeit 10, 15, 20, 30, 45 oder 60 Sekunden.');
+        }
+        return ['rules' => $rules, 'answerSeconds' => in_array('choice', $rules, true) ? $answerSeconds : null];
     }
 
     public function prepare(array $rules): array

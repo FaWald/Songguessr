@@ -8,6 +8,7 @@ if (PHP_SAPI !== 'cli') {
 
 $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR;
 require_once $private . 'Game.php';
+require_once __DIR__ . '/lobbyRuleCases.php';
 
 function gameTestDb(): PDO
 {
@@ -182,13 +183,54 @@ try {
     gameTestReject(fn() => $game->status($lena, '?!'), 404, 'room_not_found');
     gameTestReject(fn() => $act($ben, 'join', ['nickname' => ' lena ']), 409, 'nickname_taken');
     $joined = $act($ben, 'join', ['nickname' => 'Ben'])['state'];
+
+    $defaults = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
+    foreach ([$created, $joined] as $state) {
+        gameTestCheck($state['rules'] === $defaults && ($state['answerSeconds'] ?? null) === 15,
+            'Host and guest must start with title choice, artist input, year off and 15 seconds.');
+    }
+    foreach (lobbyRuleCases() as [$rules, $seconds]) {
+        if ($seconds === 'invalid') {
+            gameTestReject(fn() => $act($lena, 'rules', ['rules' => $rules]), 422, 'invalid_rules');
+            continue;
+        }
+        $changed = $act($lena, 'rules', ['rules' => $rules])['state'];
+        foreach ([$changed, $game->status($ben, $code)['state']] as $state) {
+            gameTestCheck($state['rules'] === $rules && array_key_exists('answerSeconds', $state)
+                && $state['answerSeconds'] === $seconds, 'Unexpected lobby rules for ' . implode('/', $rules));
+        }
+    }
+    foreach ([10, 15, 20, 30, 45, 60] as $seconds) {
+        $changed = $act($lena, 'rules', ['rules' => $defaults, 'answerSeconds' => $seconds])['state'];
+        $seen = $game->status($ben, $code)['state'];
+        gameTestCheck($changed['answerSeconds'] === $seconds && $seen['answerSeconds'] === $seconds,
+            "The host's $seconds-second answer time must persist for the guest.");
+    }
+    $alternative = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
+    gameTestReject(fn() => $act($ben, 'rules', ['rules' => $alternative, 'answerSeconds' => 30]), 403, 'host_only');
+    foreach ([['rules' => [...$alternative, 'year' => 'off'], 'answerSeconds' => 20],
+        ['rules' => [...$alternative, 'year' => 'number'], 'answerSeconds' => 20],
+        ['rules' => $alternative, 'answerSeconds' => 25], ['rules' => $alternative, 'answerSeconds' => null],
+        ['rules' => $alternative, 'answerSeconds' => '30']] as $invalid) {
+        gameTestReject(fn() => $act($lena, 'rules', $invalid), 422, 'invalid_rules');
+    }
+    foreach ([$lena, $ben] as $identity) {
+        $seen = $game->status($identity, $code)['state'];
+        gameTestCheck($seen['rules'] === $defaults && $seen['answerSeconds'] === 60,
+            'A rejected update changed the last valid lobby configuration.');
+    }
+    $act($lena, 'rules', ['rules' => $defaults, 'answerSeconds' => 15]);
+
     gameTestReject(fn() => $act($ben, 'start'), 403, 'host_only');
     gameTestReject(fn() => $act($lena, 'start'), 409, 'players_not_ready');
-    gameTestReject(fn() => $act($lena, 'rules', ['rules' => ['title' => 'off', 'artist' => 'off', 'year' => 'off']]), 422, 'invalid_rules');
     $act($lena, 'rules', ['rules' => ['title' => 'text', 'artist' => 'text', 'year' => 'text']]);
     $act($lena, 'ready', ['ready' => true]);
     $act($ben, 'ready', ['ready' => true]);
     $preload = $act($lena, 'start')['state'];
+    gameTestReject(fn() => $act($lena, 'rules', ['rules' => $alternative, 'answerSeconds' => 30]), 409, 'invalid_phase');
+    $locked = $game->status($ben, $code)['state'];
+    gameTestCheck($locked['rules'] === $preload['rules'] && $locked['answerSeconds'] === $preload['answerSeconds'],
+        'The host cannot change the rules once the game has started.');
     $broken = $preload['round']['id'];
     $brokenSong = gameTestSnapshot($db, $code);
     gameTestReject(fn() => $act($outsider, 'join', ['nickname' => 'Dana']), 409);

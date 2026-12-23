@@ -5,6 +5,7 @@ declare(strict_types=1);
 $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR;
 require_once $private . 'GameError.php';
 require_once $private . 'Catalog.php';
+require_once __DIR__ . '/lobbyRuleCases.php';
 
 function catalogCheck(bool $ok, string $message): void
 {
@@ -33,6 +34,25 @@ catalogCheck(Catalog::rules($mixed) === $mixed, 'Mixed rules should survive vali
 foreach ([null, [], ['title' => 'choice'], [...$mixed, 'extra' => 'off'],
     [...$mixed, 'artist' => 'Text'], array_fill_keys(array_keys($mixed), 'off')] as $bad) {
     catalogReject(static fn () => Catalog::rules($bad), 'invalid_rules');
+}
+
+foreach (lobbyRuleCases() as [$rules, $seconds]) {
+    if ($seconds === 'invalid') {
+        catalogReject(static fn () => Catalog::gameRules($rules), 'invalid_rules');
+        continue;
+    }
+    catalogCheck(Catalog::gameRules($rules) === ['rules' => $rules, 'answerSeconds' => $seconds],
+        'Unexpected answer time for ' . implode('/', $rules));
+}
+foreach ([10, 15, 20, 30, 45, 60] as $seconds) {
+    catalogCheck(Catalog::gameRules($mixed, $seconds)['answerSeconds'] === $seconds,
+        "Mixed rounds must use the selected $seconds seconds.");
+    catalogCheck(Catalog::gameRules($text, $seconds)['answerSeconds'] === null,
+        'Text-only rounds must stay untimed regardless of the last selected duration.');
+}
+foreach ([null, false, '15', 15.5, 0, 12, 90, []] as $badTime) {
+    catalogReject(static fn () => Catalog::gameRules($mixed, $badTime), 'invalid_rules', 'Antwortzeit');
+    catalogReject(static fn () => Catalog::gameRules($text, $badTime), 'invalid_rules', 'Antwortzeit');
 }
 
 $demo = new Catalog($private . 'catalog.demo.json', $private . 'demo-clips');
