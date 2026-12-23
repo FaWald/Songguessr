@@ -844,12 +844,12 @@ describe('guesses when local audio starts 200 ms early', () => {
     return room;
   }
 
-  async function listen(read: () => RoomState, submit: (answers: Answers) => Response | Promise<Response>) {
+  async function listen(read: () => RoomState | Promise<RoomState>, submit: (answers: Answers) => Response | Promise<Response>) {
     const attempts: { at: number; roundId: unknown; answers: Answers }[] = [];
     const calls = serve(({ url, body }) => {
       // A 400 ms outbound trip and instant return put the midpoint estimate 200 ms ahead.
       if (url === 'api/status.php' || body.action === 'clipLoaded') {
-        return new Promise<Response>(resolve => setTimeout(() => resolve(reply(read())), 400));
+        return new Promise<Response>(resolve => setTimeout(async () => resolve(reply(await read())), 400));
       }
       if (body.action === 'guess') {
         const answers = body.answers as Answers;
@@ -955,6 +955,26 @@ describe('guesses when local audio starts 200 ms early', () => {
     await tick(500);
     expect(game.view.pendingAnswers).toBeNull();
     expect(attempts).toMatchObject([{ answers: early }]);
+  });
+
+  it('conditions an early retry on the seat still being unanswered when no newer poll has arrived', async () => {
+    const delayed = deferred<Response>();
+    const poll = deferred<RoomState>();
+    const newer = { year: 'y1' };
+    const { game, calls } = await listen(() => serverNow() < startAt ? selection() : poll.promise, () =>
+      serverNow() < startAt ? delayed.promise : Response.json({ state: selection(newer), guess: 'superseded' }));
+    const rejection = reply(selection(), 'closed');
+    void game.client.guess({ year: 'y0' });
+    await tick(300);
+    expect(game.view.room?.round?.myAnswers).toBeNull();
+    delayed.resolve(rejection);
+    await tick(250);
+    poll.resolve(selection(newer));
+    const edits = calls.filter(call => call.body.action === 'guess').map(call => call.body);
+    expect(edits).toHaveLength(2);
+    expect(edits[0].onlyIfUnanswered).toBeUndefined();
+    expect(edits[1]).toMatchObject({ changeId: edits[0].changeId, onlyIfUnanswered: true });
+    expect(game.view).toMatchObject({ room: { round: { myAnswers: newer } }, pendingAnswers: null, answerStatus: 'saved' });
   });
 
   it('does not send a queued choice if the tab resumes after the answer deadline', async () => {

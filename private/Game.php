@@ -491,9 +491,14 @@ final class Game
                 $rules = self::decode($room['rules_json']);
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
-                if (isset($round['answerEndsAt'])) {
+                $changeKey = isset($round['answerEndsAt']) ? self::timedChangeKey($payload) : null;
+                // Another window may have answered since the countdown rejection, even with a deletion.
+                if (($payload['onlyIfUnanswered'] ?? false) === true && isset($round['responses'][$me])) {
+                    return 'superseded';
+                }
+                if ($changeKey !== null) {
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
-                        self::timedChangeKey($payload), $payload['windowId'] ?? '');
+                        $changeKey, $payload['windowId'] ?? '');
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }

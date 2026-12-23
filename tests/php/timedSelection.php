@@ -39,7 +39,7 @@ function gameTestEarlyGuesses(Game $game, int &$now, array &$rooms, string $lena
             gameTestCheck($game->action($lena, $tip)['guess'] === 'saved', 'Lena must be able to answer at the exact start.');
             $now++;
         }
-        $retry = $game->action($ben, $tip);
+        $retry = $game->action($ben, $tip + ['onlyIfUnanswered' => true]);
         gameTestCheck($retry['guess'] === ($timed ? 'saved' : 'won'), 'The rejected tip must be eligible for resubmission.');
         if ($timed) {
             $now = $round['answerEndsAt'];

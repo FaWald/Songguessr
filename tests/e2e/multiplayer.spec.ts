@@ -652,12 +652,15 @@ test('a poll distinguishes a lost reselection from a lost acknowledgement', asyn
   const { page } = ben;
   const status = tip(page).getByRole('status');
   await expect(artist(page)).toBeEditable();
+  // Keep Chromium interception active between one-shot handlers so it cannot release the held requests.
+  await page.route('**/api/*.php', route => route.continue());
   const poll = await holdNext(page, 'status');
   const first = await holdNext(page, 'action', () => artist(page).fill('Band A'));
   const accepted = await first.fetch();
-  expect((await accepted.json()).guess).toBe('saved');
+  expect(await accepted.json()).toMatchObject({ guess: 'saved', state: { round: { myAnswers: { artist: 'Band A' } } } });
   const correction = await holdNext(page, 'action', () => artist(page).fill('Band B'));
   const lost = await holdNext(page, 'action', () => artist(page).fill('Band A'));
+  expect([correction, lost].map(route => route.request().postDataJSON().answers.artist)).toEqual(['Band B', 'Band A']);
   await lost.abort('internetdisconnected');
   const [checked] = await Promise.all([
     page.waitForResponse(response => response.url().endsWith('/api/status.php')

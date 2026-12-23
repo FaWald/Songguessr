@@ -11,6 +11,9 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $clear = $tip + ['changeId' => 'clear', 'answers' => []];
 
     $now = $round['startAt'] - 1;
+    $delayed = $tip + ['changeId' => 'early-draft', 'windowId' => 'early-window', 'answers' => ['artist' => 'Falsche Band']];
+    $game->action($ben, ['action' => 'clipLoaded', 'ok' => true] + gameTestAudio(true, 1, 'early-window') + $tip);
+    gameTestCheck($game->action($ben, $delayed)['guess'] === 'closed', 'The second window played early.');
     gameTestCheck($game->action($ben, $hit)['guess'] === 'closed', 'A premature change cannot be accepted.');
     $now++;
     foreach (['', null, [], str_repeat('a', 65)] as $invalid) {
@@ -20,6 +23,11 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $saved = $game->action($ben, $hit);
     gameTestCheck((array) $saved['state']['round']['myAnswers'] === $hit['answers'],
         'An early or invalid attempt must not consume the change ID.');
+    // The early window still has no poll showing the other window’s save.
+    $retried = $game->action($ben, $delayed + ['onlyIfUnanswered' => true]);
+    gameTestCheck($retried['guess'] === 'superseded' && $retried['state']['revision'] === $saved['state']['revision']
+        && (array) $retried['state']['round']['myAnswers'] === $hit['answers'],
+        'An automatic countdown retry must not overwrite another window’s newer hit.');
     $check = ['pendingChangeId' => 'first-hit', 'roundId' => $round['id']];
     $confirmed = $game->status($ben, $code, $check + $clear);
     gameTestCheck(($confirmed['pendingChangeAccepted'] ?? null) === true
@@ -33,6 +41,9 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     }
     $now++;
     $cleared = $game->action($ben, $clear)['state'];
+    $retried = $game->action($ben, $delayed + ['onlyIfUnanswered' => true]);
+    gameTestCheck($retried['guess'] === 'superseded' && (array) $retried['state']['round']['myAnswers'] === [],
+        'A saved deletion is also newer than a countdown retry.');
     $now++;
     gameTestReject(fn() => $game->action($ben, $tip + ['answers' => $hit['answers']]), 400, 'invalid_payload');
     $retry = $game->action($ben, $hit);
