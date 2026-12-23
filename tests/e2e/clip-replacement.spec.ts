@@ -1,13 +1,11 @@
+import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
 import {
-  advanceClock, clickAction, currentRound, enterRoom, expect, readyAndPreload, roomURL, scores, songForRound, test,
+  advanceRoomTime, clickAction, currentRound, demoClips, enterRoom, expect, readyAndPreload, roomURL, scores, songForRound, test,
 } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { audioTrace } from './web-audio';
-
-async function advanceTime(players: PlayerBrowser[], room: string, ms: number) {
-  await Promise.all(players.map(({ api }) => advanceClock(api.context, ms)));
-  await Promise.all(players.map(({ api }) => api.status(room)));
-}
 
 for (const names of [['Carla'], ['Carla', 'Dana']]) {
   test(`the replacement fails for ${names.join(' and ')}; two ready players start and the others rejoin`, async ({ site }) => {
@@ -43,8 +41,7 @@ for (const names of [['Carla'], ['Carla', 'Dana']]) {
       expect(state.players.find(player => player.id === state.me)?.clipStatus).toBe('error');
     }
 
-    await advanceTime(players, room, 7_500);
-    await advanceTime(players, room, 7_500);
+    await advanceRoomTime(room, 15_000, players.map(player => player.api));
     await lena.page.getByRole('button', { name: 'Weiter warten' }).click();
     await expect(lena.page.getByRole('button', { name: 'Clip ersetzen' })).toBeHidden();
     const { state: scheduled } = await clickAction(lena.page, 'Countdown starten', 'startCountdown');
@@ -69,14 +66,30 @@ for (const names of [['Carla'], ['Carla', 'Dana']]) {
   });
 }
 
-for (const failureRound of [1, 9]) {
-  test(`with ten songs a replacement in round ${failureRound} leaves nine distinct rounds and a finale`, async ({ site }) => {
+const tenSongs = test.extend<{ players: PlayerBrowser[] }>({
+  players: async ({ site }, use) => {
     const players = await Promise.all([site.player(), site.player()]);
-    const [lena, ben] = players;
-    const { code: room } = await enterRoom(lena, ben);
-    for (const { api } of players) {
-      await api.context.addCookies([{ name: 'SongGuessrTestPool', value: 'ten', url: site.baseURL }]);
+    const directory = await mkdtemp(join(tmpdir(), 'songguessr-catalog-'));
+    try {
+      const songs = [...(await demoClips()).values()].slice(0, 10);
+      const source = new URL('../../private/demo-clips/', import.meta.url);
+      await Promise.all(songs.map(({ clipFile }) => copyFile(new URL(clipFile, source), join(directory, clipFile))));
+      await writeFile(join(directory, 'catalog.json'), JSON.stringify(songs));
+      await Promise.all(players.map(({ api }) => api.context.addCookies([
+        { name: 'SongGuessrTestCatalog', value: basename(directory), url: site.baseURL },
+      ])));
+      await use(players);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
+  },
+});
+
+for (const failureRound of [1, 9]) {
+  tenSongs(`with ten songs a replacement in round ${failureRound} leaves nine distinct rounds and a finale`, async ({ players }) => {
+    const [lena, ben] = players;
+    const windows = [lena.api, ben.api];
+    const { code: room } = await enterRoom(lena, ben);
     await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
     const failNextClip = () => ben.page.route('**/api/clip.php?*', route => route.abort(), { times: 2 });
     if (failureRound === 1) await failNextClip();
@@ -101,11 +114,11 @@ for (const failureRound of [1, 9]) {
       expect(used.has(song.clipFile)).toBe(false);
       used.add(song.clipFile);
       await expect.poll(async () => (await lena.api.status(room)).phase).toBe('countdown');
-      await advanceTime(players, room, 3_500);
+      await advanceRoomTime(room, 3_500, windows);
       const reveal = await ben.api.action({ action: 'guess', room, roundId, answers: { artist: song.artist } });
       expect(reveal.guess).toBe('won');
       expect(scores(reveal.state)).toEqual({ Lena: 0, Ben: number });
-      await advanceTime(players, room, 5_000);
+      await advanceRoomTime(room, 5_000, windows);
       if (number + 1 === failureRound) await failNextClip();
       state = (await clickAction(lena.page, number === 9 ? 'Zum Finale' : 'Nächste Runde', 'advance')).state;
     }

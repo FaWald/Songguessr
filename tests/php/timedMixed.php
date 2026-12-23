@@ -15,6 +15,8 @@ function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $l
         $deadline = $round['startAt'] + 15_000;
         gameTestCheck($round['answerEndsAt'] === $deadline, 'Title choice and artist input must share a 15-second deadline.');
 
+        $now = $round['startAt'];
+        $game->status($lena, $code); // Lena is listening until her first edit at second 9.
         foreach ([
             [3, $ben, 'Neonhafen'],
             [7, $ben, $edit],
@@ -36,6 +38,49 @@ function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $l
         gameTestCheck($end['phase'] === 'reveal' && $end['round']['reveal']['winnerNickname'] === $winner
             && array_column($end['players'], 'score') === $scores,
             "Expected $winner to win after Ben changed the band to '$edit' at second 7 and '$final' at 12.");
+    }
+}
+
+function gameTestTimedWindows(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
+    $second = ['windowId' => 'second'];
+    foreach ([[[], $second], [$second, []]] as [$earlier, $later]) {
+        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
+        $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
+        $edit = static fn(array $window, string $artist): array => $game->action($ben, $window + [
+            'action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => ['title' => $title, 'artist' => $artist],
+        ]);
+        $now = $round['startAt'];
+        $first = $edit([], 'Erste Band')['state'];
+        $game->status($ben, $code, 'second', 1, true, 1);
+        gameTestReject(fn() => $edit($second, 'Ohne Clip'), 409, 'window_not_ready');
+        $game->action($ben, $second + ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'],
+            'ok' => true, 'audioEnabled' => false, 'audioSequence' => 2]);
+        gameTestReject(fn() => $edit($second, 'Ohne Ton'), 409, 'window_not_ready');
+
+        $now += 8_500;
+        $main = $edit([], 'Zweite Band');
+        $back = $game->status($ben, $code, 'second', 1, true, 3)['state'];
+        gameTestCheck($main['guess'] === 'saved' && $back['me'] === $first['me'] && $back['players'][1]['onlineWindows'] === 2
+            && $back['round']['myAnswers']->artist === 'Zweite Band' && (array) $back['round']['options'] === (array) $round['options']
+            && $back['round']['answerEndsAt'] - $back['serverTime'] === 6_500,
+            'The silent window must not block the first one or get a separate answer or deadline.');
+        gameTestCheck(($back['round']['savedInAnotherWindow'] ?? false) && empty($main['state']['round']['savedInAnotherWindow'])
+            && !isset($game->status($lena, $code)['state']['round']['savedInAnotherWindow']),
+            'Only Ben’s other window needs to distinguish his new save from its own delayed confirmation.');
+
+        $now = $round['answerEndsAt'] - 1;
+        $edit($earlier, 'Andere Band');
+        $edit($later, 'Neonhafen');
+        $now++;
+        $late = $edit($earlier, 'Zu spät');
+        $reloaded = $game->status($ben, $code, 'second', 2, false, 1)['state'];
+        foreach ([$late['state'], $reloaded] as $end) {
+            gameTestCheck($late['guess'] === 'closed' && $end['phase'] === 'reveal' && $end['me'] === $first['me']
+                && $end['round']['myAnswers']->artist === 'Neonhafen' && array_column($end['players'], 'score') === [0, 2],
+                'Only the last timely save counts for both windows, whichever one the server accepted last.');
+        }
     }
 }
 

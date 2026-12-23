@@ -10,6 +10,7 @@ export interface SongGuessr extends SongGuessrView {
   create(nickname: string): Promise<void>;
   join(nickname: string, code: string): Promise<void>;
   updateRules(rules: Rules, answerSeconds?: AnswerSeconds): Promise<void>;
+  retryCatalog(): Promise<void>;
   removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void>;
   retryClip(): Promise<void>;
   startCountdown(): Promise<void>;
@@ -18,6 +19,7 @@ export interface SongGuessr extends SongGuessrView {
   entryEdited(): void;
   guess(answers: Answers): Promise<void>;
   advance(): Promise<void>;
+  finishEarly(): Promise<void>;
   rematch(): Promise<void>;
 }
 
@@ -64,6 +66,7 @@ export function useSongGuessr(): SongGuessr {
     create: async nickname => { await client.current?.create(nickname); },
     join: async (nickname, code) => { await client.current?.join(nickname, code); },
     updateRules: async (rules, answerSeconds) => { await client.current?.updateRules(rules, answerSeconds); },
+    retryCatalog: async () => { await client.current?.retryCatalog(); },
     removePlayer: async (playerId, confirmedOfflineAt) => { await client.current?.removePlayer(playerId, confirmedOfflineAt); },
     retryClip: async () => { await client.current?.retryClip(); },
     startCountdown: async () => { await client.current?.startCountdown(); },
@@ -72,6 +75,7 @@ export function useSongGuessr(): SongGuessr {
     entryEdited: () => client.current?.entryEdited(),
     guess: async answers => { await client.current?.guess(answers); },
     advance: async () => { await client.current?.advance(); },
+    finishEarly: async () => { await client.current?.finishEarly(); },
     rematch: async () => { await client.current?.rematch(); },
   }), []);
 

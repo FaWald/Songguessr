@@ -149,7 +149,7 @@ export const lobbyTimer = (page: Page) => page.getByRole('timer', { name: 'Sekun
 
 const clockOffsets = new WeakMap<BrowserContext, number>();
 
-export async function advanceClock(context: BrowserContext, ms: number) {
+async function advanceClock(context: BrowserContext, ms: number) {
   const offset = (clockOffsets.get(context) ?? 0) + ms;
   clockOffsets.set(context, offset);
   // Shift monotonic samples with the fixture server, keeping the native audio clock and timers running.
@@ -162,6 +162,17 @@ export async function advanceClock(context: BrowserContext, ms: number) {
     context.addInitScript(advance, ms),
     ...context.pages().map(page => page.evaluate(advance, ms)),
   ]);
+}
+
+/** Advance both sides of a long wait. Only connected windows send heartbeats between steps. */
+export async function advanceRoomTime(room: string, ms: number, connected: GameApi[], offline: GameApi[] = []) {
+  const contexts = [...new Set([...connected, ...offline].map(api => api.context))];
+  while (ms > 0) {
+    const step = Math.min(ms, 7_500);
+    await Promise.all(contexts.map(context => advanceClock(context, step)));
+    await Promise.all(connected.map(api => api.status(room)));
+    ms -= step;
+  }
 }
 
 /** After consent, advance each browser once per step and keep every window connected. */
