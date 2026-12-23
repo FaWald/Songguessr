@@ -351,7 +351,9 @@ test('Only a complete title, artist and year in a single input guess win three p
     const [lena, ben] = await Promise.all([site.player(), site.player()]);
     const { code } = await enterRoom(lena, ben);
     for (const name of ['Songtitel', 'Erscheinungsjahr']) {
-      await lena.page.getByRole('group', { name, exact: true }).getByRole('radio', { name: 'Eingabe' }).check();
+      const input = lena.page.getByRole('group', { name, exact: true }).getByRole('radio', { name: 'Eingabe' });
+      await input.click();
+      await expect(input).toBeChecked();
     }
     await readyBoth(lena, ben);
     const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
