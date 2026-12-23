@@ -95,6 +95,7 @@ h1, h2, p, dl, dd { margin: 0; }
   font-weight: 870;
   letter-spacing: -.075em;
   line-height: 1;
+  text-decoration: none;
 }
 
 .brand-icon {

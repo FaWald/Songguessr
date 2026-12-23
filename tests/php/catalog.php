@@ -86,6 +86,8 @@ $rightText = ['title' => 'Nacht Bus', 'artist' => 'Neon Hafen', 'year' => '2014'
 catalogCheck(Catalog::correct($nachtbus, $text, $rightText), 'Configured title and artist aliases should match.');
 catalogCheck(Catalog::correct($nachtbus, $text, ['title' => '  nacht  bus ', 'artist' => " NEON\t  hafen ", 'year' => '2014']),
     'Spacing and case must not change the meaning of an input guess.');
+catalogCheck(Catalog::correct($nachtbus, $text, ['title' => 'Nachtbuss', 'artist' => 'Neonhfen', 'year' => '2014'], $demo),
+    'A unique extra or missing letter in the title or artist must count.');
 foreach ([2014, '14', '201', '02014', ' 2014', "2014\n", '２０１４', '+2014', '2014.0', '2013'] as $badYear) {
     catalogCheck(!Catalog::correct($nachtbus, $text, [...$rightText, 'year' => $badYear]),
         'Years require exactly four matching ASCII digits in a string.');
@@ -96,14 +98,19 @@ catalogCheck($samt['options'] === [] && Catalog::correct($samt, $text, [
     'title' => " STRASSEN\u{2003}AUS  SAMT ", 'artist' => 'kreidewiese', 'year' => (string) $samt['song']['releaseYear'],
 ]), 'Text-only rounds need full Unicode case folding, without choice options.');
 
+$moewe = $inputRounds['Möwenfunk'];
+catalogCheck(Catalog::correct($moewe, $text, [
+    'title' => "MWO\u{0308}ENFUNK", 'artist' => 'Wellenbürx', 'year' => '2003',
+], $demo), 'A Unicode letter can be transposed with its neighbor or mistyped on its own.');
+
 $cafe = ['song' => [
     'title' => 'Café am See', 'artist' => 'Duo', 'artistAliases' => ["Mo\u{0308}wen-Funk"], 'releaseYear' => 2000,
 ]];
 $guess = ['title' => "CAFE\u{0301}  AM SEE", 'artist' => 'MÖWEN-FUNK', 'year' => '2000'];
 catalogCheck(Catalog::correct($cafe, $text, $guess), 'Canonical spellings of titles and aliases must match.');
-foreach (['Cafe am See', 'Caféam See', 'Café-am See', 'Ｃafé am See'] as $nearby) {
-    catalogCheck(!Catalog::correct($cafe, $text, [...$guess, 'title' => $nearby]),
-        'Text answers still require the accent, word boundaries, punctuation and character width.');
+foreach (['Cafe am See', 'Caféam See', 'Café-am See', 'Ｃafé am See', 'Café am Se2', 'Kafé am Se'] as $nearby) {
+    catalogCheck(!Catalog::correct($cafe, $text, [...$guess, 'title' => $nearby], $demo),
+        'Typo tolerance must preserve accents, word boundaries, punctuation, width and digits, and allow only one edit.');
 }
 
 $choices = $demo->prepare($allChoices);
@@ -168,6 +175,9 @@ try {
     catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
     $write('catalog.json', '{"songs":');
     catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
+    catalogCheck(Catalog::correct($cafe, $text, $guess, $catalog)
+        && !Catalog::correct($cafe, $text, ['title' => 'Café am Seee'] + $guess, $catalog),
+        'A saved round keeps its exact answers if the catalog is unavailable; typos need a collision check.');
     $write('catalog.json', '{"songs":' . file_get_contents($private . 'catalog.demo.json') . '}');
     catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON-Liste');
     $diagnostics = file_get_contents($path('operator.log'));
@@ -319,6 +329,44 @@ try {
         $rows[] = ['id' => "test-$i", 'title' => "Aufnahme $i", 'artist' => $artist,
             'releaseYear' => 2000, 'clipFile' => $name($file), 'artistAliases' => $aliases];
     }
+
+    $similar = $rows;
+    foreach ([
+        ['Nachtbus', 'Neonhafen', ['Der Nachtbus', 'Das Nordlicht'], ['Neon Hafen']],
+        ['Nachtbuss', 'Neonhafens', [], []],
+        ['Nachtmus', 'Neonhagen', ['Das Nordlicht'], []],
+        ['NACHTBUS', 'Wellenband', [], []],
+        ['Ankunft', 'NEONHAFEN', [], []],
+        ['Aha', 'Duo', [], []],
+        ['Abendfahrt', 'Hafenorchester', ['Der Nacthbus'], ['Neon Hfaen']],
+    ] as $i => [$title, $artist, $titleAliases, $artistAliases]) {
+        $similar[$i] = [...$similar[$i], ...compact('title', 'artist', 'titleAliases', 'artistAliases')];
+    }
+    $write('catalog.json', json_encode($similar, JSON_THROW_ON_ERROR));
+    $similarRounds = [];
+    foreach ($catalog->prepare($text) as $round) {
+        $similarRounds[$round['song']['id']] = $round;
+    }
+    $nearby = $similarRounds['test-0'];
+    $solution = ['title' => 'NACHTBUS', 'artist' => 'NEONHAFEN', 'year' => '2000'];
+    catalogCheck(Catalog::correct($nearby, $text, $solution, $catalog)
+        && Catalog::correct($nearby, $text, ['title' => 'Das Nordlicht'] + $solution, $catalog),
+        'Similar catalog labels cannot block an exact answer or a configured alias.');
+    catalogCheck(Catalog::correct($nearby, $text, ['title' => 'Der Nachtbuss', 'artist' => 'Neonhfaen'] + $solution, $catalog),
+        'An unambiguous typo may match an alias, and repeated recordings of the same name are not competing answers.');
+    foreach ([
+        ['title', 'Nachtbuss'], ['title', 'Nachtlus'], ['title', 'Der Nacthbus'], ['title', 'Das Nordlichtt'],
+        ['artist', 'Neonhafens'], ['artist', 'Neonhalen'], ['artist', 'Neon Hfaen'],
+    ] as [$category, $answer]) {
+        catalogCheck(!Catalog::correct($nearby, $text, [$category => $answer] + $solution, $catalog),
+            "An exact foreign label or a spelling near two names cannot count as a $category typo: $answer.");
+    }
+    $shortSolution = ['title' => 'AHA', 'artist' => 'DUO', 'year' => '2000'];
+    $shortRound = $similarRounds['test-5'];
+    catalogCheck(Catalog::correct($shortRound, $text, $shortSolution, $catalog), 'Short labels still count as exact answers.');
+    catalogCheck(!Catalog::correct($shortRound, $text, ['title' => 'Ahha'] + $shortSolution, $catalog)
+        && !Catalog::correct($shortRound, $text, ['artist' => 'Duoo'] + $shortSolution, $catalog),
+        'Short titles and artists are too ambiguous for typo tolerance.');
 
     // Use the same literal JSON tokens as the packaging tests, including escapes and decimal points.
     $cases = json_decode(file_get_contents(dirname(__DIR__) . '/catalog-values.json'), true, flags: JSON_THROW_ON_ERROR);

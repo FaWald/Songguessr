@@ -8,6 +8,7 @@ final class Catalog
 {
     public const DEFAULT_ANSWER_SECONDS = 15;
     private const CATEGORIES = ['title', 'artist', 'year'];
+    private const MIN_TYPO_LETTERS = 5;
 
     public function __construct(
         private readonly string $catalogFile,
@@ -50,13 +51,8 @@ final class Catalog
     public function prepare(array $rules): array
     {
         $rules = self::rules($rules);
-        $json = @is_file($this->catalogFile) ? @file_get_contents($this->catalogFile) : false;
-        try {
-            $rows = $json === false ? null : json_decode($json, flags: JSON_THROW_ON_ERROR);
-        } catch (JsonException) {
-            $rows = null;
-        }
-        if (!is_array($rows)) {
+        $rows = $this->readRows();
+        if ($rows === null) {
             $hint = 'Der Katalog muss als lesbare JSON-Liste mit Songs vorliegen.';
             error_log('[SongGuessr Katalog] ' . json_encode(basename($this->catalogFile)) . ': ' . $hint);
             throw self::setupError('Der Musikkatalog ist nicht verfügbar.', $hint);
@@ -112,7 +108,8 @@ final class Catalog
         return $pool;
     }
 
-    public static function correct(array $round, array $rules, mixed $answers): bool
+    /** A catalog is needed to check whether a possible typo also names another solution. */
+    public static function correct(array $round, array $rules, mixed $answers, ?self $catalog = null): bool
     {
         if (!is_array($answers) || !is_array($round['song'] ?? null)) {
             return false;
@@ -124,6 +121,7 @@ final class Catalog
         }
 
         $song = $round['song'];
+        $vocabulary = null;
         foreach ($rules as $category => $mode) {
             if ($mode === 'off') {
                 continue;
@@ -140,23 +138,8 @@ final class Catalog
                 if (!preg_match('/\A[0-9]{4}\z/', $answer) || $answer !== (string) ($song['releaseYear'] ?? '')) {
                     return false;
                 }
-            } else {
-                $guess = self::fold($answer);
-                if ($guess === null || $guess === '') {
-                    return false;
-                }
-                $aliases = $song[$category . 'Aliases'] ?? [];
-                $labels = [$song[$category] ?? null, ...(is_array($aliases) ? $aliases : [])];
-                $matches = false;
-                foreach ($labels as $label) {
-                    if (is_string($label) && $guess === self::fold($label)) {
-                        $matches = true;
-                        break;
-                    }
-                }
-                if (!$matches) {
-                    return false;
-                }
+            } elseif (!self::matchesText($song, $category, $answer, $catalog, $vocabulary)) {
+                return false;
             }
         }
         return true;
@@ -180,6 +163,17 @@ final class Catalog
     private static function setupError(string $message, string $operatorHint): GameError
     {
         return new GameError(503, 'catalog_unavailable', $message, $operatorHint);
+    }
+
+    private function readRows(): ?array
+    {
+        $json = @is_file($this->catalogFile) ? @file_get_contents($this->catalogFile) : false;
+        try {
+            $rows = $json === false ? null : json_decode($json, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            return null;
+        }
+        return is_array($rows) ? $rows : null;
     }
 
     private function distinctSongs(array $rows): array
@@ -288,6 +282,130 @@ final class Catalog
     {
         $value = self::spacing(Normalizer::normalize($value, $form));
         return $value === null ? null : mb_convert_case($value, MB_CASE_FOLD, 'UTF-8');
+    }
+
+    private static function textLabels(array $song, string $category): array
+    {
+        $aliases = $song[$category . 'Aliases'] ?? [];
+        return array_map(
+            static fn (mixed $label): ?string => is_string($label) ? self::fold($label) : null,
+            [$song[$category] ?? null, ...(is_array($aliases) ? $aliases : [])],
+        );
+    }
+
+    private static function matchesText(
+        array $song,
+        string $category,
+        string $answer,
+        ?self $catalog,
+        ?array &$vocabulary,
+    ): bool {
+        $guess = self::fold($answer);
+        if ($guess === null || $guess === '') {
+            return false;
+        }
+        $labels = self::textLabels($song, $category);
+        if (in_array($guess, $labels, true)) {
+            return true;
+        }
+        $name = $labels[0];
+        if ($catalog === null || $name === null || $name === '') {
+            return false;
+        }
+        $guessGraphemes = self::graphemes($guess);
+        if (count(array_filter($guessGraphemes, self::isLetter(...))) < self::MIN_TYPO_LETTERS) {
+            return false;
+        }
+        foreach ($labels as $label) {
+            $expected = self::graphemes($label ?? '');
+            if (self::oneLetterEdit($guessGraphemes, $expected)
+                && count(array_filter($expected, self::isLetter(...))) >= self::MIN_TYPO_LETTERS) {
+                // Only a plausible edit needs the full catalog, shared by both text categories in this guess.
+                $vocabulary ??= $catalog->textVocabulary();
+                return self::unambiguousTypo($guess, $guessGraphemes, $name, $vocabulary[$category] ?? []);
+            }
+        }
+        return false;
+    }
+
+    private function textVocabulary(): array
+    {
+        $vocabulary = [];
+        foreach ($this->readRows() ?? [] as $row) {
+            $song = self::song($row);
+            if ($song === null) {
+                continue;
+            }
+            foreach (['title', 'artist'] as $category) {
+                $labels = self::textLabels($song, $category);
+                $name = $labels[0];
+                foreach ($labels as $label) {
+                    // Repeated recordings can share a name; an alias of different names is ambiguous.
+                    $owner = $vocabulary[$category][$label] ?? $name;
+                    $vocabulary[$category][$label] = $owner === $name ? $name : false;
+                }
+            }
+        }
+        return $vocabulary;
+    }
+
+    private static function unambiguousTypo(string $guess, array $graphemes, string $name, array $vocabulary): bool
+    {
+        foreach ($vocabulary as $label => $owner) {
+            if ($owner === $name) {
+                continue;
+            }
+            if ((string) $label === $guess || self::oneLetterEdit($graphemes, self::graphemes((string) $label))) {
+                return false;
+            }
+        }
+        return $vocabulary !== [];
+    }
+
+    private static function graphemes(string $value): array
+    {
+        preg_match_all('/\X/u', $value, $matches);
+        return $matches[0] ?? [];
+    }
+
+    private static function isLetter(string $grapheme): bool
+    {
+        return preg_match('/\A\p{L}[\p{L}\p{M}]*\z/u', $grapheme) === 1;
+    }
+
+    private static function letterBase(string $grapheme): string
+    {
+        // A different accent or character width alone is not a mistyped letter.
+        return preg_replace('/\p{M}+/u', '', self::fold($grapheme, Normalizer::FORM_KD) ?? '') ?? '';
+    }
+
+    private static function oneLetterEdit(array $guess, array $expected): bool
+    {
+        $guessEnd = count($guess);
+        $expectedEnd = count($expected);
+        if (abs($guessEnd - $expectedEnd) > 1) {
+            return false;
+        }
+
+        // Strip the common prefix and suffix to isolate the single edit.
+        $start = 0;
+        $sharedEnd = min($guessEnd, $expectedEnd);
+        while ($start < $sharedEnd && $guess[$start] === $expected[$start]) {
+            $start++;
+        }
+        while ($guessEnd > $start && $expectedEnd > $start && $guess[$guessEnd - 1] === $expected[$expectedEnd - 1]) {
+            $guessEnd--;
+            $expectedEnd--;
+        }
+        return match ([$guessEnd - $start, $expectedEnd - $start]) {
+            [0, 1] => self::isLetter($expected[$start]),
+            [1, 0] => self::isLetter($guess[$start]),
+            [1, 1] => self::isLetter($guess[$start]) && self::isLetter($expected[$start])
+                && self::letterBase($guess[$start]) !== self::letterBase($expected[$start]),
+            [2, 2] => $guess[$start] === $expected[$start + 1] && $guess[$start + 1] === $expected[$start]
+                && self::isLetter($guess[$start]) && self::isLetter($guess[$start + 1]),
+            default => false,
+        };
     }
 
     private static function aliases(mixed $values): array
