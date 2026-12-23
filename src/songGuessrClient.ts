@@ -22,6 +22,7 @@ export interface SongGuessrView {
   countdownSeconds: number | null;
   answerSecondsLeft: number | null;
   pendingAnswers: Answers | null;
+  advanceSeconds: number | null;
   guessFeedback: string | null;
   busy: boolean;
   guessing: boolean;
@@ -31,7 +32,8 @@ export function initialSongGuessrView(inviteCode = ''): SongGuessrView {
   return {
     inviteCode, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
     audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
-    answerSecondsLeft: null, pendingAnswers: null, guessFeedback: null, busy: false, guessing: false,
+    answerSecondsLeft: null, pendingAnswers: null, advanceSeconds: null,
+    guessFeedback: null, busy: false, guessing: false,
   };
 }
 
@@ -192,6 +194,7 @@ export class SongGuessrClient {
   }
 
   advance(): Promise<void> {
+    if (this.view.advanceSeconds !== 0) return Promise.resolve();
     return this.memberCommand('reveal', room => room.round ? { action: 'advance', roundId: room.round.id } : null);
   }
 
@@ -505,7 +508,10 @@ export class SongGuessrClient {
     }
 
     const audioDelay = round && this.audio.msUntilPlaying(round.id);
-    const remaining = audioDelay ?? (round && serverNow !== null ? Math.max(0, round.startAt - serverNow) : null);
+    // Count from the confirmed server time so an optimistic clock estimate cannot unlock the button early.
+    const advanceDelay = room?.round?.advanceAt != null && receivedAt !== undefined
+      ? room.round.advanceAt - room.serverTime - Math.max(0, now - receivedAt) : null;
+    const remaining = advanceDelay ?? audioDelay ?? (round && serverNow !== null ? Math.max(0, round.startAt - serverNow) : null);
     const seconds = remaining === null ? null : countdownSeconds(remaining);
     if (seconds && remaining !== null) {
       this.playbackTimer = setTimeout(() => this.updatePlayback(), Math.max(8, remaining - (seconds - 1) * 1_000));
@@ -522,9 +528,10 @@ export class SongGuessrClient {
         ?? (reportIssue ? 'Die Clip-Bereitschaft konnte nicht bestätigt werden. Versuche es erneut.' : null)
         ?? (!audioEnabled && (clip || meReady || this.triedAudio) ? this.audio.issue : null),
       canGuess: audioDelay === 0,
-      countdownSeconds: room?.phase === 'countdown' || (seconds ?? 0) > 0 ? seconds : null,
+      countdownSeconds: round && (room?.phase === 'countdown' || (seconds ?? 0) > 0) ? seconds : null,
       answerSecondsLeft,
       pendingAnswers: round?.answerEndsAt != null ? this.pendingGuess?.answers ?? null : null,
+      advanceSeconds: advanceDelay === null ? null : seconds,
       guessing: !!round && this.pendingGuess?.roundId === round.id,
     });
   }

@@ -800,6 +800,10 @@ input[aria-invalid="true"] { border-color: var(--warning); }
   background: radial-gradient(ellipse at 86% 0, #41323d, transparent 72%), var(--panel);
 }
 
+.previous-reveal { margin-block-start: .92rem; padding-block: .9rem; }
+.previous-reveal summary { color: var(--lilac); font-weight: 720; cursor: pointer; }
+.previous-reveal .winner-line { margin-block-start: .8rem; }
+
 .result-top {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { ANSWER_SECONDS } from './protocol';
-import type { Answers, AnswerSeconds, Category, Player, Reveal, RoomState, RuleMode, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
 
 type Controller = ReturnType<typeof useSongGuessr>;
@@ -732,8 +732,41 @@ function PersonalTip({ room }: { room: RoomState }) {
   );
 }
 
+function Solution({ reveal, children }: { reveal: Reveal; children?: ReactNode }) {
+  return (
+    <>
+      <dl className="solution">
+        <div className="solution-title"><dt>Songtitel</dt><dd>{reveal.title}</dd></div>
+        <div><dt>Interpret / Band</dt><dd>{reveal.artist}</dd></div>
+        <div><dt>Erscheinungsjahr</dt><dd>{reveal.releaseYear}</dd></div>
+      </dl>
+      <div className="result-actions">
+        {reveal.youtubeUrl && (
+          <a className="button button--secondary" href={reveal.youtubeUrl} target="_blank" rel="noopener noreferrer">
+            Auf YouTube ansehen <Icon name="external" size={17} /><span className="sr-only"> (neuer Tab)</span>
+          </a>
+        )}
+        {children}
+      </div>
+    </>
+  );
+}
+
+function PreviousRevealPanel({ reveal }: { reveal: PreviousReveal }) {
+  return (
+    <details className="panel stage-panel previous-reveal" aria-label="Letzte Auflösung">
+      <summary>Letzte Auflösung · Runde {reveal.roundNumber}</summary>
+      <p className="winner-line">
+        {reveal.winnerNickname ? <><strong>{reveal.winnerNickname}</strong> gewinnt die Runde.</> : 'Kein Treffer.'}{' '}
+        +{reveal.points} {reveal.points === 1 ? 'Punkt' : 'Punkte'}
+      </p>
+      <Solution reveal={reveal} />
+    </details>
+  );
+}
+
 function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomState; controller: Controller }) {
-  const { youtubeUrl, winnerNickname } = reveal;
+  const { winnerNickname } = reveal;
   const lastRound = (room.round?.number ?? 0) >= room.totalRounds;
   return (
     <section className="panel stage-panel result-panel" aria-labelledby="reveal-heading">
@@ -746,24 +779,17 @@ function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomS
         </div>
         <div className="points-chip"><strong>{reveal.points > 0 && '+'}{reveal.points}</strong> {reveal.points === 1 ? 'Punkt' : 'Punkte'}</div>
       </div>
-      <dl className="solution">
-        <div className="solution-title"><dt>Songtitel</dt><dd>{reveal.title}</dd></div>
-        <div><dt>Interpret / Band</dt><dd>{reveal.artist}</dd></div>
-        <div><dt>Erscheinungsjahr</dt><dd>{reveal.releaseYear}</dd></div>
-      </dl>
       <PersonalTip room={room} />
-      <div className="result-actions">
-        {youtubeUrl && (
-          <a className="button button--secondary" href={youtubeUrl} target="_blank" rel="noopener noreferrer">
-            Auf YouTube ansehen <Icon name="external" size={17} /><span className="sr-only"> (neuer Tab)</span>
-          </a>
-        )}
+      <Solution reveal={reveal}>
         {room.me === room.hostId ? (
-          <button className="button button--primary" type="button" onClick={() => void controller.advance()} disabled={controller.busy}>
+          <button className="button button--primary" type="button" onClick={() => void controller.advance()} disabled={controller.busy || controller.advanceSeconds !== 0}>
             {lastRound ? 'Zum Finale' : 'Nächste Runde'} <Icon name="arrow" size={18} />
           </button>
         ) : <p className="help">{lastRound ? 'Der Host öffnet das Finale.' : 'Der Host startet die nächste Runde.'}</p>}
-      </div>
+        {room.me === room.hostId && (controller.advanceSeconds ?? 0) > 0 && (
+          <p className="help" role="timer">Weiter in {controller.advanceSeconds} s</p>
+        )}
+      </Solution>
     </section>
   );
 }
@@ -836,6 +862,9 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
                 reveal ? <RevealPanel reveal={reveal} room={room} controller={controller} />
                   : <section className="panel stage-panel"><h1>Auflösung</h1><p className="muted">Die Rundendaten werden geladen.</p></section>
               ) : <RoundDeck key={room.round?.id} room={room} controller={controller} />}
+          {phase !== 'reveal' && room.previousReveal && (
+            <PreviousRevealPanel key={room.previousReveal.roundId} reveal={room.previousReveal} />
+          )}
         </div>
         <aside className="rail" aria-label="Raumübersicht">
           {phase !== 'finale' && <People room={room} controller={controller} />}

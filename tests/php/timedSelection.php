@@ -34,11 +34,16 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
         gameTestCheck(is_readable($game->clip($ben, $code, $round['id'])['path']), 'The current clip closed early.');
         $now = $deadline;
         gameTestReject(fn() => $game->clip($ben, $code, $round['id']), 404, 'clip_not_found');
+        if ($seconds === 60) {
+            $now += 12_000; // The first results poll arrives well after the answer deadline.
+        }
         $end = $game->status($ben, $code)['state'];
         $reveal = $end['round']['reveal'];
         gameTestCheck($end['phase'] === 'reveal' && $reveal['winnerId'] === null && $reveal['winnerNickname'] === null
             && $reveal['points'] === 0 && $reveal['title'] === 'Nachtbus' && array_column($end['players'], 'score') === [0, 0],
             "The unanswered $seconds-second round must reveal the song without awarding points.");
+        gameTestCheck($end['round']['advanceAt'] === $now + 5_000,
+            'Even a delayed first poll must allow five seconds to read the result.');
     }
 
     foreach ([1 => $year, 2 => ['title' => 'choice', 'artist' => 'choice', 'year' => 'off'],

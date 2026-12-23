@@ -31,11 +31,17 @@ export interface Reveal {
   youtubeUrl?: string;
 }
 
+export interface PreviousReveal extends Reveal {
+  roundId: string;
+  roundNumber: number;
+}
+
 export interface Round {
   id: string;
   number: number;
   startAt: number | null;
   answerEndsAt: number | null;
+  advanceAt: number | null;
   myAnswers: Answers | null;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;
@@ -53,6 +59,7 @@ export interface RoomState {
   answerSeconds: AnswerSeconds | null; // Text-only rounds have no time limit.
   players: Player[];
   round: Round | null;
+  previousReveal: PreviousReveal | null;
   totalRounds: number;
   notice: string | null;
 }
