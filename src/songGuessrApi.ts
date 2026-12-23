@@ -15,7 +15,7 @@ export type MemberAction =
   | ({ action: 'clipLoaded'; roundId: string; ok: boolean } & WindowAudio)
   | ({ action: 'startCountdown'; roundId: string } & WindowAudio)
   | { action: 'replace' | 'advance'; roundId: string }
-  | { action: 'guess'; roundId: string; answers: Answers; changeId?: string };
+  | ({ action: 'guess'; roundId: string; answers: Answers; changeId?: string } & Partial<WindowAudio>);
 
 export type Action =
   | { action: 'create'; nickname: string }

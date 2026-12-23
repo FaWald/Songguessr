@@ -525,6 +525,24 @@ async function holdNext(page: Page, endpoint: 'action' | 'status', trigger?: () 
   return pending;
 }
 
+test('reloading during a countdown still allows the first edit while a silent poll is pending', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  await readyAndPreload(lena, ben);
+  await duringCountdown(lena, ben, code);
+  const [loaded] = await Promise.all([ben.page.waitForResponse('**/api/action.php'), ben.page.reload()]);
+  expect((await loaded.json() as RoomResponse).state.phase).toBe('countdown');
+  const poll = await holdNext(ben.page, 'status');
+  try {
+    await button(ben.page, 'Ton aktivieren').click();
+    await pickNachtbus(ben.page);
+    await expect(tip(ben.page).getByRole('status')).toHaveText('Gesichert', { timeout: 1_000 });
+  } finally {
+    await poll.continue();
+  }
+  await expect(titles(ben.page).getByRole('radio', { name: /Nachtbus$/ })).toBeChecked();
+});
+
 test('Ben can still edit while his second tab waits for audio and a fresh timed answer', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code, me } = await enterRoom(lena, ben);
