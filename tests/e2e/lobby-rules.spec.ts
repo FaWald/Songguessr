@@ -1,11 +1,13 @@
 import { expect, roomURL, test } from './game-fixture';
 
-test('the demo explains automatic start and both scoring rules before joining', async ({ site }) => {
+test('the demo explains both ways to start and both scoring rules before joining', async ({ site }) => {
   const { page } = await site.player();
   await page.goto(site.baseURL);
   await expect(page.getByText('Demomodus', { exact: true })).toBeVisible();
   const steps = page.getByRole('region', { name: 'So läuft’s' }).getByRole('listitem');
-  await expect(steps.filter({ hasText: 'Starttimer' })).toContainText('15 Sekunden');
+  const start = steps.filter({ hasText: 'Starttimer' });
+  await expect(start).toContainText('15 Sekunden');
+  await expect(start).toContainText(/Host.*Jetzt starten/);
   await expect(steps.filter({ hasText: 'Zeitrunde' })).toContainText(/A\/B\/C\/D.*Eingaben.*Ablauf.*durchgehend/);
   await expect(steps.filter({ hasText: 'Eingaberunde' })).toContainText(/ohne Zeitlimit.*erste.*richtige Tipp.*sofort/);
 });

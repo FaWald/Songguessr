@@ -12,6 +12,7 @@ require_once __DIR__ . '/lobbyRuleCases.php';
 require_once __DIR__ . '/lobbyCancellation.php';
 require_once __DIR__ . '/lobbyReadiness.php';
 require_once __DIR__ . '/lobbyTimer.php';
+require_once __DIR__ . '/lobbyStart.php';
 require_once __DIR__ . '/countdown.php';
 require_once __DIR__ . '/preloadWait.php';
 require_once __DIR__ . '/earlyFinish.php';
@@ -96,6 +97,36 @@ function gameTestInput(array $snapshot): array
         'artist' => '  ' . mb_strtoupper(str_replace(' ', '   ', $song['artistAliases'][0] ?? $song['artist']), 'UTF-8') . ' ',
         'year' => (string) $song['releaseYear'],
     ];
+}
+
+function gameTestTypoAnswers(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    foreach (['text', 'choice'] as $yearMode) {
+        $rules = ['title' => 'text', 'artist' => 'text', 'year' => $yearMode];
+        $start = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
+        ['code' => $code, 'round' => $round] = $start;
+        $answers = ['title' => 'Nachtbuss', 'artist' => 'Neonhfen', 'year' => $yearMode === 'text' ? '2014'
+            : array_column($round['options']->year, 'id', 'label')['2014']];
+        $now = $round['startAt'];
+        $reply = $game->action($lena, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
+            'changeId' => 'nachtbus-typos', 'answers' => $answers]);
+        if ($yearMode === 'choice') {
+            $guest = $game->status($ben, $code)['state'];
+            gameTestCheck($reply['guess'] === 'saved' && $reply['state']['phase'] === 'playing'
+                && $reply['state']['round']['reveal'] === null && !isset($reply['state']['round']['myFeedback'])
+                && $guest['round']['reveal'] === null && $guest['round']['myAnswers'] === null,
+                'A time round must save typos privately without revealing whether they count.');
+            $now = $round['answerEndsAt'];
+            $end = $game->status($lena, $code)['state'];
+        } else {
+            gameTestCheck($reply['guess'] === 'won', 'A complete typo-tolerant input guess must win immediately.');
+            $end = $reply['state'];
+        }
+        gameTestCheck($end['phase'] === 'reveal' && $end['round']['reveal']['winnerId'] === $start['hostId']
+            && $end['round']['reveal']['title'] === 'Nachtbus' && $end['round']['reveal']['artist'] === 'Neonhafen'
+            && (array) $end['round']['myAnswers'] === $answers,
+            "Expected a win with typos in both text fields when the year is $yearMode.");
+    }
 }
 
 function gameTestSimultaneous(
@@ -231,6 +262,11 @@ try {
     gameTestCleanupRace($db, $game, $config, $now, $rooms);
     gameTestRoomExpiry($game, $config, $now, $rooms, $lena, $ben);
     gameTestLobbyTimer($db, $game, $now, $rooms);
+    gameTestLobbyStart($game, $now, $rooms, $lena, $ben);
+    gameTestLobbyStartRace($db, $game, $now, $rooms, $lena, $ben);
+    gameTestLobbyStartPermissions($game, $now, $rooms, $lena, $ben);
+    gameTestLobbyStartReadiness($game, $rooms, $lena, $ben);
+    gameTestLobbyStartHandover($game, $now, $rooms, $lena, $ben);
     gameTestLobbyWithdrawal($db, $game, $now, $rooms, $lena, $ben);
     gameTestLobbyRuleChange($game, $now, $rooms, $lena, $ben);
     gameTestLateLobbyJoin($db, $game, $now, $rooms, $lena, $ben);
@@ -252,6 +288,7 @@ try {
     gameTestCatalogLock($db, $clock, $now, $rooms, $lena, $ben);
     gameTestSongSelection($db, $clock, $now, $rooms, $lena, $ben);
     gameTestSelectedParty($db, $clock, $now, $rooms, $lena, $ben);
+    gameTestTypoAnswers($game, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestTimedWindows($game, $now, $rooms, $lena, $ben);
     gameTestNachtbusReveal($game, $now, $rooms, $lena, $ben);
@@ -346,7 +383,9 @@ try {
         }
     }
     $act($lena, 'rules', ['rules' => ['title' => 'text', 'artist' => 'text', 'year' => 'text']]);
-    $preload = gameTestFirstPreload($game, $now, $code, [$lena, $ben]);
+    gameTestReady($game, $lena, $code);
+    $previousStart = gameTestStartRequest(gameTestReady($game, $ben, $code));
+    $preload = $game->action($lena, $previousStart)['state'];
     gameTestReject(fn() => $act($lena, 'rules', ['rules' => $alternative, 'answerSeconds' => 30]), 409, 'invalid_phase');
     $locked = $game->status($ben, $code)['state'];
     gameTestCheck($locked['rules'] === $preload['rules'] && $locked['answerSeconds'] === $preload['answerSeconds'],
@@ -476,7 +515,24 @@ try {
         'Rematch did not reset the same room with a newer revision.');
 
     $act($lena, 'rules', ['rules' => ['title' => 'off', 'artist' => 'off', 'year' => 'text']]);
-    $preload = gameTestFirstPreload($game, $now, $code, [$lena, $ben], 4);
+    gameTestReady($game, $lena, $code, 4);
+    $readyRematch = gameTestReady($game, $ben, $code, 4);
+    $oldClick = $game->action($lena, $previousStart)['state'];
+    gameTestCheck($oldClick['phase'] === 'lobby' && $oldClick['round'] === null
+        && $oldClick['lobbyEndsAt'] === $readyRematch['lobbyEndsAt'] && $oldClick['revision'] === $readyRematch['revision']
+        && $oldClick['previousStandings'] === $rematch['previousStandings'],
+        'A delayed start click for the previous game must leave the ready rematch lobby unchanged.');
+
+    gameTestStayOnline($game, $now, $code, $readyRematch['lobbyEndsAt'], $lena, $ben);
+    $startRematch = gameTestStartRequest($readyRematch);
+    $starts = gameTestSimultaneous($db, [$lena, $lena, $ben], ['room' => $code], $now, [$startRematch, $startRematch]);
+    $preload = $game->status($lena, $code)['state'];
+    foreach ($starts as $reply) {
+        $seen = $reply['state'] ?? [];
+        gameTestCheck(($seen['phase'] ?? null) === 'preload' && $seen['round']['number'] === 1
+            && $seen['round']['id'] === $preload['round']['id'] && $seen['revision'] === $readyRematch['revision'] + 1,
+            'Concurrent clicks and the timer must also lead to a single first round in a rematch.');
+    }
     gameTestCheck($preload['previousReveal'] === null && $preload['previousStandings'] === null,
         'A new game must not expose the previous game’s solution or standings.');
     gameTestReject(fn() => $act($lena, 'advance', ['roundId' => $tip['roundId']]), 409, 'stale_round');
