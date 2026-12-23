@@ -50,18 +50,19 @@ test('both browsers start with the first of 37 playable songs in a 40-song catal
   }
 });
 
-test('a catalog shortage waits for the host, then for fresh consent from both players', async ({ catalog }) => {
+test('a catalog shortage on immediate start waits for the host and fresh consent from both players', async ({ catalog }) => {
   const { lena, ben, setSize } = catalog;
   await setSize(12);
   await enterRoom(lena, ben);
   const room = await readyBoth(lena, ben);
-  await advanceRoomTime(room, 15_000, [lena.api, ben.api]);
+  await clickAction(lena.page, 'Jetzt starten', 'startGame');
   for (const { page, api, clipRequests } of [lena, ben]) {
     const state = await api.status(room);
     expect(state).toMatchObject({ phase: 'lobby', lobbyEndsAt: null, round: null, catalogBlocked: true });
     expect(JSON.stringify(state)).not.toMatch(/private-|\.wav|Aufnahme|Testband|INAM|IART|Metadaten|Optionen/);
     await expect(page.getByText(/9 Songs.*10.*Host.*Regeln ändern.*erneut prüfen/)).toBeVisible();
     await expect(lobbyTimer(page)).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Jetzt starten' })).toBeHidden();
     expect(clipRequests).toHaveLength(0);
   }
   const retry = 'Katalog erneut prüfen';

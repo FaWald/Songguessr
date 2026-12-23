@@ -78,11 +78,19 @@ function gameTestCatalogLock(PDO $db, Closure $clock, int &$now, array &$rooms, 
             'With exactly ten playable songs one fresh timer must lead to the same first round.');
         gameTestReject(fn() => $game->action($lena, $retry), 409, 'invalid_phase');
 
-        $setSize(12);
         $code = $newLobby();
         gameTestReady($game, $lena, $code);
         $lobby = gameTestReady($game, $ben, $code);
-        $blocked = gameTestLobbyExpiry($game, $now, $lobby, [$lena, $ben]);
+        $setSize(12); // The catalog changed after everyone confirmed, before the host clicked.
+        $start = gameTestStartRequest($lobby);
+        $blocked = $game->action($lena, $start)['state'];
+        $setSize(13);
+        foreach ([$blocked, $game->action($lena, $start)['state'], $game->status($ben, $code)['state']] as $state) {
+            gameTestCheck($state['catalogBlocked'] && $state['phase'] === 'lobby' && $state['round'] === null
+                && $state['lobbyEndsAt'] === null && str_contains($state['notice'], '9 Songs'),
+                'The manual start must check the fresh catalog and persist a shortage even if the click is repeated after a repair.');
+        }
+        $setSize(12);
         $rules = ['action' => 'rules', 'room' => $code];
         $changed = $game->action($lena, $rules + ['rules' => $blocked['rules'], 'answerSeconds' => 30])['state'];
         gameTestCheck($changed['answerSeconds'] === 30 && $changed['catalogBlocked']
