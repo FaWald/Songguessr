@@ -387,9 +387,9 @@ final class Catalog
         return is_string($value) ? self::spacing(Normalizer::normalize($value, $form)) : null;
     }
 
-    private static function fold(?string $value): ?string
+    private static function fold(?string $value, int $mode = MB_CASE_FOLD): ?string
     {
-        return $value === null ? null : mb_convert_case($value, MB_CASE_FOLD, 'UTF-8');
+        return $value === null ? null : mb_convert_case($value, $mode, 'UTF-8');
     }
 
     private static function normalizedTextLabels(array $song, string $category): array
@@ -422,9 +422,9 @@ final class Catalog
         if ($catalog === null || $name === null || $name === '' || !self::hasTypoLength($normalizedAnswer)) {
             return false;
         }
-        $guessGraphemes = self::graphemes($guess);
-        foreach ($foldedLabels as $index => $label) {
-            if (self::oneLetterEdit($guessGraphemes, self::graphemes($label ?? '')) && self::hasTypoLength($labels[$index])) {
+        $guessGraphemes = self::typoGraphemes($normalizedAnswer);
+        foreach ($labels as $label) {
+            if (self::hasTypoLength($label) && self::oneLetterEdit($guessGraphemes, self::typoGraphemes($label))) {
                 // Only a plausible edit needs the full catalog, shared by both text categories in this guess.
                 $vocabulary ??= $catalog->textVocabulary();
                 return self::unambiguousTypo($guess, $guessGraphemes, $name, $vocabulary[$category] ?? []);
@@ -442,8 +442,8 @@ final class Catalog
                 continue;
             }
             foreach (['title', 'artist'] as $category) {
-                $labels = array_map(self::fold(...), self::normalizedTextLabels($song, $category));
-                $name = $labels[0];
+                $labels = self::normalizedTextLabels($song, $category);
+                $name = self::fold($labels[0]);
                 foreach ($labels as $label) {
                     // Repeated recordings can share a name; an alias of different names is ambiguous.
                     $owner = $vocabulary[$category][$label] ?? $name;
@@ -460,7 +460,8 @@ final class Catalog
             if ($owner === $name) {
                 continue;
             }
-            if ((string) $label === $guess || self::oneLetterEdit($graphemes, self::graphemes((string) $label))) {
+            $spelling = (string) $label;
+            if (self::fold($spelling) === $guess || self::oneLetterEdit($graphemes, self::typoGraphemes($spelling))) {
                 return false;
             }
         }
@@ -482,6 +483,12 @@ final class Catalog
     {
         // Case folding can turn one letter into several, for example ß into ss.
         return count(array_filter(self::graphemes($normalizedLabel ?? ''), self::isLetter(...))) >= self::MIN_TYPO_LETTERS;
+    }
+
+    private static function typoGraphemes(?string $label): array
+    {
+        // Compare case-insensitively without expanding a single letter before counting edits.
+        return self::graphemes(self::fold($label, MB_CASE_FOLD_SIMPLE) ?? '');
     }
 
     private static function letterBase(string $grapheme): string

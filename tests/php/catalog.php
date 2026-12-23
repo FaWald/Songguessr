@@ -97,6 +97,9 @@ $samt = $inputRounds['Straßen aus Samt'];
 catalogCheck($samt['options'] === [] && Catalog::correct($samt, $text, [
     'title' => " STRASSEN\u{2003}AUS  SAMT ", 'artist' => 'kreidewiese', 'year' => (string) $samt['song']['releaseYear'],
 ]), 'Text-only rounds need full Unicode case folding, without choice options.');
+catalogCheck(Catalog::correct($samt, $text, [
+    'title' => 'STRAXEN AUS SAMT', 'artist' => 'Kreidewiese', 'year' => (string) $samt['song']['releaseYear'],
+], $demo), 'Replacing ß in a long title is just one letter edit.');
 
 $moewe = $inputRounds['Möwenfunk'];
 catalogCheck(Catalog::correct($moewe, $text, [
@@ -383,6 +386,8 @@ try {
         ['Aha', 'Duo', [], []],
         ['Abendfahrt', 'Hafenorchester', ['Der Nacthbus'], ['Neon Hfaen']],
         ['Maße', 'Massx', ['Grüße'], []],
+        ['Straßen aus Samt', 'Kreidewiese', [], []],
+        ['Strazen aus Samt', 'Saitenstaub', [], []],
     ] as $i => [$title, $artist, $titleAliases, $artistAliases]) {
         $similar[$i] = [...$similar[$i], ...compact('title', 'artist', 'titleAliases', 'artistAliases')];
     }
@@ -420,8 +425,17 @@ try {
         'The four-letter catalog title Maße cannot gain typo tolerance when ß folds to ss.');
     catalogCheck(!Catalog::correct($foldedShortRound, $text, ['artist' => 'Maße'] + $foldedExact, $catalog),
         'The four-letter guess Maße cannot gain typo tolerance when ß folds to ss.');
-    catalogCheck(Catalog::correct($foldedShortRound, $text, ['title' => 'GRÜSSX'] + $foldedExact, $catalog),
-        'A five-letter alias such as Grüße can still accept an unambiguous typo.');
+    catalogCheck(Catalog::correct($foldedShortRound, $text, ['title' => 'GRÜẞX'] + $foldedExact, $catalog)
+        && Catalog::correct($foldedShortRound, $text, ['title' => 'GRÜSSE'] + $foldedExact, $catalog),
+        'A five-letter alias accepts a unique typo and still accepts exact full case folding.');
+
+    $strassen = $similarRounds['test-8'];
+    $strazen = $similarRounds['test-9'];
+    catalogCheck(Catalog::correct($strassen, $text, ['title' => 'STRASSEN AUS SAMT', 'artist' => 'Kreidewiese', 'year' => '2000'], $catalog),
+        'A nearby title must not veto an exact full case-fold match.');
+    catalogCheck(!Catalog::correct($strassen, $text, ['title' => 'Straxen aus Samt', 'artist' => 'Kreidewiese', 'year' => '2000'], $catalog)
+        && !Catalog::correct($strazen, $text, ['title' => 'Straxen aus Samt', 'artist' => 'Saitenstaub', 'year' => '2000'], $catalog),
+        'A guess one letter away from both Straßen and Strazen must not count for either title.');
 
     // Use the same literal JSON tokens as the packaging tests, including escapes and decimal points.
     $cases = json_decode(file_get_contents(dirname(__DIR__) . '/catalog-values.json'), true, flags: JSON_THROW_ON_ERROR);
