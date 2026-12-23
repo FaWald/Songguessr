@@ -382,17 +382,21 @@ final class Catalog
         return $labels;
     }
 
-    private static function fold(string $value, int $form = Normalizer::FORM_D): ?string
+    private static function normalizeLabel(mixed $value, int $form = Normalizer::FORM_D): ?string
     {
-        $value = self::spacing(Normalizer::normalize($value, $form));
+        return is_string($value) ? self::spacing(Normalizer::normalize($value, $form)) : null;
+    }
+
+    private static function fold(?string $value): ?string
+    {
         return $value === null ? null : mb_convert_case($value, MB_CASE_FOLD, 'UTF-8');
     }
 
-    private static function textLabels(array $song, string $category): array
+    private static function normalizedTextLabels(array $song, string $category): array
     {
         $aliases = $song[$category . 'Aliases'] ?? [];
         return array_map(
-            static fn (mixed $label): ?string => is_string($label) ? self::fold($label) : null,
+            self::normalizeLabel(...),
             [$song[$category] ?? null, ...(is_array($aliases) ? $aliases : [])],
         );
     }
@@ -404,26 +408,23 @@ final class Catalog
         ?self $catalog,
         ?array &$vocabulary,
     ): bool {
-        $guess = self::fold($answer);
+        $normalizedAnswer = self::normalizeLabel($answer);
+        $guess = self::fold($normalizedAnswer);
         if ($guess === null || $guess === '') {
             return false;
         }
-        $labels = self::textLabels($song, $category);
-        if (in_array($guess, $labels, true)) {
+        $labels = self::normalizedTextLabels($song, $category);
+        $foldedLabels = array_map(self::fold(...), $labels);
+        if (in_array($guess, $foldedLabels, true)) {
             return true;
         }
-        $name = $labels[0];
-        if ($catalog === null || $name === null || $name === '') {
+        $name = $foldedLabels[0];
+        if ($catalog === null || $name === null || $name === '' || !self::hasTypoLength($normalizedAnswer)) {
             return false;
         }
         $guessGraphemes = self::graphemes($guess);
-        if (count(array_filter($guessGraphemes, self::isLetter(...))) < self::MIN_TYPO_LETTERS) {
-            return false;
-        }
-        foreach ($labels as $label) {
-            $expected = self::graphemes($label ?? '');
-            if (self::oneLetterEdit($guessGraphemes, $expected)
-                && count(array_filter($expected, self::isLetter(...))) >= self::MIN_TYPO_LETTERS) {
+        foreach ($foldedLabels as $index => $label) {
+            if (self::oneLetterEdit($guessGraphemes, self::graphemes($label ?? '')) && self::hasTypoLength($labels[$index])) {
                 // Only a plausible edit needs the full catalog, shared by both text categories in this guess.
                 $vocabulary ??= $catalog->textVocabulary();
                 return self::unambiguousTypo($guess, $guessGraphemes, $name, $vocabulary[$category] ?? []);
@@ -441,7 +442,7 @@ final class Catalog
                 continue;
             }
             foreach (['title', 'artist'] as $category) {
-                $labels = self::textLabels($song, $category);
+                $labels = array_map(self::fold(...), self::normalizedTextLabels($song, $category));
                 $name = $labels[0];
                 foreach ($labels as $label) {
                     // Repeated recordings can share a name; an alias of different names is ambiguous.
@@ -477,10 +478,16 @@ final class Catalog
         return preg_match('/\A\p{L}[\p{L}\p{M}]*\z/u', $grapheme) === 1;
     }
 
+    private static function hasTypoLength(?string $normalizedLabel): bool
+    {
+        // Case folding can turn one letter into several, for example ß into ss.
+        return count(array_filter(self::graphemes($normalizedLabel ?? ''), self::isLetter(...))) >= self::MIN_TYPO_LETTERS;
+    }
+
     private static function letterBase(string $grapheme): string
     {
         // A different accent or character width alone is not a mistyped letter.
-        return preg_replace('/\p{M}+/u', '', self::fold($grapheme, Normalizer::FORM_KD) ?? '') ?? '';
+        return preg_replace('/\p{M}+/u', '', self::fold(self::normalizeLabel($grapheme, Normalizer::FORM_KD)) ?? '') ?? '';
     }
 
     private static function oneLetterEdit(array $guess, array $expected): bool
@@ -529,7 +536,7 @@ final class Catalog
     private static function labelKey(string $label): string
     {
         // Recordings and choices share the stricter comparison; free text keeps punctuation and spacing.
-        $folded = self::fold($label, Normalizer::FORM_KD);
+        $folded = self::fold(self::normalizeLabel($label, Normalizer::FORM_KD));
         $key = preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', $folded);
         return $key !== '' ? $key : $folded;
     }

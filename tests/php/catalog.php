@@ -382,6 +382,7 @@ try {
         ['Ankunft', 'NEONHAFEN', [], []],
         ['Aha', 'Duo', [], []],
         ['Abendfahrt', 'Hafenorchester', ['Der Nacthbus'], ['Neon Hfaen']],
+        ['Maße', 'Massx', ['Grüße'], []],
     ] as $i => [$title, $artist, $titleAliases, $artistAliases]) {
         $similar[$i] = [...$similar[$i], ...compact('title', 'artist', 'titleAliases', 'artistAliases')];
     }
@@ -410,6 +411,17 @@ try {
     catalogCheck(!Catalog::correct($shortRound, $text, ['title' => 'Ahha'] + $shortSolution, $catalog)
         && !Catalog::correct($shortRound, $text, ['artist' => 'Duoo'] + $shortSolution, $catalog),
         'Short titles and artists are too ambiguous for typo tolerance.');
+
+    $foldedShortRound = $similarRounds['test-7'];
+    $foldedExact = ['title' => 'MASSE', 'artist' => 'MASSX', 'year' => '2000'];
+    catalogCheck(Catalog::correct($foldedShortRound, $text, $foldedExact, $catalog),
+        'An exact case-folded answer must count even for a four-letter title.');
+    catalogCheck(!Catalog::correct($foldedShortRound, $text, ['title' => 'Massx'] + $foldedExact, $catalog),
+        'The four-letter catalog title Maße cannot gain typo tolerance when ß folds to ss.');
+    catalogCheck(!Catalog::correct($foldedShortRound, $text, ['artist' => 'Maße'] + $foldedExact, $catalog),
+        'The four-letter guess Maße cannot gain typo tolerance when ß folds to ss.');
+    catalogCheck(Catalog::correct($foldedShortRound, $text, ['title' => 'GRÜSSX'] + $foldedExact, $catalog),
+        'A five-letter alias such as Grüße can still accept an unambiguous typo.');
 
     // Use the same literal JSON tokens as the packaging tests, including escapes and decimal points.
     $cases = json_decode(file_get_contents(dirname(__DIR__) . '/catalog-values.json'), true, flags: JSON_THROW_ON_ERROR);
