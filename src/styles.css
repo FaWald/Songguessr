@@ -749,6 +749,8 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 .radio-tile > input:checked + .choice-surface .choice-letter { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 .radio-tile > input:checked + .choice-surface .choice-mark { border: .22rem solid var(--accent-light); }
 .answer-text input { padding-block: .7rem; }
+.clear-choice { margin-block-start: .5rem; min-height: 2.6rem; padding: .45rem .75rem; font-size: .85rem; }
+.answer-clock { color: var(--accent-light); font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 
 .tip-dock {
   position: sticky;
@@ -798,6 +800,10 @@ input[aria-invalid="true"] { border-color: var(--warning); }
   background: radial-gradient(ellipse at 86% 0, #41323d, transparent 72%), var(--panel);
 }
 
+.previous-reveal { margin-block-start: .92rem; padding-block: .9rem; }
+.previous-reveal summary { color: var(--lilac); font-weight: 720; cursor: pointer; }
+.previous-reveal .winner-line { margin-block-start: .8rem; }
+
 .result-top {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -841,6 +847,9 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 .solution dd { margin-block-start: .16rem; font-weight: 745; overflow-wrap: anywhere; }
 .solution-title { grid-column: 1 / -1; }
 .solution-title dd { color: var(--accent-light); font-size: clamp(1.32rem, 3vw, 1.85rem); line-height: 1.13; }
+.personal-tip { margin-block-start: 1rem; color: var(--muted); line-height: 1.6; overflow-wrap: anywhere; }
+.personal-tip strong { color: var(--text); }
+.personal-tip svg { vertical-align: middle; }
 .rank-heading { margin-block-start: 1.2rem; }
 .rank-list { display: grid; gap: .43rem; margin-block-start: .6rem; }
 

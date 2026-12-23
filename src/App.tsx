@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { ANSWER_SECONDS } from './protocol';
-import type { Answers, AnswerSeconds, Category, Player, Reveal, RoomState, RuleMode, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
 
 type Controller = ReturnType<typeof useSongGuessr>;
@@ -15,6 +15,7 @@ const CATEGORY_LABELS = {
 const RULE_MODES: RuleMode[] = ['off', 'choice', 'text'];
 const RULE_LABELS = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
+const TIP_FEEDBACK = { correct: 'Richtig', late: 'Richtig, aber zu spät', wrong: 'Falsch', incomplete: 'Unvollständig' };
 const PHASE_LABELS = {
   lobby: 'Lobby',
   preload: 'Vorladen',
@@ -428,7 +429,7 @@ function People({ room, controller }: { room: RoomState; controller: Controller 
                   <span className={player.clipStatus === 'error' ? 'clip-error' : ''}>{CLIP_STATUS[player.clipStatus]}</span>
                 )}
               </div>
-              {canFreeSeats && !player.online && player.id !== room.me && (
+              {canFreeSeats && !player.online && player.id !== room.me && player.id !== room.founderId && (
                 <button
                   type="button"
                   className="button button--secondary seat-release"
@@ -538,7 +539,8 @@ function Countdown({ seconds }: { seconds: number | null }) {
   );
 }
 
-function TipDock({ open, guessing, feedback }: { open: boolean; guessing: boolean; feedback: string | null }) {
+function TipDock({ controller, timed }: { controller: Controller; timed: boolean }) {
+  const { canGuess: open, guessing, guessFeedback: feedback } = controller;
   const dockRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -591,6 +593,17 @@ function TipDock({ open, guessing, feedback }: { open: boolean; guessing: boolea
     };
   }, []);
 
+  if (timed) {
+    return (
+      <div className="tip-dock" ref={dockRef}>
+        <strong className="answer-clock" role="timer" aria-label="Verbleibende Antwortzeit">
+          Noch {controller.answerSecondsLeft ?? '–'} s
+        </strong>
+        <p role="status">{guessing ? 'Wird gespeichert …' : controller.room?.round?.myAnswers ? 'Gesichert' : 'Automatische Abgabe'}</p>
+      </div>
+    );
+  }
+
   return (
     <div className="tip-dock" ref={dockRef}>
       <div className="tip-dock-copy">
@@ -605,15 +618,30 @@ function TipDock({ open, guessing, feedback }: { open: boolean; guessing: boolea
 }
 
 function RoundDeck({ room, controller }: { room: RoomState; controller: Controller }) {
-  const [answers, setAnswers] = useState<Answers>({});
+  const [draft, setDraft] = useState<Answers>({});
+  const timed = room.round?.answerEndsAt != null;
+  const answers = timed ? controller.pendingAnswers ?? room.round?.myAnswers ?? {} : draft;
   const categories = CATEGORIES.filter((category) => room.rules[category] !== 'off');
   const open = controller.canGuess;
+  const expired = controller.answerSecondsLeft === 0;
   if (room.phase === 'preload') return <Preload room={room} controller={controller} />;
-  if (room.phase === 'countdown' && !open) return <Countdown seconds={controller.countdownSeconds} />;
+  if (room.phase === 'countdown' && !open && !expired) return <Countdown seconds={controller.countdownSeconds} />;
+
+  function change(category: Category, value: string) {
+    if (!open) return;
+    if (!timed) {
+      setDraft(previous => ({ ...previous, [category]: value }));
+      return;
+    }
+    const next = { ...answers };
+    if (value) next[category] = value;
+    else delete next[category];
+    void controller.guess(next);
+  }
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!open || controller.guessing) return;
+    if (timed || !open || controller.guessing) return;
     const submitted: Answers = {};
     for (const category of categories) submitted[category] = answers[category] ?? '';
     void controller.guess(submitted);
@@ -622,11 +650,18 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
   return (
     <div className="stage-stack">
       <section className="panel stage-panel playing-banner" aria-labelledby="playing-heading">
-        <div>
-          <p className="eyebrow"><Icon name="repeat" size={17} /> {open ? 'Clip läuft in Schleife' : 'Audio wird vorbereitet'}</p>
-          <h1 id="playing-heading">Hören &amp; raten</h1>
-          <p className="muted">Nur der erste komplett richtige Tipp punktet.</p>
-        </div>
+        {expired ? (
+          <div>
+            <h1 id="playing-heading">Antwortzeit abgelaufen</h1>
+            <p className="muted">Die Auflösung folgt …</p>
+          </div>
+        ) : (
+          <div>
+            <p className="eyebrow"><Icon name="repeat" size={17} /> {open ? 'Clip läuft in Schleife' : 'Audio wird vorbereitet'}</p>
+            <h1 id="playing-heading">Hören &amp; raten</h1>
+            <p className="muted">{timed ? 'Du kannst deinen Tipp bis zum Ablauf der Antwortzeit ändern.' : 'Nur der erste komplett richtige Tipp punktet.'}</p>
+          </div>
+        )}
         <div className="bars" aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /></div>
       </section>
 
@@ -638,7 +673,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
               <div className="choice-grid">
                 {room.round?.options[category]?.map((option, index) => (
                   <label key={option.id} className="radio-tile">
-                    <input type="radio" name={`answer-${category}`} value={option.id} checked={answers[category] === option.id} onChange={() => setAnswers((previous) => ({ ...previous, [category]: option.id }))} />
+                    <input type="radio" name={`answer-${category}`} value={option.id} checked={answers[category] === option.id} onChange={() => change(category, option.id)} />
                     <span className="choice-surface">
                       <span className="choice-letter">{OPTION_LETTERS[index]}</span>
                       <span className="choice-label">{option.label}</span>
@@ -647,6 +682,12 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
                   </label>
                 ))}
               </div>
+              {timed && (
+                <button type="button" className="button button--secondary clear-choice" disabled={!answers[category]}
+                  aria-label={`${CATEGORY_LABELS[category]}: Auswahl löschen`} onClick={() => change(category, '')}>
+                  Auswahl löschen
+                </button>
+              )}
             </fieldset>
           ) : (
             <div key={category} className="field answer-text">
@@ -667,49 +708,92 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
                 onChange={(event) => {
                   const raw = event.currentTarget.value;
                   const value = category === 'year' ? raw.replace(/[^0-9]/g, '').slice(0, 4) : raw;
-                  setAnswers((previous) => ({ ...previous, [category]: value }));
+                  change(category, value);
                 }}
               />
             </div>
           ))}
         </div>
-        <TipDock open={open} guessing={controller.guessing} feedback={controller.guessFeedback} />
+        <TipDock controller={controller} timed={timed} />
       </form>
     </div>
   );
 }
 
-function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomState; controller: Controller }) {
-  const { youtubeUrl } = reveal;
-  const lastRound = (room.round?.number ?? 0) >= room.totalRounds;
+function PersonalTip({ room }: { room: RoomState }) {
+  const { round } = room;
+  if (!round?.myFeedback) return null;
+  const hit = round.myFeedback === 'correct' || round.myFeedback === 'late';
   return (
-    <section className="panel stage-panel result-panel" aria-labelledby="reveal-heading">
-      <div className="result-top">
-        <span className="phase-icon"><Icon name="trophy" size={29} /></span>
-        <div>
-          <p className="eyebrow">Auflösung</p>
-          <h1 id="reveal-heading">Treffer!</h1>
-          <p className="winner-line"><strong>{reveal.winnerNickname}</strong> gewinnt die Runde.</p>
-        </div>
-        <div className="points-chip"><strong>+{reveal.points}</strong> {reveal.points === 1 ? 'Punkt' : 'Punkte'}</div>
-      </div>
+    <div className="personal-tip">
+      <p>Dein Tipp: <strong><Icon name={hit ? 'check' : 'alert'} size={17} /> {TIP_FEEDBACK[round.myFeedback]}</strong></p>
+      {CATEGORIES.filter(category => room.rules[category] !== 'off').map(category => {
+        const answer = round.myAnswers?.[category];
+        const selected = round.options[category]?.find(option => option.id === answer);
+        return <p key={category}>{CATEGORY_LABELS[category]}: <strong>{selected?.label ?? 'Keine Auswahl'}</strong></p>;
+      })}
+    </div>
+  );
+}
+
+function Solution({ reveal, children }: { reveal: Reveal; children?: ReactNode }) {
+  return (
+    <>
       <dl className="solution">
         <div className="solution-title"><dt>Songtitel</dt><dd>{reveal.title}</dd></div>
         <div><dt>Interpret / Band</dt><dd>{reveal.artist}</dd></div>
         <div><dt>Erscheinungsjahr</dt><dd>{reveal.releaseYear}</dd></div>
       </dl>
       <div className="result-actions">
-        {youtubeUrl && (
-          <a className="button button--secondary" href={youtubeUrl} target="_blank" rel="noopener noreferrer">
+        {reveal.youtubeUrl && (
+          <a className="button button--secondary" href={reveal.youtubeUrl} target="_blank" rel="noopener noreferrer">
             Auf YouTube ansehen <Icon name="external" size={17} /><span className="sr-only"> (neuer Tab)</span>
           </a>
         )}
+        {children}
+      </div>
+    </>
+  );
+}
+
+function PreviousRevealPanel({ reveal }: { reveal: PreviousReveal }) {
+  return (
+    <details className="panel stage-panel previous-reveal" aria-label="Letzte Auflösung">
+      <summary>Letzte Auflösung · Runde {reveal.roundNumber}</summary>
+      <p className="winner-line">
+        {reveal.winnerNickname ? <><strong>{reveal.winnerNickname}</strong> gewinnt die Runde.</> : 'Kein Treffer.'}{' '}
+        +{reveal.points} {reveal.points === 1 ? 'Punkt' : 'Punkte'}
+      </p>
+      <Solution reveal={reveal} />
+    </details>
+  );
+}
+
+function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomState; controller: Controller }) {
+  const { winnerNickname } = reveal;
+  const lastRound = (room.round?.number ?? 0) >= room.totalRounds;
+  return (
+    <section className="panel stage-panel result-panel" aria-labelledby="reveal-heading">
+      <div className="result-top">
+        <span className="phase-icon"><Icon name={winnerNickname ? 'trophy' : 'note'} size={29} /></span>
+        <div>
+          <p className="eyebrow">Auflösung</p>
+          <h1 id="reveal-heading">{winnerNickname ? 'Treffer!' : 'Kein Treffer'}</h1>
+          {winnerNickname && <p className="winner-line"><strong>{winnerNickname}</strong> gewinnt die Runde.</p>}
+        </div>
+        <div className="points-chip"><strong>{reveal.points > 0 && '+'}{reveal.points}</strong> {reveal.points === 1 ? 'Punkt' : 'Punkte'}</div>
+      </div>
+      <PersonalTip room={room} />
+      <Solution reveal={reveal}>
         {room.me === room.hostId ? (
-          <button className="button button--primary" type="button" onClick={() => void controller.advance()} disabled={controller.busy}>
+          <button className="button button--primary" type="button" onClick={() => void controller.advance()} disabled={controller.busy || controller.advanceSeconds !== 0}>
             {lastRound ? 'Zum Finale' : 'Nächste Runde'} <Icon name="arrow" size={18} />
           </button>
         ) : <p className="help">{lastRound ? 'Der Host öffnet das Finale.' : 'Der Host startet die nächste Runde.'}</p>}
-      </div>
+        {room.me === room.hostId && (controller.advanceSeconds ?? 0) > 0 && (
+          <p className="help" role="timer">Weiter in {controller.advanceSeconds} s</p>
+        )}
+      </Solution>
     </section>
   );
 }
@@ -752,7 +836,9 @@ function Finale({ room, controller }: { room: RoomState; controller: Controller 
 
 function Game({ room, controller }: { room: RoomState; controller: Controller }) {
   const phase = room.phase === 'countdown' && controller.canGuess ? 'playing' : room.phase;
+  const phaseLabel = controller.answerSecondsLeft === 0 ? 'Zeit abgelaufen' : PHASE_LABELS[phase];
   const reveal = room.round?.reveal;
+  const outcome = reveal?.winnerNickname ? `${reveal.winnerNickname} gewinnt die Runde.` : 'Kein Treffer.';
   return (
     <>
       <div className="room-header">
@@ -761,16 +847,16 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
         </div>
         <div className="phase-tags">
           {room.round && <span className="round-number">Runde {room.round.number} <span>/ {room.totalRounds}</span></span>}
-          <span className={`tag phase-tag phase-tag--${phase}`}>{PHASE_LABELS[phase]}</span>
+          <span className={`tag phase-tag phase-tag--${phase}`}>{phaseLabel}</span>
         </div>
       </div>
       <p className="sr-only" role="status">
-        {phase === 'reveal' && reveal ? `${reveal.winnerNickname} gewinnt die Runde. Die Auflösung ist da.` : PHASE_LABELS[phase]}
+        {phase === 'reveal' && reveal ? `${outcome} Die Auflösung ist da.` : phaseLabel}
       </p>
       <div className="room-messages">
         <ConnectionMessages controller={controller} />
         {room.notice && room.notice !== controller.error && <Message text={room.notice} />}
-        <AudioMessage room={room} controller={controller} />
+        {controller.answerSecondsLeft !== 0 && <AudioMessage room={room} controller={controller} />}
       </div>
       <div className="room-grid">
         <div className="stage">
@@ -780,6 +866,9 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
                 reveal ? <RevealPanel reveal={reveal} room={room} controller={controller} />
                   : <section className="panel stage-panel"><h1>Auflösung</h1><p className="muted">Die Rundendaten werden geladen.</p></section>
               ) : <RoundDeck key={room.round?.id} room={room} controller={controller} />}
+          {phase !== 'reveal' && room.previousReveal && (
+            <PreviousRevealPanel key={room.previousReveal.roundId} reveal={room.previousReveal} />
+          )}
         </div>
         <aside className="rail" aria-label="Raumübersicht">
           {phase !== 'finale' && <People room={room} controller={controller} />}
