@@ -56,7 +56,7 @@ function gameTestMix(array $snapshot): array
     ];
 }
 
-function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
+function gameTestSimultaneous(PDO $db, array $identities, array $payload, array $variants = []): array
 {
     $command = [PHP_BINARY];
     if (($ini = php_ini_loaded_file()) !== false) {
@@ -73,8 +73,9 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
         $lock = $db->prepare('SELECT code FROM sg_rooms WHERE code = ? FOR UPDATE');
         $lock->execute([$payload['room']]);
         $lock->closeCursor();
-        foreach ($identities as $identity) {
-            $proc = proc_open([...$command, __FILE__, '--guess-worker', $identity, base64_encode(json_encode($payload, JSON_THROW_ON_ERROR))],
+        foreach ($identities as $index => $identity) {
+            $request = ($variants[$index] ?? []) + $payload;
+            $proc = proc_open([...$command, __FILE__, '--action-worker', $identity, base64_encode(json_encode($request, JSON_THROW_ON_ERROR))],
                 [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
             gameTestCheck(is_resource($proc), 'Could not start concurrent PHP worker.');
             $workers[] = [$proc, $pipes];
@@ -85,12 +86,13 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
             fclose($pipes[0]);
         }
         foreach ($workers as [, $pipes]) {
-            gameTestCheck(trim((string) fgets($pipes[1])) === 'guessing', 'Concurrent PHP worker did not start its guess.');
+            gameTestCheck(trim((string) fgets($pipes[1])) === 'started', 'Concurrent PHP worker did not start its action.');
         }
         $db->commit();
         foreach ($workers as [, $pipes]) {
             $result = stream_get_contents($pipes[1]);
-            gameTestCheck($result === 'won' || $result === 'closed', 'Concurrent guess failed: ' . stream_get_contents($pipes[2]));
+            gameTestCheck(in_array($result, ['won', 'closed', 'joined', 'room_full'], true),
+                'Concurrent action failed: ' . $result . stream_get_contents($pipes[2]));
             $results[] = $result;
         }
     } finally {
@@ -112,14 +114,19 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
 
 $db = gameTestDb();
 $game = new Game($db, require $private . 'config.example.php');
-if (($argv[1] ?? null) === '--guess-worker') {
+if (($argv[1] ?? null) === '--action-worker') {
     $payload = json_decode(base64_decode($argv[3]), true, 512, JSON_THROW_ON_ERROR);
     fwrite(STDOUT, "ready\n");
     if (trim((string) fgets(STDIN)) !== 'go') {
         exit(1);
     }
-    fwrite(STDOUT, "guessing\n");
-    echo $game->action($argv[2], $payload)['guess'];
+    fwrite(STDOUT, "started\n");
+    try {
+        $reply = $game->action($argv[2], $payload);
+        echo $payload['action'] === 'join' ? 'joined' : $reply['guess'];
+    } catch (GameError $error) {
+        echo $error->errorCode;
+    }
     exit;
 }
 
@@ -154,7 +161,8 @@ try {
     $public = json_encode($preload, JSON_THROW_ON_ERROR);
     gameTestCheck(!str_contains($public, 'correctOptions') && !str_contains($public, 'clipFile')
         && !str_contains($public, 'titleAliases') && !str_contains($public, $lena), 'Private session or round fields leaked.');
-    gameTestReject(fn() => $act($outsider, 'join', ['nickname' => 'Dana']), 409);
+    gameTestReject(fn() => $act($outsider, 'join', ['nickname' => 'Dana']), 409, 'invalid_phase');
+    gameTestReject(fn() => $game->status($outsider, $code), 403, 'not_member');
     gameTestReject(fn() => $act($lena, 'removePlayer', ['playerId' => $joined['me']]), 409);
     gameTestReject(fn() => $game->clip($outsider, $code, $broken), 403, 'not_member');
     gameTestCheck(is_readable($game->clip($ben, $code, $broken)['path']), 'Member could not access the current preloaded clip.');
@@ -220,7 +228,7 @@ try {
     $roundId = $preload['round']['id'];
     $waiting = $act($lena, 'clipLoaded', ['roundId' => $roundId, 'ok' => true])['state'];
     gameTestCheck($waiting['phase'] === 'preload', 'Counted an online waiting player as ready.');
-    $agePlayer = $db->prepare('UPDATE sg_players SET last_seen_at = ? WHERE room_code = ? AND id = ?');
+    $agePlayer = $db->prepare('UPDATE sg_windows SET last_seen_at = ? WHERE room_code = ? AND player_id = ?');
     $agePlayer->execute([$waiting['serverTime'] - 11_000, $code, $joined['me']]);
     $countdown = $game->status($lena, $code)['state'];
     gameTestCheck($countdown['phase'] === 'countdown' && !$countdown['players'][1]['online'], 'An offline player blocked preload.');
@@ -255,30 +263,67 @@ try {
     $exhausted = $act($ben, 'advance', ['roundId' => $shortId])['state'];
     gameTestCheck($exhausted['phase'] === 'finale' && $exhausted['totalRounds'] === 2 && $exhausted['notice'] === $short['notice']
         && array_column($exhausted['players'], 'score') === [0, 2], 'The shortened party lost scores or did not enter the finale.');
+    $anotherTab = $game->status($ben, $code, 'second-tab')['state'];
+    gameTestCheck($anotherTab['me'] === $joined['me'] && array_column($anotherTab['players'], 'score') === [0, 2],
+        'A new tab in an existing session must see the same seat and earned points.');
     gameTestCheck($game->status($outsider, $other['code'])['state']['revision'] === $other['revision'], 'The other room was mutated.');
 
     $full = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $fullCode = $full['code'];
     $fullAction = static fn(string $identity, string $action, array $data = []): array =>
         $game->action($identity, ['action' => $action, 'room' => $fullCode] + $data);
-    $benSeat = $fullAction($ben, 'join', ['nickname' => 'Ben'])['state']['me'];
+    foreach ([" \t\u{00a0}", str_repeat('Ä', 25)] as $invalid) {
+        gameTestReject(fn() => $fullAction($ben, 'join', ['nickname' => $invalid]), 400, 'invalid_nickname');
+    }
+    gameTestReject(fn() => $game->status($ben, $fullCode), 403, 'not_member');
+    $joinedBen = $fullAction($ben, 'join', ['nickname' => 'Ben' . str_repeat(' ', 256) . 'B.', 'windowId' => 'first-tab'])['state'];
+    $benSeat = $joinedBen['me'];
+    gameTestCheck($joinedBen['players'][1]['nickname'] === 'Ben B.', 'Nickname length must be checked after collapsing whitespace.');
     $cem = bin2hex(random_bytes(32));
+    gameTestReject(fn() => $fullAction($cem, 'join', ['nickname' => "  BEN\t\u{00a0} b. "]), 409, 'nickname_taken');
     $fullAction($cem, 'join', ['nickname' => 'Cem']);
-    foreach (['Dana', 'Elif', 'Finn'] as $nickname) {
+    foreach (['Dana', 'Elif'] as $nickname) {
         $fullAction(bin2hex(random_bytes(32)), 'join', ['nickname' => $nickname]);
     }
+    $candidates = [bin2hex(random_bytes(32)), bin2hex(random_bytes(32))];
+    $joins = gameTestSimultaneous($db, $candidates, ['action' => 'join', 'room' => $fullCode],
+        [['nickname' => 'Finn'], ['nickname' => 'Gabi']]);
+    gameTestCheck($joins === ['joined', 'room_full'], 'Two guests raced for the last seat; exactly one must join.');
+    $members = $game->status($lena, $fullCode)['state']['players'];
+    gameTestCheck(count($members) === 6 && count(array_unique(array_column($members, 'id'))) === 6
+        && in_array($members[5]['nickname'], ['Finn', 'Gabi'], true),
+        'Concurrent guests must leave exactly six distinct seats.');
+    $loser = $members[5]['nickname'] === 'Finn' ? $candidates[1] : $candidates[0];
+    gameTestReject(fn() => $game->status($loser, $fullCode, 'first-tab'), 403, 'not_member');
+    $second = $fullAction($ben, 'join', ['nickname' => 'Different', 'windowId' => 'second-tab'])['state'];
+    gameTestCheck($second['me'] === $benSeat && $second['players'][1]['onlineWindows'] === 2
+        && array_column($second['players'], 'nickname') === array_column($members, 'nickname'),
+        'Rejoining a full lobby from another window must preserve the original seat and name.');
+    $game->status($ben, $fullCode, 'first-tab', 2);
+    gameTestReject(fn() => $game->status($ben, $fullCode, 'first-tab', 1), 409, 'stale_window');
+    gameTestReject(fn() => $game->status($ben, $fullCode, ['invalid']), 400, 'invalid_window');
+    $game->status($lena, $fullCode, 'first-tab');
+    $ageTab = $db->prepare('UPDATE sg_windows SET last_seen_at = ? WHERE room_code = ? AND player_id = ? AND window_id = ?');
+    $ageTab->execute([$second['serverTime'] - 10_000, $fullCode, $benSeat, 'first-tab']);
+    $single = $game->status($lena, $fullCode)['state']['players'][1];
+    gameTestCheck($single['online'] && $single['onlineWindows'] === 1, 'Only the disconnected window must time out.');
+    $back = $game->status($ben, $fullCode, 'first-tab', 2)['state'];
+    gameTestCheck($back['me'] === $benSeat && $back['players'][1]['onlineWindows'] === 2,
+        'A returning window must count again for its seat.');
     gameTestReject(fn() => $fullAction($lena, 'removePlayer', ['playerId' => $benSeat]), 409, 'player_online');
     $agePlayer->execute([$full['serverTime'] - 11_000, $fullCode, $benSeat]);
     $before = $game->status($lena, $fullCode)['state'];
+    gameTestCheck(!$before['players'][1]['online'] && $before['players'][1]['onlineWindows'] === 0,
+        'A seat must be offline once all of its windows have timed out.');
     $replacement = bin2hex(random_bytes(32));
-    gameTestReject(fn() => $fullAction($replacement, 'join', ['nickname' => 'Ben']), 409, 'room_full');
+    gameTestReject(fn() => $fullAction($replacement, 'join', ['nickname' => 'Ben B.']), 409, 'room_full');
     gameTestReject(fn() => $fullAction($cem, 'removePlayer', ['playerId' => $benSeat]), 403, 'host_only');
     $released = $fullAction($lena, 'removePlayer', ['playerId' => $benSeat])['state'];
     gameTestCheck(count($released['players']) === 5 && $released['revision'] > $before['revision']
         && !in_array($benSeat, array_column($released['players'], 'id'), true), 'The host did not free the offline seat.');
     gameTestReject(fn() => $game->status($ben, $fullCode), 403, 'not_member');
-    $refilled = $fullAction($replacement, 'join', ['nickname' => 'Ben'])['state'];
-    gameTestCheck($refilled['me'] !== $benSeat && array_column($refilled['players'], 'nickname') === ['Lena', 'Ben', 'Cem', 'Dana', 'Elif', 'Finn'],
+    $refilled = $fullAction($replacement, 'join', ['nickname' => 'Ben B.'])['state'];
+    gameTestCheck($refilled['me'] !== $benSeat && array_column($refilled['players'], 'nickname') === array_column($members, 'nickname'),
         'A new player could not reuse the vacated position and nickname.');
 
     $db->prepare('UPDATE sg_rooms SET active_at = 1 WHERE code = ?')->execute([$other['code']]);
@@ -290,7 +335,7 @@ try {
     gameTestCheck((int) $remainingMembers->fetchColumn() === 0, 'Expired room left orphaned membership records.');
     gameTestCheck($game->status($lena, $code)['state']['revision'] === $exhausted['revision']
         && $db->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn() === $timeout, 'Housekeeping affected an active room or connection setting.');
-    echo "Game engine integration passed (two-process scoring race included).\n";
+    echo "Game engine integration passed (two-process join and scoring races included).\n";
 } finally {
     $delete = $db->prepare('DELETE FROM sg_rooms WHERE code = ?');
     foreach ($rooms as $room) {

@@ -18,7 +18,7 @@ Voraussetzungen: Node.js 22.12+ (oder 20.19+), PHP 8.3+ mit `PDO`, `pdo_mysql`, 
    npm run dev
    ```
 
-4. `http://127.0.0.1:5173/` öffnen. Für zwei Testpersonen zwei unabhängige Browserprofile oder zwei unterschiedliche Browser verwenden. Fenster desselben Profils teilen sich eine Spieleridentität.
+4. `http://127.0.0.1:5173/` öffnen. Für zwei Testpersonen zwei unabhängige Browserprofile oder zwei unterschiedliche Browser verwenden. Spielfenster desselben Profils teilen sich im Raum einen Platz mit Namen und Punktestand. Jedes Fenster zählt bis zehn Sekunden nach seinem letzten Kontakt. Erst wenn kein Fenster mehr verbunden ist, erscheint der Platz als „Offline“.
 
 Vite leitet lokal die relativen `api/*.php`-Aufrufe an PHP weiter. Node.js und der Vite-Server gehören **nicht** auf das Produktivhosting.
 
@@ -39,7 +39,7 @@ Lokal mit `npm run package:ispconfig` bauen. Das Ergebnis ist `release/songguess
    │   └── api/{session,status,action,clip}.php
    └── private/                   ← nicht per HTTP erreichbar
        ├── config.php
-       ├── Game.php, Catalog.php, GameError.php, Http.php
+       ├── Game.php, PlayerWindows.php, Catalog.php, GameError.php, Http.php
        ├── catalog.demo.json
        └── demo-clips/
    ```

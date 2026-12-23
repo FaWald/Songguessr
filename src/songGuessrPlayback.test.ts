@@ -58,7 +58,7 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', hostId: 'p1',
     rules: { title: 'choice', artist: 'text', year: 'off' },
-    players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, score: 0, clipStatus: 'waiting' }],
+    players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, onlineWindows: 1, score: 0, clipStatus: 'waiting' }],
     round: phase === 'lobby' ? null : {
       id: ROUND, number: 1, startAt, options: {},
       reveal: phase === 'reveal'
@@ -364,7 +364,9 @@ describe('room and session lifecycle', () => {
     const game = makeClient();
     const old = game.client.create('Host');
     await tick();
-    expect(calls.find(call => call.body.action === 'create')?.body).toEqual({ action: 'create', nickname: 'Host' });
+    expect(calls.find(call => call.body.action === 'create')?.body).toEqual({
+      action: 'create', nickname: 'Host', windowId: expect.any(String), windowVersion: 1,
+    });
     await game.client.join('Guest', ' new456 ');
     expect(calls.find(call => call.body.action === 'create')?.init.signal?.aborted).toBe(true);
     creating.resolve(reply(state('lobby', 999)));
