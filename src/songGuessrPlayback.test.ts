@@ -89,6 +89,22 @@ function serve(handler: (call: Call) => Response | Promise<Response> | undefined
   return calls;
 }
 
+function serveSlowRound(startAt: number, returnLatency = 600) {
+  let slow = true;
+  const read = () => reply(serverNow() < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt));
+  const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+  async function delayedRead() {
+    await delay(1_200 - returnLatency);
+    const response = read();
+    await delay(returnLatency);
+    return response;
+  }
+  serve(call => {
+    if (call.url === 'api/status.php' || call.body.action === 'clipLoaded') return slow ? delayedRead() : read();
+  });
+  return () => { slow = false; };
+}
+
 const clients: SongGuessrClient[] = [];
 function makeClient(context = new FakeContext(), observe?: (next: SongGuessrView) => void) {
   let view = initialSongGuessrView(ROOM);
@@ -170,39 +186,39 @@ describe('multiplayer playback', () => {
     expect(context.sources).toEqual([clip]);
   });
 
-  it('joins the loop after the confirmed start even when every room response is slow', async () => {
-    const startAt = EPOCH + 1_500;
-    let quickResponses = false;
-    serve(call => {
-      if (call.url !== 'api/status.php' && call.body.action !== 'clipLoaded') return;
-      const read = (returnLatency: number) => {
-        const sampledAt = serverNow() - returnLatency;
-        const snapshot = sampledAt < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt);
-        return reply({ ...snapshot, serverTime: sampledAt });
-      };
-      return quickResponses ? read(0) : new Promise<Response>(resolve => setTimeout(() => resolve(read(150)), 1_200));
-    });
-
+  it('schedules the clip during countdown when every room response takes 1,200 ms', async () => {
+    // The 800 ms outbound and 400 ms return trips put the estimate 200 ms ahead until faster replies arrive.
+    const speedUp = serveSlowRound(EPOCH + 1_700, 400);
     const game = makeClient();
     game.client.followInvite(ROOM);
     await tick(1_200);
     expect(await game.client.enableAudio()).toBe(true);
-    expect(game.view).toMatchObject({ room: { phase: 'countdown' }, countdownSeconds: null, canGuess: false });
-
-    await tick(1_199);
-    expect(game.context.sources).toHaveLength(0);
-    expect(game.view.canGuess).toBe(false);
-
-    await tick(1);
+    expect(game.view).toMatchObject({ room: { phase: 'countdown' }, countdownSeconds: 1, connectionIssue: false });
     const [clip] = game.context.sources;
     expect(clip.loop).toBe(true);
-    expect(clip.start).toHaveBeenCalledExactlyOnceWith(1.2, 0.75);
-    expect(game.view).toMatchObject({ room: { phase: 'playing' }, canGuess: true, connectionIssue: false });
+    expect(clip.start).toHaveBeenCalledExactlyOnceWith(0.3, 0);
+    await tick(299);
+    expect(game.view.canGuess).toBe(false);
+    await tick(1);
+    expect(game.view).toMatchObject({ room: { phase: 'countdown' }, canGuess: true });
 
-    quickResponses = true;
-    await tick(750);
+    speedUp();
+    await tick(2_000);
+    expect(game.view.room?.serverTime).toBeGreaterThan(EPOCH + 2_400);
+    expect(game.view).toMatchObject({ room: { phase: 'playing' }, canGuess: true, connectionIssue: false });
     expect(game.context.sources).toEqual([clip]);
+    expect(clip.start).toHaveBeenCalledTimes(1);
     expect(clip.stop).not.toHaveBeenCalled();
+  });
+
+  it('joins 8.5 seconds into a round at the current loop offset with only a slow sample', async () => {
+    serveSlowRound(EPOCH - 7_300);
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick(1_200);
+    expect(await game.client.enableAudio()).toBe(true);
+    expect(game.context.sources[0].start).toHaveBeenCalledExactlyOnceWith(0, 0.5);
+    expect(game.view.canGuess).toBe(true);
   });
 
   it('resumes a live rejoin at the current loop offset and relocks on context suspension', async () => {
