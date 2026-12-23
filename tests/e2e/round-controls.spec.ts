@@ -113,11 +113,10 @@ test('keyboard players can edit a mixed tip and see which control has focus', as
   await expectKeyboardFocus(first);
   await page.keyboard.press('Space');
   await expect(first).toBeChecked();
+  await expect(second).toBeDisabled();
   await page.keyboard.press('ArrowRight');
-  await expect(second).toBeChecked();
-  await expectKeyboardFocus(second);
-  await page.keyboard.press('Tab');
-  await expectKeyboardFocus(choices.getByRole('button', { name: 'Songtitel: Auswahl löschen' }));
+  await expect(first).toBeChecked();
+  await expectKeyboardFocus(first);
   await page.keyboard.press('Tab');
   const artist = tip(page).getByRole('textbox', { name: 'Interpret / Band' });
   await expectKeyboardFocus(artist);
@@ -234,8 +233,6 @@ test('a timed round keeps the active field, time and save status inside the visu
   await keyboardViewport(page, 240, 184);
   await page.keyboard.press('Shift+Tab');
   await expectKeyboardFocus(artist);
-  await page.keyboard.press('Shift+Tab');
-  await expectKeyboardFocus(tip(page).getByRole('button', { name: /Auswahl löschen/ }));
   await page.keyboard.press('Shift+Tab');
   await expectKeyboardFocus(tip(page).getByRole('radio', { checked: true }));
 });

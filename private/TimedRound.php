@@ -17,12 +17,13 @@ final class TimedRound
         int $revision,
         string $changeKey,
         string $windowId,
+        bool $choiceOnly,
     ): void {
         if ($answers === null) {
             throw new GameError(422, 'invalid_answers', 'Der Antwortstand ist ungültig.');
         }
         foreach ($answers as $category => $answer) {
-            if (($rules[$category] ?? null) === 'text') {
+            if (!$choiceOnly && ($rules[$category] ?? null) === 'text') {
                 continue;
             }
             if (!isset($round['options'][$category])
@@ -35,13 +36,26 @@ final class TimedRound
             return;
         }
         $round['acceptedChanges'][$playerId][$changeKey] = true;
+        $previous = $round['responses'][$playerId] ?? null;
+        foreach ($rules as $category => $mode) {
+            $confirmed = $previous['answers'][$category] ?? '';
+            if ($mode === 'choice' && $confirmed !== '') {
+                $answers[$category] = $confirmed;
+            }
+        }
+        if ($choiceOnly) {
+            // A choice from any window must not replace text or supersede a queued text edit.
+            $answers += $previous['answers'] ?? [];
+        }
         // The locked room revision orders new hits accepted in the same millisecond.
         $hit = Catalog::correct($round, $rules, $answers)
-            ? ($round['responses'][$playerId]['hit'] ?? [$now, $revision])
+            ? ($previous['hit'] ?? [$now, $revision])
             : null;
-        $round['responses'][$playerId] = [
-            'answers' => $answers, 'hit' => $hit, 'windowId' => $windowId, 'revision' => $revision,
-        ];
+        $response = $choiceOnly && $previous !== null
+            ? $previous : ['windowId' => $windowId, 'revision' => $choiceOnly ? 0 : $revision];
+        $response['answers'] = $answers;
+        $response['hit'] = $hit;
+        $round['responses'][$playerId] = $response;
     }
 
     public static function winner(array $round): ?string

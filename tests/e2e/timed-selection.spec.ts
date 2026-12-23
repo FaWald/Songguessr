@@ -1,20 +1,20 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Locator } from '@playwright/test';
-import type { Answers, RoomResponse, RoomState, Rules } from '../../src/protocol';
-import { currentRound, enterRoom, expect, expectSameTimedResult, readyAndPreload, scores, songForRound, test } from './game-fixture';
+import type { Answers, AnswerSeconds, RoomResponse, RoomState, Rules } from '../../src/protocol';
+import { currentRound, enterRoom, expect, expectSameTimedResult, readyAndPreload, roomURL, scores, songForRound, test } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, firstSound, stopped } from './web-audio';
 
-async function startSelection(lena: PlayerBrowser, ben: PlayerBrowser, rules: Rules) {
+async function startSelection(lena: PlayerBrowser, ben: PlayerBrowser, rules: Rules, answerSeconds: AnswerSeconds = 10) {
   const { code: room } = await enterRoom(lena, ben);
-  await lena.api.action({ action: 'rules', room, rules, answerSeconds: 10 });
-  await expect(lena.page.getByRole('radio', { name: '10 Sekunden' })).toBeChecked();
+  await lena.api.action({ action: 'rules', room, rules, answerSeconds });
+  await expect(lena.page.getByRole('radio', { name: `${answerSeconds} Sekunden` })).toBeChecked();
   const labels = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
   await readyAndPreload(lena, ben, [rules.title, rules.artist, rules.year].map(mode => labels[mode]));
   await expect(lena.page.getByRole('timer', { name: 'Sekunden bis zum Rundenstart' })).toBeVisible();
   const state = await lena.api.status(room);
   const round = currentRound(state);
-  expect(round.answerEndsAt).toBe(round.startAt! + 10_000);
+  expect(round.answerEndsAt).toBe(round.startAt! + answerSeconds * 1_000);
   const song = await songForRound(lena.api, state);
   await firstSound([lena, ben].map(({ page }) => ({ page, clipIndex: 0 })), round.startAt!);
   return { room, song, round };
@@ -34,7 +34,6 @@ async function change(control: Locator, answers: Answers) {
   expect(currentRound(saved.state).myFeedback).toBeUndefined();
   expect(currentRound(saved.state).reveal).toBeNull();
   expect(scores(saved.state)).toEqual({ Lena: 0, Ben: 0 });
-  return response.request();
 }
 
 async function reloadResult({ page, api }: PlayerBrowser, expected: RoomState) {
@@ -46,26 +45,110 @@ async function reloadResult({ page, api }: PlayerBrowser, expected: RoomState) {
   expectSameTimedResult(await api.status(expected.code), expected);
 }
 
+test('a pending choice is locked locally, then both tabs show the choice that reached the server first', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const rules = { title: 'choice', artist: 'text', year: 'choice' } as const;
+  const { room, round } = await startSelection(lena, ben, rules, 30);
+  const { page } = ben;
+  const second = await page.context().newPage();
+  await second.goto(roomURL(site.baseURL, room));
+  await second.getByRole('button', { name: 'Ton aktivieren' }).click();
+
+  const [local, firstOnServer] = round.options.title!;
+  const year = round.options.year![0];
+  const tip = page.getByRole('form', { name: 'Dein Tipp' });
+  const localChoice = tip.getByRole('radio', { name: local.label });
+  const serverChoice = tip.getByRole('radio', { name: firstOnServer.label });
+  const otherTab = second.getByRole('form', { name: 'Dein Tipp' });
+  const status = tip.getByRole('status');
+  const delayed = page.waitForResponse(response => response.url().endsWith('/api/action.php')
+    && response.request().postDataJSON().answers?.title === local.id);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/action.php', async route => {
+    if (route.request().postDataJSON().answers?.title === local.id) await held;
+    await route.continue();
+  });
+
+  try {
+    await localChoice.click();
+    await expect(localChoice).toBeChecked();
+    await expect(serverChoice).toBeDisabled();
+    await expect(status).toContainText('ausstehend');
+    await expect(tip.getByRole('textbox')).toBeEditable();
+    await change(tip.getByRole('radio', { name: year.label }), { year: year.id });
+    await expect(status).toContainText('ausstehend');
+    await expect(tip.getByRole('group', { name: 'Songtitel' })).toContainText('Auswahl noch nicht bestätigt');
+    await expect(tip.getByRole('group', { name: 'Erscheinungsjahr' })).toContainText('Auswahl gesichert');
+    await change(otherTab.getByRole('radio', { name: firstOnServer.label }), { title: firstOnServer.id, year: year.id });
+    await expect(serverChoice).toBeChecked();
+    await expect(localChoice).toBeDisabled();
+    await expect(status).toHaveText('Gesichert');
+  } finally {
+    release();
+  }
+  const saveReply = await delayed;
+  const delayedSave = await saveReply.json() as RoomResponse;
+  expect(currentRound(delayedSave.state).myAnswers).toEqual({ title: firstOnServer.id, year: year.id });
+  await expect(serverChoice).toBeChecked();
+  await second.reload();
+  await expect(otherTab.getByRole('radio', { name: firstOnServer.label })).toBeChecked();
+  await expect(otherTab.getByRole('status')).toHaveText('Gesichert');
+  await second.getByRole('button', { name: 'Ton aktivieren' }).click();
+  await expect(otherTab.getByRole('textbox')).toBeEditable();
+  await expect(otherTab.getByRole('radio', { name: local.label })).toBeDisabled();
+});
+
+test('a first choice stays locked offline and retries with the same edit ID on reconnect', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { room, round } = await startSelection(lena, ben, { title: 'off', artist: 'off', year: 'choice' }, 30);
+  const [choice, other] = round.options.year!;
+  const { page } = ben;
+  const form = page.getByRole('form', { name: 'Dein Tipp' });
+  const status = form.getByRole('status');
+  const select = form.getByRole('radio', { name: choice.label });
+  const nextGuess = () => page.waitForRequest(request => request.url().endsWith('/api/action.php')
+    && request.postDataJSON().action === 'guess');
+  const attempt = nextGuess();
+  const retry = attempt.then(nextGuess);
+  await page.context().setOffline(true);
+  try {
+    await select.click();
+    await expect(select).toBeChecked();
+    await expect(form.getByRole('radio', { name: other.label })).toBeDisabled();
+    await expect(status).toContainText('unterbrochen');
+    await expect(form).toContainText('Noch keine Antwort bestätigt.');
+    expect(await (await attempt).response()).toBeNull();
+  } finally {
+    await page.context().setOffline(false);
+  }
+  const retried = await retry;
+  expect(retried.postDataJSON()).toMatchObject({ answers: { year: choice.id }, changeId: (await attempt).postDataJSON().changeId });
+  await expect(status).toHaveText('Gesichert');
+  await expect(select).toBeChecked();
+  expect(currentRound(await ben.api.status(room)).myAnswers).toEqual({ year: choice.id });
+});
+
 test('two browsers retain one timed award after a replay, concurrent hits and a late deletion', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
-  const { room, round, song } = await startSelection(lena, ben, { title: 'off', artist: 'off', year: 'choice' });
+  const { room, round, song } = await startSelection(lena, ben, { title: 'off', artist: 'text', year: 'choice' });
   const peer = await ben.api.onRaceServer();
   const correct = round.options.year!.find(option => option.label === String(song.releaseYear))!;
-  const answers = { year: correct.id };
-  const original = await change(ben.page.getByRole('radio', { name: correct.label }), answers);
-  await change(ben.page.getByRole('button', { name: 'Auswahl löschen' }), {});
-  const replay = await peer.action(original.postDataJSON());
-  expect(currentRound(replay.state).myAnswers).toEqual({});
-  await expect(ben.page.getByRole('radio', { checked: true })).toHaveCount(0);
+  await Promise.all([lena, ben].map(({ page }) => change(page.getByRole('radio', { name: correct.label }), { year: correct.id })));
+  const answers = { year: correct.id, artist: song.artist };
 
   const hit = { action: 'guess', room, roundId: round.id, answers, changeId: 'new-hit' } as const;
+  const draft = { ...hit, changeId: 'previous-band', answers: { artist: 'Eine andere Band' } };
+  expect((await ben.api.action(draft)).guess).toBe('saved');
   const [host, guest] = await Promise.all([lena.api.action(hit), peer.action(hit)]);
+  const replay = await peer.action(draft);
+  expect(currentRound(replay.state).myAnswers).toEqual(answers);
   expect([host.guess, guest.guess]).toEqual(['saved', 'saved']);
   expect(host.state.revision).not.toBe(guest.state.revision);
   expect(JSON.stringify([replay, host, guest])).not.toMatch(/"(winnerId|hit|myFeedback|changeId|acceptedChanges)":/);
   const hostFirst = host.state.revision < guest.state.revision;
   const winnerId = hostFirst ? host.state.me : guest.state.me;
-  const expected = hostFirst ? { Lena: 1, Ben: 0 } : { Lena: 0, Ben: 1 };
+  const expected = hostFirst ? { Lena: 2, Ben: 0 } : { Lena: 0, Ben: 2 };
 
   // Let the three requests below reach the deadline before either browser's regular polls.
   await Promise.all([lena, ben].map(async ({ page }) => {
@@ -83,7 +166,7 @@ test('two browsers retain one timed award after a replay, concurrent hits and a 
   expect(late.guess).toBe('closed');
   for (const state of [lenaEnd, benEnd, late.state]) {
     expect(state.phase).toBe('reveal');
-    expect(currentRound(state)).toMatchObject({ id: round.id, myAnswers: answers, reveal: { winnerId, points: 1 } });
+    expect(currentRound(state)).toMatchObject({ id: round.id, myAnswers: answers, reveal: { winnerId, points: 2 } });
     expect(currentRound(state).advanceAt).toBe(currentRound(lenaEnd).advanceAt);
     expect(scores(state)).toEqual(expected);
   }
@@ -91,7 +174,7 @@ test('two browsers retain one timed award after a replay, concurrent hits and a 
   await Promise.all([reloadResult(lena, lenaEnd), reloadResult(ben, benEnd)]);
 });
 
-test('rapid edits in a mixed round retain the typed band and never restore cleared choices', async ({ site }) => {
+test('rapid choices in different categories retain the typed band while it remains editable', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { room, round, song } = await startSelection(lena, ben, { title: 'choice', artist: 'text', year: 'choice' });
   const { page, api } = lena;
@@ -99,23 +182,21 @@ test('rapid edits in a mixed round retain the typed band and never restore clear
   const title = round.options.title!.find(option => option.label === song.title)!.id;
   const year = round.options.year!.find(option => option.label === String(song.releaseYear))!.id;
   const saved = async () => currentRound(await api.status(room)).myAnswers;
-  await change(page.getByRole('radio', { name: song.title }), { title });
-  await change(page.getByRole('radio', { name: String(song.releaseYear) }), { title, year });
   await band.fill(song.artist);
-  await expect.poll(saved, { timeout: 2_000 }).toEqual({ title, artist: song.artist, year });
-
-  // Both edits happen in the same browser task, before a save can be acknowledged.
-  const clear = page.getByRole('button', { name: /Auswahl löschen/ });
-  await expect(clear).toHaveCount(2);
-  await clear.evaluateAll(buttons => buttons.forEach(button => (button as HTMLButtonElement).click()));
   await expect.poll(saved, { timeout: 2_000 }).toEqual({ artist: song.artist });
-  await expect(page.getByRole('radio', { checked: true })).toHaveCount(0);
+
+  // Both independent fields are picked in the same browser task, before either save can be acknowledged.
+  const picks = page.getByRole('radio', { name: song.title }).or(page.getByRole('radio', { name: String(song.releaseYear) }));
+  await expect(picks).toHaveCount(2);
+  await picks.evaluateAll(radios => radios.forEach(radio => (radio as HTMLInputElement).click()));
+  await expect.poll(saved, { timeout: 2_000 }).toEqual({ title, artist: song.artist, year });
+  await expect(page.getByRole('radio', { checked: true })).toHaveCount(2);
   await expect(band).toHaveValue(song.artist);
   await band.clear();
-  await expect.poll(saved, { timeout: 2_000 }).toEqual({});
+  await expect.poll(saved, { timeout: 2_000 }).toEqual({ title, year });
 });
 
-test('a timed year choice stays editable through a loop and reveals cleared and wrong answers privately', async ({ site }) => {
+test('a timed year choice stays locked through a loop and reveals unanswered and wrong answers privately', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { room, song, round } = await startSelection(lena, ben, { title: 'off', artist: 'off', year: 'choice' });
   for (const { page } of [lena, ben]) {
@@ -126,18 +207,15 @@ test('a timed year choice stays editable through a loop and reveals cleared and 
   const correct = round.options.year!.find(option => option.label === String(song.releaseYear))!;
   const others = round.options.year!.filter(option => option !== correct);
   expect(others).toHaveLength(3);
-  for (const { id, label } of [...others, correct]) {
-    await change(lena.page.getByRole('radio', { name: new RegExp(`${label}$`) }), { year: id });
-    await expect(lena.page.getByText(/\b(?:richtig|falsch|Treffer|unvollständig)\b/i)).toHaveCount(0);
-  }
-  expect(currentRound(await ben.api.status(room)).myAnswers).toBeNull();
+  expect(currentRound(await lena.api.status(room)).myAnswers).toBeNull();
   await change(ben.page.getByRole('radio', { name: new RegExp(`${others[0].label}$`) }), { year: others[0].id });
-  await change(lena.page.getByRole('button', { name: 'Auswahl löschen' }), {});
+  await expect(ben.page.getByText(/\b(?:richtig|falsch|Treffer|unvollständig)\b/i)).toHaveCount(0);
   await Promise.all([lena, ben].map(({ page }) => afterNaturalLoop(page, 0)));
   await expect(lena.page.getByRole('radio').first()).toBeEnabled();
   await expect(lena.page.getByRole('radio', { checked: true })).toHaveCount(0);
   await expect(ben.page.getByRole('radio', { checked: true })).toHaveValue(others[0].id);
-  expect(currentRound(await lena.api.status(room)).myAnswers).toEqual({});
+  await expect(ben.page.getByRole('radio', { name: correct.label })).toBeDisabled();
+  expect(currentRound(await lena.api.status(room)).myAnswers).toBeNull();
 
   for (const { page } of [lena, ben]) {
     const result = page.getByRole('region', { name: 'Kein Treffer' });
@@ -231,12 +309,13 @@ test('an unanswered selection ends on time in both browsers even when one loses 
 
 test('an interrupted correction stays distinct from the last confirmed answer until the reveal', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
-  const { song, round } = await startSelection(lena, ben, { title: 'off', artist: 'off', year: 'choice' });
+  const { song, round } = await startSelection(lena, ben, { title: 'off', artist: 'text', year: 'choice' });
   const saved = round.options.year!.find(option => option.label === String(song.releaseYear))!;
-  const other = round.options.year!.find(option => option.id !== saved.id)!;
   const form = ben.page.getByRole('form', { name: 'Dein Tipp' });
   const status = form.getByRole('status');
+  const band = form.getByRole('textbox', { name: 'Interpret / Band' });
   await change(form.getByRole('radio', { name: saved.label }), { year: saved.id });
+  await band.fill(song.artist);
   await expect(status).toHaveText('Gesichert');
 
   let release!: () => void;
@@ -245,17 +324,16 @@ test('an interrupted correction stays distinct from the last confirmed answer un
     await held;
     await route.abort('internetdisconnected');
   }, { times: 1 });
-  const correction = form.getByRole('radio', { name: other.label });
   try {
-    await correction.click();
+    await band.fill('Andere Band');
     await expect(status).toContainText('ausstehend', { timeout: 2_000 });
-    await expect(form).toContainText(`Zuletzt bestätigt: ${saved.label}`);
+    await expect(form).toContainText(`Zuletzt bestätigt: ${song.artist} · ${saved.label}`);
   } finally {
     release();
   }
   await expect(status).toContainText('unterbrochen');
-  await expect(correction).toBeChecked();
-  await expect(form).toContainText(`Zuletzt bestätigt: ${saved.label}`);
+  await expect(band).toHaveValue('Andere Band');
+  await expect(form).toContainText(`Zuletzt bestätigt: ${song.artist} · ${saved.label}`);
   await expect(lena.page.getByText(/Zuletzt bestätigt/)).toHaveCount(0);
   await expect(ben.page.getByRole('region', { name: 'Treffer!' })).toContainText('Ben gewinnt die Runde.', { timeout: 12_000 });
 });

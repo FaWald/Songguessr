@@ -249,6 +249,7 @@ try {
     gameTestFailedReplacement($game, $now, $rooms, $lena, $ben);
     gameTestMissingClip($db, $config, $clock, $now, $rooms);
     gameTestCatalogLock($db, $clock, $now, $rooms, $lena, $ben);
+    gameTestFirstTimedChoices($db, $game, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestTimedWindows($game, $now, $rooms, $lena, $ben);
     gameTestNachtbusReveal($game, $now, $rooms, $lena, $ben);
