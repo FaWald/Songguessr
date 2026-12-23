@@ -184,6 +184,7 @@ function gameTestTenSongGame(Game $game, int &$now, array &$rooms, string $lena,
     gameTestCheck($state['phase'] === 'finale' && $state['round'] === null && $state['totalRounds'] === 9
         && $state['previousReveal']['roundNumber'] === 9 && array_column($state['players'], 'score') === [0, 9, 0],
         'The ninth reveal must lead to the finale with the previous result and all points intact.');
+    gameTestRematch($game, $now, $state, $lena, $ben);
 }
 
 function gameTestMissingClip(PDO $db, array $config, Closure $clock, int &$now, array &$rooms): void
@@ -249,6 +250,15 @@ function gameTestMissingClip(PDO $db, array $config, Closure $clock, int &$now, 
         $retry = $game->action($ben, $current + $loaded + ['audioEnabled' => true, 'audioSequence' => 4])['state'];
         gameTestCheck($retry['phase'] === 'countdown' && $retry['round']['id'] === $next['id'],
             'The last song must still start after Ben retries.');
+        $now = $retry['round']['startAt'];
+        $game->action($lena, $current + ['action' => 'guess', 'answers' => ['artist' => $songs[2]['artist']]]);
+        $now += 4_999;
+        gameTestReject(fn() => $game->action($lena, $current + ['action' => 'advance']), 409, 'reveal_too_early');
+        $now += 12_000; // Waiting on the last reveal cannot shorten the finale.
+        $finale = $game->action($lena, $current + ['action' => 'advance'])['state'];
+        gameTestCheck($finale['totalRounds'] === 2 && array_column($finale['players'], 'score') === [1, 1],
+            'The shortened game must preserve the shared win after two different winners.');
+        gameTestRematch($game, $now, $finale, $lena, $ben);
     } finally {
         foreach (glob($directory . '/*.wav') as $file) {
             unlink($file);

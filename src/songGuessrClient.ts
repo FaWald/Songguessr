@@ -234,6 +234,7 @@ export class SongGuessrClient {
   }
 
   rematch(): Promise<void> {
+    if (this.view.advanceSeconds !== 0) return Promise.resolve();
     return this.memberCommand('finale', () => ({ action: 'rematch' }));
   }
 
@@ -636,8 +637,9 @@ export class SongGuessrClient {
     const lobbyDelay = room?.lobbyEndsAt != null
       ? room.lobbyEndsAt - Math.max(room.serverTime, serverNow ?? room.serverTime) : null;
     // Count from the confirmed server time so an optimistic clock estimate cannot unlock the button early.
-    const advanceDelay = room?.round?.advanceAt != null && receivedAt !== undefined
-      ? room.round.advanceAt - room.serverTime - Math.max(0, now - receivedAt) : null;
+    const advanceAt = room?.phase === 'finale' ? room.rematchAt : room?.round?.advanceAt;
+    const advanceDelay = room && advanceAt != null && receivedAt !== undefined
+      ? advanceAt - room.serverTime - Math.max(0, now - receivedAt) : null;
     const remaining = lobbyDelay ?? advanceDelay ?? audioDelay
       ?? (round && serverNow !== null ? Math.max(0, round.startAt - serverNow) : null);
     const seconds = remaining === null ? null : countdownSeconds(remaining);

@@ -18,6 +18,7 @@ final class Game
     private const PRELOAD_WAIT_MS = 15_000;
     private const START_DELAY_MS = 3_500;
     private const REVEAL_MS = 5_000;
+    private const FINALE_MS = 10_000;
     private const EARLY_FINISH_MS = 60_000;
     private const ACTIVITY_MS = 60_000;
     private const EXPIRY_MS = 86_400_000;
@@ -516,6 +517,10 @@ final class Game
             case 'rematch':
                 $this->expectHost($room, $me);
                 $this->expectPhase($room, 'finale');
+                $rematchAt = self::rematchAt($room);
+                if ($rematchAt === null || $now < $rematchAt) {
+                    throw new GameError(409, 'rematch_too_early', 'Das Finale bleibt mindestens zehn Sekunden sichtbar.');
+                }
                 $this->finish($room, 'lobby');
                 $room['previous_reveal_json'] = null;
                 foreach ($players as &$player) {
@@ -586,6 +591,10 @@ final class Game
         $this->query('UPDATE sg_rooms SET pool_json = NULL WHERE code = ?', [$room['code']]);
         $this->clearRound($room, $phase, $phase === 'finale' ? self::shortenedNotice($roundsPlayed) : null);
         $room['round_number'] = $roundsPlayed;
+        if ($phase === 'finale') {
+            // The game ends here, even if the last round ended much earlier.
+            $room['ended_at'] = $this->now();
+        }
     }
 
     private static function shortenedNotice(int $rounds): ?string
@@ -618,7 +627,12 @@ final class Game
 
     private static function advanceAt(array $room): ?int
     {
-        return $room['ended_at'] === null ? null : (int) $room['ended_at'] + self::REVEAL_MS;
+        return $room['phase'] === 'reveal' && $room['ended_at'] !== null ? (int) $room['ended_at'] + self::REVEAL_MS : null;
+    }
+
+    private static function rematchAt(array $room): ?int
+    {
+        return $room['phase'] === 'finale' && $room['ended_at'] !== null ? (int) $room['ended_at'] + self::FINALE_MS : null;
     }
 
     private static function playableSeats(array $room, array $players, int $now): array
@@ -735,6 +749,7 @@ final class Game
             'code' => $room['code'], 'phase' => $room['phase'], 'revision' => (int) $room['revision'],
             'serverTime' => $now, 'me' => $me, 'founderId' => $room['founder_id'], 'hostId' => $room['host_id'],
             'lobbyEndsAt' => $room['lobby_ends_at'] === null ? null : (int) $room['lobby_ends_at'],
+            'rematchAt' => self::rematchAt($room),
             'catalogBlocked' => $room['catalog_error'] !== null,
             ...Catalog::gameRules($rules, (int) $room['answer_seconds']),
             'players' => array_values(array_map(static fn(array $player): array => [

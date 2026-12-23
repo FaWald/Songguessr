@@ -2,8 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
 import {
-  advanceRoomTime, clickAction, currentRound, enterRoom, expect, firstPreload, GameApi, lobbyTimer, readyAndPreload, readyBoth,
-  roomURL, scores, songForClip, songForRound, test, waitForFirstPreload,
+  advanceRoomTime, clickAction, currentRound, enterRoom, expect, firstPreload, GameApi, lobbyTimer, openRematch,
+  readyAndPreload, readyBoth, roomURL, scores, songForClip, songForRound, test, waitForFirstPreload,
 } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, audioTrace, firstSound, stopped, suspendAudio } from './web-audio';
@@ -483,11 +483,13 @@ test('the only guest with working audio can wait or finish an open input round w
   expect(state).toMatchObject({ phase: 'finale', round: null, previousReveal: null, totalRounds: 0 });
   await stopped(ben.page, 0);
   for (const { page, api } of [lena, ben]) {
+    await expect(page.getByRole('heading', { name: 'Kein Sieg' })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
     await expect(page.getByText('0 Pkt.', { exact: true })).toHaveCount(2);
     await expect(tip(page)).toBeHidden();
     expect(scores(await api.status(code))).toEqual({ Lena: 0, Ben: 0 });
   }
+  await openRematch(lena, ben, code);
 });
 
 test('a rejoin resets the wait and a hit just before a voluntary finish still scores', async ({ site }) => {
