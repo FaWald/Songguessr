@@ -209,6 +209,14 @@ export class SongGuessrClient {
     return this.memberCommand('lobby', room => room.catalogBlocked ? { action: 'retryCatalog' } : null);
   }
 
+  startGame(lobby: RoomState): Promise<void> {
+    const { lobbyEndsAt, revision } = lobby;
+    if (lobbyEndsAt === null) return Promise.resolve();
+    return this.memberCommand('lobby', room => room.code === lobby.code && room.me === room.hostId
+      && room.revision === revision && room.lobbyEndsAt === lobbyEndsAt
+      ? { action: 'startGame', lobbyEndsAt, revision, ...this.windowAudio() } : null);
+  }
+
   removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void> {
     return this.memberCommand('lobby', () => ({ action: 'removePlayer', playerId, confirmedOfflineAt }));
   }
