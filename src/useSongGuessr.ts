@@ -15,6 +15,7 @@ export interface SongGuessr extends SongGuessrView {
   retryClip(): Promise<void>;
   replaceClip(): Promise<void>;
   changeAnswer(roundId: string, category: Category, value: string): Promise<void>;
+  entryEdited(): void;
   guess(answers: Answers): Promise<void>;
   advance(): Promise<void>;
   rematch(): Promise<void>;
@@ -68,6 +69,7 @@ export function useSongGuessr(): SongGuessr {
     retryClip: async () => { await client.current?.retryClip(); },
     replaceClip: async () => { await client.current?.replaceClip(); },
     changeAnswer: async (roundId, category, value) => { await client.current?.changeAnswer(roundId, category, value); },
+    entryEdited: () => client.current?.entryEdited(),
     guess: async answers => { await client.current?.guess(answers); },
     advance: async () => { await client.current?.advance(); },
     rematch: async () => { await client.current?.rematch(); },

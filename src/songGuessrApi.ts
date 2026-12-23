@@ -1,11 +1,15 @@
 import type { Answers, AnswerSeconds, RoomResponse, Rules, SessionResponse } from './protocol';
 
+/** Ordered within a windowVersion. clipLoaded.ok describes decoding independently of output. */
+export type WindowAudio = { audioEnabled: boolean; audioSequence: number };
+
 export type MemberAction =
   | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
-  | { action: 'ready'; ready: boolean }
+  | ({ action: 'ready'; ready: boolean; revision: number } & WindowAudio)
+  | ({ action: 'audio' } & WindowAudio)
   | { action: 'removePlayer'; playerId: string }
   | { action: 'start' | 'rematch' }
-  | { action: 'clipLoaded'; roundId: string; ok: boolean }
+  | ({ action: 'clipLoaded'; roundId: string; ok: boolean } & WindowAudio)
   | { action: 'replace' | 'advance'; roundId: string }
   | { action: 'guess'; roundId: string; answers: Answers };
 
@@ -99,8 +103,8 @@ export class SongGuessrApi {
     return this.pendingSession;
   }
 
-  status(room: string, signal: AbortSignal): Promise<Timed<RoomResponse>> {
-    return this.post('api/status.php', { room }, signal, 4_000);
+  status(room: string, audio: WindowAudio, signal: AbortSignal): Promise<Timed<RoomResponse>> {
+    return this.post('api/status.php', { room, ...audio }, signal, 4_000);
   }
 
   action(payload: Action, signal: AbortSignal): Promise<Timed<RoomResponse>> {
