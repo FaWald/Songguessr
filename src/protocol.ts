@@ -49,6 +49,7 @@ export interface Round {
   advanceAt: number | null;
   earlyFinishAt: number | null; // Earliest voluntary finish for this seat in the current round.
   myAnswers: Answers | null;
+  savedInAnotherWindow?: boolean;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;
   reveal: Reveal | null;

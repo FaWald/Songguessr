@@ -199,6 +199,7 @@ try {
     gameTestReplacementRace($db, $game, $now, $rooms, $lena, $ben);
     gameTestMissingClip($db, $config, $clock, $now, $rooms);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
+    gameTestTimedWindows($game, $now, $rooms, $lena, $ben);
     gameTestMixedContinuity($game, $now, $rooms, $lena, $ben);
     gameTestMixedFormats($game, $now, $rooms, $lena, $ben);
     gameTestTimedRetries($game, $now, $rooms, $lena, $ben);

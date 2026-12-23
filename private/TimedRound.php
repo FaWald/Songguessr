@@ -16,6 +16,7 @@ final class TimedRound
         int $now,
         int $revision,
         ?string $changeKey = null,
+        string $windowId = '',
     ): void {
         if ($answers === null) {
             throw new GameError(422, 'invalid_answers', 'Der Antwortstand ist ungültig.');
@@ -40,7 +41,7 @@ final class TimedRound
         $hit = Catalog::correct($round, $rules, $answers)
             ? ($round['responses'][$playerId]['hit'] ?? [$now, $revision])
             : null;
-        $round['responses'][$playerId] = ['answers' => $answers, 'hit' => $hit];
+        $round['responses'][$playerId] = ['answers' => $answers, 'hit' => $hit, 'windowId' => $windowId];
     }
 
     public static function winner(array $round): ?string

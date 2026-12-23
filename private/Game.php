@@ -261,7 +261,7 @@ final class Game
             } elseif ($cleanupDue) {
                 $this->query('UPDATE sg_rooms SET active_at = ? WHERE code = ?', [$now, $code]);
             }
-            $reply = ['state' => $this->state($room, $players, $me)];
+            $reply = ['state' => $this->state($room, $players, $me, $payload['windowId'] ?? '')];
             if ($guess !== null) {
                 $reply['guess'] = $guess;
             }
@@ -398,8 +398,11 @@ final class Game
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
                 if (isset($round['answerEndsAt'])) {
+                    if (!$players[$me]['windows']->currentWindowReady($room['round_id'])) {
+                        throw new GameError(409, 'window_not_ready', 'Zum Mitraten brauchst du in diesem Spielfenster Ton und den aktuellen Clip.');
+                    }
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
-                        self::timedChangeKey($payload));
+                        self::timedChangeKey($payload), $payload['windowId'] ?? '');
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }
@@ -586,7 +589,7 @@ final class Game
         return $reveal;
     }
 
-    private function state(array $room, array $players, string $me): array
+    private function state(array $room, array $players, string $me, ?string $windowId = null): array
     {
         $now = $this->now();
         $rules = self::decode($room['rules_json']);
@@ -614,6 +617,9 @@ final class Game
                 'options' => (object) $options,
                 'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
             ];
+            if ($windowId !== null && ($snapshot['responses'][$me]['windowId'] ?? $windowId) !== $windowId) {
+                $round['savedInAnotherWindow'] = true;
+            }
             if ($room['phase'] === 'preload') {
                 $round['preloadDecisionAt'] = self::preloadDecisionAt($snapshot);
             }
