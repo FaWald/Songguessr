@@ -10,7 +10,7 @@ export interface SongGuessr extends SongGuessrView {
   create(nickname: string): Promise<void>;
   join(nickname: string, code: string): Promise<void>;
   updateRules(rules: Rules, answerSeconds?: AnswerSeconds): Promise<void>;
-  removePlayer(playerId: string): Promise<void>;
+  removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void>;
   start(): Promise<void>;
   retryClip(): Promise<void>;
   replaceClip(): Promise<void>;
@@ -64,7 +64,7 @@ export function useSongGuessr(): SongGuessr {
     create: async nickname => { await client.current?.create(nickname); },
     join: async (nickname, code) => { await client.current?.join(nickname, code); },
     updateRules: async (rules, answerSeconds) => { await client.current?.updateRules(rules, answerSeconds); },
-    removePlayer: async playerId => { await client.current?.removePlayer(playerId); },
+    removePlayer: async (playerId, confirmedOfflineAt) => { await client.current?.removePlayer(playerId, confirmedOfflineAt); },
     start: async () => { await client.current?.start(); },
     retryClip: async () => { await client.current?.retryClip(); },
     replaceClip: async () => { await client.current?.replaceClip(); },

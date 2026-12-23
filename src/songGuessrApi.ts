@@ -7,7 +7,7 @@ export type MemberAction =
   | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
   | ({ action: 'ready'; ready: boolean; revision: number } & WindowAudio)
   | ({ action: 'audio' } & WindowAudio)
-  | { action: 'removePlayer'; playerId: string }
+  | { action: 'removePlayer'; playerId: string; confirmedOfflineAt: number }
   | { action: 'start' | 'rematch' }
   | ({ action: 'clipLoaded'; roundId: string; ok: boolean } & WindowAudio)
   | { action: 'replace' | 'advance'; roundId: string }
