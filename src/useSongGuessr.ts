@@ -18,6 +18,7 @@ export interface SongGuessr extends SongGuessrView {
   entryEdited(): void;
   guess(answers: Answers): Promise<void>;
   advance(): Promise<void>;
+  finishEarly(): Promise<void>;
   rematch(): Promise<void>;
 }
 
@@ -72,6 +73,7 @@ export function useSongGuessr(): SongGuessr {
     entryEdited: () => client.current?.entryEdited(),
     guess: async answers => { await client.current?.guess(answers); },
     advance: async () => { await client.current?.advance(); },
+    finishEarly: async () => { await client.current?.finishEarly(); },
     rematch: async () => { await client.current?.rematch(); },
   }), []);
 

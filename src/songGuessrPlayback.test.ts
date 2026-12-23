@@ -65,6 +65,7 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
     round: phase === 'lobby' || phase === 'finale' ? null : {
       id: ROUND, number: 1, startAt, answerEndsAt: null, myAnswers: null, options: {},
       advanceAt: phase === 'reveal' ? serverNow() + 5_000 : null,
+      earlyFinishAt: null,
       reveal: phase === 'reveal'
         ? { winnerId: 'p1', winnerNickname: 'Ada', points: 2, title: 'Title', artist: 'Artist', releaseYear: 2001 }
         : null,

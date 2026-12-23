@@ -11,6 +11,7 @@ require_once $private . 'Game.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
 require_once __DIR__ . '/lobbyReadiness.php';
 require_once __DIR__ . '/countdown.php';
+require_once __DIR__ . '/earlyFinish.php';
 require_once __DIR__ . '/timedSelection.php';
 require_once __DIR__ . '/timedMixed.php';
 
@@ -183,6 +184,7 @@ try {
     $game = new Game($db, [...$config, 'catalogFile' => $catalogFile], orderSongs: $orderSongs, clock: $clock);
     gameTestLobbyReadiness($game, $now, $rooms);
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
+    gameTestEarlyFinish($db, $game, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestMixedContinuity($game, $now, $rooms, $lena, $ben);
     gameTestMixedFormats($game, $now, $rooms, $lena, $ben);

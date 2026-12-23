@@ -46,6 +46,7 @@ export interface Round {
   canReplaceClip?: boolean;
   answerEndsAt: number | null;
   advanceAt: number | null;
+  earlyFinishAt: number | null; // Earliest voluntary finish for this seat in the current round.
   myAnswers: Answers | null;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;

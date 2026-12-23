@@ -366,6 +366,114 @@ test('Lena can win after Ben drops out one second before the start, then needs h
   await expectVisibleScores(ben.page, 1, 0);
 });
 
+test('the only guest with working audio can wait or finish an open input round while the host stays online', async ({ site }, info) => {
+  info.setTimeout(115_000);
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code, me } = await enterRoom(lena, ben);
+  await preloadInputRound(lena, ben);
+  await expect(artist(lena.page)).toBeEditable({ timeout: 25_000 });
+  await expect(artist(ben.page)).toBeEditable();
+  await suspendAudio(lena.page);
+  await expect(button(lena.page, 'Ton aktivieren')).toBeVisible();
+  const finish = button(ben.page, 'Partie vorzeitig beenden');
+  const status = await ben.page.waitForResponse(async response => response.url().endsWith('/api/status.php')
+    && (await response.json()).state.round?.earlyFinishAt != null, { timeout: 5_000 });
+  const { state: waiting } = await status.json() as RoomResponse;
+  const deadline = currentRound(waiting).earlyFinishAt!;
+  expect(deadline - waiting.serverTime).toBeGreaterThan(55_000);
+  await expect(finish).toBeHidden();
+  await artist(ben.page).fill('Noch offen');
+
+  await expect(finish).toBeEnabled({ timeout: 65_000 });
+  const alone = await ben.api.status(code);
+  expect(alone.serverTime).toBeGreaterThanOrEqual(deadline);
+  expect(alone.hostId).not.toBe(me);
+  expect(alone.players).toMatchObject([
+    { nickname: 'Lena', online: true, audioEnabled: false }, { nickname: 'Ben', online: true, audioEnabled: true },
+  ]);
+  await expect(button(lena.page, 'Partie vorzeitig beenden')).toBeHidden();
+  await finish.click();
+  const wait = button(ben.page, 'Weiter warten');
+  await expect(wait).toBeFocused();
+  await wait.click();
+  await expect(artist(ben.page)).toHaveValue('Noch offen');
+  await expect(button(ben.page, 'Tipp abgeben')).toBeEnabled();
+  expect((await audioTrace(ben.page))[0].stops).toEqual([]);
+  await finish.click();
+  const { state } = await clickAction(ben.page, 'Zum Finale', 'finishEarly');
+  expect(state).toMatchObject({ phase: 'finale', round: null, previousReveal: null, totalRounds: 0 });
+  await stopped(ben.page, 0);
+  for (const { page, api } of [lena, ben]) {
+    await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
+    await expect(page.getByText('0 Pkt.', { exact: true })).toHaveCount(2);
+    await expect(tip(page)).toBeHidden();
+    expect(scores(await api.status(code))).toEqual({ Lena: 0, Ben: 0 });
+  }
+});
+
+test('a rejoin resets the wait and a hit just before a voluntary finish still scores', async ({ site }, info) => {
+  info.setTimeout(190_000); // Two independent one-minute waits on the PHP server clock.
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code: room } = await enterRoom(lena, ben);
+  await preloadInputRound(lena, ben);
+  await expect(artist(ben.page)).toBeEditable({ timeout: 25_000 });
+  const finish = button(lena.page, 'Partie vorzeitig beenden');
+  const hostStatusAt = async (time: number) => {
+    const response = await lena.page.waitForResponse(async response => response.url().endsWith('/api/status.php')
+      && (await response.json()).state.serverTime >= time, { timeout: 60_000 });
+    return (await response.json() as RoomResponse).state;
+  };
+
+  // Even with an earlier status request in flight, loss of audio must reach the room immediately.
+  let hold!: (route: Route) => void;
+  const pending = new Promise<Route>(resolve => { hold = resolve; });
+  await ben.page.route('**/api/status.php', hold, { times: 1 });
+  const poll = await pending;
+  try {
+    await suspendAudio(ben.page);
+    await expect.poll(async () => currentRound(await lena.api.status(room)).earlyFinishAt, { timeout: 2_000 }).not.toBeNull();
+  } finally {
+    await poll.continue();
+  }
+  const first = currentRound(await lena.api.status(room));
+  await ben.page.context().setOffline(true);
+  try {
+    await expect(lena.page.getByRole('listitem').filter({ hasText: 'Ben' })).toContainText('Offline', { timeout: 15_000 });
+    await hostStatusAt(first.earlyFinishAt! - 5_000);
+  } finally {
+    await ben.page.context().setOffline(false);
+  }
+  await button(ben.page, 'Ton aktivieren').click();
+  await expect(artist(ben.page)).toBeEditable();
+  const back = await lena.api.status(room);
+  expect(back.serverTime).toBeLessThan(first.earlyFinishAt!);
+  expect(currentRound(back)).toMatchObject({ id: first.id, earlyFinishAt: null });
+
+  await suspendAudio(ben.page);
+  const next = await hostStatusAt(first.earlyFinishAt!);
+  expect(currentRound(next).earlyFinishAt).toBeGreaterThan(first.earlyFinishAt! + 50_000);
+  await expect(finish).toBeHidden();
+  await expect(finish).toBeEnabled({ timeout: 65_000 });
+  await finish.click();
+  // A correct tip reaches the locked room just ahead of the already confirmed finish.
+  await lena.page.route('**/api/action.php', async route => {
+    await lena.api.action({ action: 'guess', room, roundId: first.id, answers: { artist: 'Neonhafen' } });
+    await route.continue();
+  }, { times: 1 });
+  const [late] = await Promise.all([lena.page.waitForResponse('**/api/action.php'), button(lena.page, 'Zum Finale').click()]);
+  expect(late.status()).toBe(409);
+  await Promise.all([lena, ben].map(({ page }) => expectReveal(page, 'Nachtbus', 'Neonhafen', 2014, 1)));
+  await expect(finish).toBeHidden();
+  await expect(finish).toBeEnabled({ timeout: 8_000 });
+  await finish.click();
+  const { state } = await clickAction(lena.page, 'Zum Finale', 'finishEarly');
+  expect(state.previousReveal).toMatchObject({ roundId: first.id, points: 1, winnerNickname: 'Lena' });
+  for (const { page } of [lena, ben]) {
+    await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Lena' })).toContainText('1 Pkt.');
+  }
+});
+
 test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);
