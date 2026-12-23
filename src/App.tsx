@@ -233,7 +233,7 @@ function Landing({ controller }: { controller: Controller }) {
           <p className="eyebrow">02 / Spielprinzip</p>
           <h2 id="howto-heading">So läuft’s</h2>
           <ol className="howto-list">
-            <li><span>01</span><div><strong>Ton testen</strong><p>Sind mindestens zwei Personen online und alle Anwesenden bereit, startet die Partie nach 15 Sekunden. Der Host kann mit „Jetzt starten“ die Wartezeit überspringen.</p></div></li>
+            <li><span>01</span><div><strong>Ton testen</strong><p>Sind mindestens zwei Personen online und alle Anwesenden bereit, läuft der Starttimer 15 Sekunden. Der Host kann mit „Jetzt starten“ die Wartezeit überspringen.</p></div></li>
             <li><span>02</span><div><strong>Zeitrunde</strong><p>Mit A/B/C/D könnt ihr auch Eingaben bis zum Ablauf ändern. Dann gewinnt, wer am längsten durchgehend richtig liegt.</p></div></li>
             <li><span>03</span><div><strong>Eingaberunde</strong><p>Nur eigene Eingaben? Ihr habt beliebig viele Versuche ohne Zeitlimit. Der erste vollständig richtige Tipp gewinnt sofort.</p></div></li>
           </ol>
