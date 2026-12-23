@@ -10,7 +10,7 @@ export type MemberAction =
   | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
   | { action: 'songSelection'; songSelection: SongSelection }
   | { action: 'retryCatalog' }
-  | ({ action: 'startGame'; lobbyEndsAt: number; revision: number } & WindowAudio)
+  | ({ action: 'startGame'; lobbyEndsAt: number; lobbyTimerRevision: number; revision: number } & WindowAudio)
   | ({ action: 'ready'; ready: boolean; revision: number } & WindowAudio)
   | ({ action: 'audio' } & WindowAudio)
   | { action: 'removePlayer'; playerId: string; confirmedOfflineAt: number }

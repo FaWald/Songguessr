@@ -267,6 +267,7 @@ try {
     gameTestRoomExpiry($game, $config, $now, $rooms, $lena, $ben);
     gameTestLobbyTimer($db, $game, $now, $rooms);
     gameTestLobbyStart($game, $now, $rooms, $lena, $ben);
+    gameTestLobbyStartAfterSeatRemoval($game, $now, $rooms, $lena, $ben);
     gameTestLobbyStartRace($db, $game, $now, $rooms, $lena, $ben);
     gameTestLobbyStartPermissions($game, $now, $rooms, $lena, $ben);
     gameTestLobbyStartReadiness($game, $rooms, $lena, $ben);

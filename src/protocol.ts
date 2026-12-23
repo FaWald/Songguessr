@@ -88,6 +88,7 @@ export interface RoomState {
   songSelectionOptions?: SongSelectionOptions; // Catalog labels are available to the host in the lobby.
   answerSeconds: AnswerSeconds | null; // Text-only rounds have no time limit.
   lobbyEndsAt: number | null; // Server time for the first preload, separate from the round countdown.
+  lobbyTimerRevision?: number | null; // The revision that started this timer stays fixed until it is replaced.
   rematchAt: number | null; // Earliest server time for the host to leave the finale.
   catalogBlocked: boolean;
   players: Player[];
@@ -109,6 +110,8 @@ export interface RoomResponse {
   pendingChangeAccepted?: boolean; // Only on a status check for a particular edit in this window and round.
   guess?: 'saved' | 'wrong' | 'won' | 'closed' | 'superseded';
 }
+
+export type LobbyStartTimer = Pick<RoomState, 'code' | 'lobbyEndsAt' | 'lobbyTimerRevision' | 'revision'>;
 
 export interface SessionResponse {
   csrf: string;

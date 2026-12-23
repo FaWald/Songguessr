@@ -202,8 +202,11 @@ final class Game
                 if ($reportsWindow && $room['lobby_ends_at'] !== null && !$myWindows->currentAudioEnabled()) {
                     self::cancelLobbyTimer($room, "Bei {$players[$me]['nickname']} war der Ton nicht aktiv.");
                 }
-                $room['lobby_ends_at'] = $room['catalog_error'] === null && self::canStart($players, $now)
-                    ? ($room['lobby_ends_at'] ?? $now + self::LOBBY_TIMER_MS) : null;
+                if ($room['catalog_error'] === null && self::canStart($players, $now)) {
+                    self::armLobbyTimer($room, $now);
+                } else {
+                    $room['lobby_ends_at'] = null;
+                }
             }
             if ($room['phase'] === 'preload') {
                 $this->scheduleCountdown($room, $players, $now, $action === 'startCountdown');
@@ -328,6 +331,19 @@ final class Game
         }
     }
 
+    private static function armLobbyTimer(array &$room, int $now): void
+    {
+        if ($room['lobby_ends_at'] !== null) {
+            return;
+        }
+        $room['lobby_ends_at'] = $now + self::LOBBY_TIMER_MS;
+        // A restart in the same millisecond can have the same deadline. Use the revision
+        // creating this timer as its identity, and keep it through unrelated room changes.
+        $rules = self::decode($room['rules_json']);
+        $rules['lobbyTimerRevision'] = (int) $room['revision'] + 1;
+        $room['rules_json'] = self::encode($rules);
+    }
+
     private static function lobbyTimerNotice(array $room, array $players, int $now): string
     {
         if ($room['lobby_ends_at'] !== null) {
@@ -347,7 +363,7 @@ final class Game
         // Losing an unready seat or a silent tab can start the timer between requests.
         if ($room['lobby_ends_at'] === null) {
             if ($room['catalog_error'] === null && self::canStart($players, $now)) {
-                $room['lobby_ends_at'] = $now + self::LOBBY_TIMER_MS;
+                self::armLobbyTimer($room, $now);
             }
             return;
         }
@@ -378,9 +394,22 @@ final class Game
 
     private static function matchesLobbyStart(array $room, array $payload): bool
     {
-        return $room['phase'] === 'lobby' && $room['lobby_ends_at'] !== null
-            && (int) $room['lobby_ends_at'] === ($payload['lobbyEndsAt'] ?? null)
-            && (int) $room['revision'] === ($payload['revision'] ?? null);
+        if ($room['phase'] !== 'lobby' || $room['lobby_ends_at'] === null
+            || (int) $room['lobby_ends_at'] !== ($payload['lobbyEndsAt'] ?? null)) {
+            return false;
+        }
+        $timerRevision = self::lobbyTimerRevision($room);
+        if (array_key_exists('lobbyTimerRevision', $payload)) {
+            return $payload['lobbyTimerRevision'] === $timerRevision;
+        }
+        // Legacy clients send the revision of the lobby they saw, which can't predate this timer.
+        $revision = $payload['revision'] ?? null;
+        return is_int($revision) && $revision >= $timerRevision && $revision <= (int) $room['revision'];
+    }
+
+    private static function lobbyTimerRevision(array $room): int
+    {
+        return self::decode($room['rules_json'])['lobbyTimerRevision'] ?? (int) $room['revision'];
     }
 
     private function requestGameStart(array &$room, array $players, string $me, array $payload, int $now): ?GameError
@@ -932,6 +961,7 @@ final class Game
             'code' => $room['code'], 'phase' => $room['phase'], 'revision' => (int) $room['revision'],
             'serverTime' => $now, 'me' => $me, 'founderId' => $room['founder_id'], 'hostId' => $room['host_id'],
             'lobbyEndsAt' => $room['lobby_ends_at'] === null ? null : (int) $room['lobby_ends_at'],
+            'lobbyTimerRevision' => $room['lobby_ends_at'] === null ? null : self::lobbyTimerRevision($room),
             'rematchAt' => self::rematchAt($room),
             'catalogBlocked' => $room['catalog_error'] !== null,
             ...Catalog::gameRules($rules, (int) $room['answer_seconds']),
@@ -954,7 +984,7 @@ final class Game
     private static function answerRules(array $room): array
     {
         $rules = self::decode($room['rules_json']);
-        unset($rules['songSelection']);
+        unset($rules['songSelection'], $rules['lobbyTimerRevision']);
         return $rules;
     }
 

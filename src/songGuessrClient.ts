@@ -1,4 +1,4 @@
-import type { Answers, AnswerSeconds, Category, ClipStatus, Phase, RoomResponse, RoomState, Rules, SongSelection } from './protocol';
+import type { Answers, AnswerSeconds, Category, ClipStatus, LobbyStartTimer, Phase, RoomResponse, RoomState, Rules, SongSelection } from './protocol';
 import { earlyFinishDecision } from './protocol';
 import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
 import type { Action, MemberAction, Timed, WindowAudio } from './songGuessrApi';
@@ -215,12 +215,13 @@ export class SongGuessrClient {
     return this.memberCommand('lobby', room => room.catalogBlocked ? { action: 'retryCatalog' } : null);
   }
 
-  startGame(lobby: RoomState): Promise<void> {
-    const { lobbyEndsAt, revision } = lobby;
+  startGame(timer: LobbyStartTimer): Promise<void> {
+    const { code, lobbyEndsAt, revision } = timer;
     if (lobbyEndsAt === null) return Promise.resolve();
-    return this.memberCommand('lobby', room => room.code === lobby.code && room.me === room.hostId
-      && room.revision === revision && room.lobbyEndsAt === lobbyEndsAt
-      ? { action: 'startGame', lobbyEndsAt, revision, ...this.windowAudio() } : null);
+    const lobbyTimerRevision = timer.lobbyTimerRevision ?? revision;
+    return this.memberCommand('lobby', room => room.code === code && room.me === room.hostId
+      && room.lobbyEndsAt === lobbyEndsAt && (room.lobbyTimerRevision ?? room.revision) === lobbyTimerRevision
+      ? { action: 'startGame', lobbyEndsAt, lobbyTimerRevision, revision: room.revision, ...this.windowAudio() } : null);
   }
 
   removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void> {
