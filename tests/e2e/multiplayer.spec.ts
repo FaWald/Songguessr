@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from '@playwright/test';
+import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
 import { currentRound, demoClips, expect, roomURL, scores, songForRound, test } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
@@ -106,6 +106,56 @@ async function recordStops(lena: PlayerBrowser, ben: PlayerBrowser, info: TestIn
   });
   return traces.map(trace => trace[0]);
 }
+
+test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
+  await readyBoth(lena, ben);
+  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const song = await songForRound(lena.api, state);
+  const target = await duringCountdown(lena, ben, code);
+
+  // Hold Lena's last countdown response across the start, within the normal request timeout.
+  const held: { route: Route; response: APIResponse }[] = [];
+  let released = false;
+  await lena.page.route('**/api/status.php', async route => {
+    if (released) return route.fallback();
+    const response = await route.fetch();
+    const { state } = await response.json() as RoomResponse;
+    if (target - state.serverTime > 1_500) return route.fulfill({ response });
+    held.push({ route, response });
+  });
+  const interval = async (phase: 'countdown' | 'playing') => {
+    const nextPoll = async () => {
+      const response = await ben.page.waitForResponse(async reply =>
+        reply.url().endsWith('/api/status.php') && (await reply.json()).state.phase === phase, { timeout: 3_000 });
+      return response.request().timing().startTime;
+    };
+    const first = await nextPoll();
+    return (await nextPoll()) - first;
+  };
+  const [countdown] = await Promise.all([
+    interval('countdown'), firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], target),
+  ]);
+  expect(countdown).toBeGreaterThan(500);
+  expect(held).toHaveLength(1);
+  const playing = await interval('playing');
+  expect(playing).toBeGreaterThanOrEqual(300);
+  expect(playing).toBeLessThanOrEqual(500);
+
+  await artist(lena.page).fill(song.artist);
+  expect((await submitTip(lena.page)).guess).toBe('won');
+  await expect(tip(lena.page)).toBeHidden();
+  expect(held).toHaveLength(1);
+  const [{ route, response }] = held;
+  released = true;
+  await route.fulfill({ response });
+  const delivered = await route.request().response();
+  expect(await delivered?.json()).toMatchObject({ state: { phase: 'countdown' } });
+  await stopped(lena.page, 0);
+  await expect(tip(lena.page)).toBeHidden();
+});
 
 test('the host can free an offline seat and an invite still admits a replacement', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
