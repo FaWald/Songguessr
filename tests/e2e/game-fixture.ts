@@ -282,15 +282,15 @@ export async function readyAndPreload(lena: PlayerBrowser, ben: PlayerBrowser, m
 }
 
 export async function openRematch(host: PlayerBrowser, guest: PlayerBrowser, room: string) {
+  const finale = await host.api.status(room);
+  expect(finale.rematchAt).toBeGreaterThan(finale.serverTime);
   const button = (page: Page) => page.getByRole('button', { name: 'Revanche', exact: true });
   const denied = async (api: GameApi, status: number, code: string) => {
-    const response = await api.rawAction({ action: 'rematch', room });
+    const response = await api.rawAction({ action: 'rematch', room, rematchAt: finale.rematchAt! });
     expect(response.status()).toBe(status);
     expect(await response.json()).toMatchObject({ error: { code } });
     await response.dispose();
   };
-  const finale = await host.api.status(room);
-  expect(finale.rematchAt).toBeGreaterThan(finale.serverTime);
   await expect(button(host.page)).toBeDisabled();
   await expect(button(guest.page)).toBeHidden();
   await denied(host.api, 409, 'rematch_too_early');

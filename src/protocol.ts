@@ -8,15 +8,18 @@ export type ClipStatus = 'waiting' | 'ready' | 'error';
 export type Phase = 'lobby' | 'preload' | 'countdown' | 'playing' | 'reveal' | 'finale';
 export type EarlyFinishTarget = 'lobby' | 'finale';
 
-export interface Player {
+export interface Standing {
   id: string;
   nickname: string;
+  score: number;
+}
+
+export interface Player extends Standing {
   consented: boolean;
   audioEnabled: boolean; // All connected windows of this seat.
   ready: boolean;
   online: boolean;
   onlineWindows: number;
-  score: number;
   clipStatus: ClipStatus; // Current clip across all connected windows, independent of audio.
 }
 
@@ -75,6 +78,7 @@ export interface RoomState {
   players: Player[];
   round: Round | null;
   previousReveal: PreviousReveal | null;
+  previousStandings: Standing[] | null;
   totalRounds: number;
   notice: string | null;
 }

@@ -235,7 +235,8 @@ export class SongGuessrClient {
 
   rematch(): Promise<void> {
     if (this.view.advanceSeconds !== 0) return Promise.resolve();
-    return this.memberCommand('finale', () => ({ action: 'rematch' }));
+    return this.memberCommand('finale', room => room.rematchAt === null ? null
+      : { action: 'rematch', rematchAt: room.rematchAt });
   }
 
   retryClip(): Promise<void> {
