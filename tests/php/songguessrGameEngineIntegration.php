@@ -12,6 +12,7 @@ require_once __DIR__ . '/lobbyRuleCases.php';
 require_once __DIR__ . '/lobbyReadiness.php';
 require_once __DIR__ . '/timedSelection.php';
 require_once __DIR__ . '/timedMixed.php';
+require_once __DIR__ . '/timedTransactions.php';
 
 function gameTestDb(): PDO
 {
@@ -75,7 +76,7 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload, int $n
     $results = [];
     $db->beginTransaction();
     try {
-        // Queue both independent workers behind the same database row lock.
+        // Queue the independent workers behind the same database row lock.
         $lock = $db->prepare('SELECT code FROM sg_rooms WHERE code = ? FOR UPDATE');
         $lock->execute([$payload['room']]);
         $lock->closeCursor();
@@ -163,7 +164,10 @@ if (($argv[1] ?? null) === '--action-worker') {
     }
     fwrite(STDOUT, "started\n");
     try {
-        echo json_encode($game->action($argv[2], $payload), JSON_THROW_ON_ERROR);
+        $reply = isset($payload['action'])
+            ? $game->action($argv[2], $payload)
+            : $game->status($argv[2], $payload['room']);
+        echo json_encode($reply, JSON_THROW_ON_ERROR);
     } catch (GameError $error) {
         echo json_encode(['error' => $error->errorCode], JSON_THROW_ON_ERROR);
     }
@@ -184,6 +188,9 @@ try {
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestMixedContinuity($game, $now, $rooms, $lena, $ben);
     gameTestMixedFormats($game, $now, $rooms, $lena, $ben);
+    gameTestTimedRetries($game, $now, $rooms, $lena, $ben);
+    gameTestTimedTies($db, $game, $now, $rooms, $lena, $ben);
+    gameTestTimedAdvance($db, $game, $now, $rooms, $lena, $ben);
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
     // Keep the default title choices in a separate room from the immediate-win race.
@@ -400,6 +407,7 @@ try {
     gameTestCheck($countdown['phase'] === 'countdown' && !$countdown['players'][1]['online'], 'An offline player blocked preload.');
     $now += 26_000;
     $playing = $game->status($ben, $code)['state'];
+    gameTestStaleTip($game, $ben, $tip, $playing); // The last correct tip from the previous game.
     gameTestCheck($playing['hostId'] === $joined['me'] && $playing['phase'] === 'playing', 'Host role did not transfer to the online player.');
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
     gameTestCheck($act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['year' => $year]])['guess'] === 'wrong',
