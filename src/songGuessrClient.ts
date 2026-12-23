@@ -329,7 +329,7 @@ export class SongGuessrClient {
     try {
       const reply = await this.api.action({
         action: 'guess', room: scope.code, roundId, answers, changeId,
-        choiceOnly: choiceCategory ? true : undefined, expectedAnswerRevision, ...this.windowAudio(),
+        ...(choiceCategory ? { choiceOnly: true } : { expectedAnswerRevision }), ...this.windowAudio(),
       }, scope.abort.signal);
       if (this.scope !== scope) return;
       this.accept(scope, reply, sequence);

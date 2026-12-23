@@ -9,6 +9,7 @@ final class Catalog
     public const DEFAULT_ANSWER_SECONDS = 15;
     public const ALL_SONGS = ['mode' => 'all'];
     private const CATEGORIES = ['title', 'artist', 'year'];
+    private const SELECTION_FIELDS = ['genre' => 'genres', 'playlist' => 'playlists'];
     private const MIN_TYPO_LETTERS = 5;
 
     public function __construct(
@@ -55,7 +56,7 @@ final class Catalog
         // Lobby polls only need the labels. Clip eligibility is evaluated when preparing a pool.
         $rows = $this->readRows() ?? [];
         $options = [];
-        foreach (['genres', 'playlists'] as $field) {
+        foreach (self::SELECTION_FIELDS as $field) {
             $labels = [];
             foreach ($rows as $row) {
                 foreach (self::memberships($row, $field) as $label) {
@@ -79,8 +80,8 @@ final class Catalog
             throw $error;
         }
         $mode = $input['mode'] ?? null;
-        if ($mode === 'genre' || $mode === 'playlist') {
-            $field = $mode === 'genre' ? 'genres' : 'playlists';
+        if (is_string($mode) && isset(self::SELECTION_FIELDS[$mode])) {
+            $field = self::SELECTION_FIELDS[$mode];
             $label = $input['label'] ?? null;
             if (!in_array($label, $this->selectionOptions()[$field], true)) {
                 throw $error;
@@ -362,10 +363,10 @@ final class Catalog
 
     private static function matchesSelection(mixed $row, array $selection): bool
     {
-        return match ($selection['mode']) {
+        $mode = $selection['mode'];
+        return match ($mode) {
             'all' => true,
-            'genre' => in_array($selection['label'], self::memberships($row, 'genres'), true),
-            'playlist' => in_array($selection['label'], self::memberships($row, 'playlists'), true),
+            'genre', 'playlist' => in_array($selection['label'], self::memberships($row, self::SELECTION_FIELDS[$mode]), true),
             'playlistMix' => array_intersect($selection['playlists'], self::memberships($row, 'playlists')) !== [],
             default => false,
         };

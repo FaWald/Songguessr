@@ -21,9 +21,10 @@ export type MemberAction =
   | { action: 'replace' | 'advance'; roundId: string }
   | ({
       action: 'guess'; roundId: string; answers: Answers; changeId: string;
-      choiceOnly?: true; // Confirm these choices without replacing any text.
-      expectedAnswerRevision?: number; // Automatic draft retries only; 0 means no prior draft.
-    } & Partial<WindowAudio>);
+    } & Partial<WindowAudio> & (
+      | { choiceOnly: true; expectedAnswerRevision?: never } // Confirm these choices without replacing any text.
+      | { choiceOnly?: never; expectedAnswerRevision?: number } // Automatic draft retry; 0 means no prior draft.
+    ));
 
 export type Action =
   | { action: 'create'; nickname: string }

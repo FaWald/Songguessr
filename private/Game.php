@@ -145,6 +145,14 @@ final class Game
                 return [['state' => $this->state($room, $players, $me), 'guess' => 'closed'], false];
             }
 
+            // Preserve a timer already running when upgrading a room saved without its identity.
+            if ($room['lobby_ends_at'] !== null) {
+                $rules = self::decode($room['rules_json']);
+                if (!isset($rules['lobbyTimerRevision'])) {
+                    $rules['lobbyTimerRevision'] = (int) $room['revision'];
+                    $room['rules_json'] = self::encode($rules);
+                }
+            }
             $this->settleBeforeHeartbeat($room, $players, $now);
             // An obsolete start request can settle a due timer, but cannot report a window to another lobby.
             $reportsWindow = $action !== 'startGame' || self::matchesLobbyStart($room, $payload);
@@ -468,7 +476,7 @@ final class Game
                 if ($settings === $previous) {
                     break;
                 }
-                $room['rules_json'] = self::encode($settings['rules'] + ['songSelection' => self::songSelection($room)]);
+                self::saveLobbyRules($room, $settings['rules'], self::songSelection($room));
                 // Remember the host's previous duration while text-only rules are active.
                 $room['answer_seconds'] = $settings['answerSeconds'] ?? $room['answer_seconds'];
                 $this->lobbySettingsChanged($room, $players, $settings['rules'] === $previous['rules']
@@ -482,7 +490,7 @@ final class Game
                 if ($selection === self::songSelection($room)) {
                     break;
                 }
-                $room['rules_json'] = self::encode(self::answerRules($room) + ['songSelection' => $selection]);
+                self::saveLobbyRules($room, self::answerRules($room), $selection);
                 $this->lobbySettingsChanged($room, $players, 'Die Songauswahl hat sich geändert.');
                 break;
 
@@ -986,6 +994,12 @@ final class Game
         $rules = self::decode($room['rules_json']);
         unset($rules['songSelection'], $rules['lobbyTimerRevision']);
         return $rules;
+    }
+
+    private static function saveLobbyRules(array &$room, array $rules, array $selection): void
+    {
+        // Effective rule changes always cancel the current timer.
+        $room['rules_json'] = self::encode($rules + ['songSelection' => $selection]);
     }
 
     private static function songSelection(array $room): array

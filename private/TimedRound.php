@@ -17,7 +17,7 @@ final class TimedRound
         int $revision,
         string $changeKey,
         string $windowId,
-        ?Catalog $catalog = null,
+        Catalog $catalog,
         bool $choiceOnly = false,
     ): void {
         if ($answers === null) {
