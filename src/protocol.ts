@@ -22,8 +22,8 @@ export interface AnswerOption {
 }
 
 export interface Reveal {
-  winnerId: string;
-  winnerNickname: string;
+  winnerId: string | null;
+  winnerNickname: string | null;
   points: number;
   title: string;
   artist: string;
@@ -40,7 +40,10 @@ export interface Round {
   id: string;
   number: number;
   startAt: number | null;
+  answerEndsAt: number | null;
   advanceAt: number | null;
+  myAnswers: Answers | null;
+  myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;
   reveal: Reveal | null;
 }
@@ -64,7 +67,7 @@ export interface RoomState {
 
 export interface RoomResponse {
   state: RoomState;
-  guess?: 'wrong' | 'won' | 'closed';
+  guess?: 'saved' | 'wrong' | 'won' | 'closed';
 }
 
 export interface SessionResponse {
