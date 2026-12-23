@@ -424,7 +424,7 @@ function People({ room, controller }: { room: RoomState; controller: Controller 
                   <span className={player.clipStatus === 'error' ? 'clip-error' : ''}>{CLIP_STATUS[player.clipStatus]}</span>
                 )}
               </div>
-              {canFreeSeats && !player.online && player.id !== room.me && (
+              {canFreeSeats && !player.online && player.id !== room.me && player.id !== room.founderId && (
                 <button
                   type="button"
                   className="button button--secondary seat-release"

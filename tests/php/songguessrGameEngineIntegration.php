@@ -385,32 +385,80 @@ try {
         && array_column($won['state']['players'], 'score') === [0, 1]
         && $won['state']['serverTime'] - $won['state']['round']['startAt'] === 120_000,
         'Year-only correct guess after two minutes did not award one point.');
-    gameTestReject(fn() => $act($lena, 'advance', ['roundId' => $roundId]), 403, 'host_only');
+    $returned = $game->status($lena, $code)['state'];
+    gameTestCheck($returned['hostId'] === $created['me'] && $returned['revision'] > $won['state']['revision']
+        && $returned['round']['startAt'] === $countdown['round']['startAt']
+        && $returned['round']['reveal'] === $won['state']['round']['reveal']
+        && array_column($returned['players'], 'score') === [0, 1],
+        'Lena must regain the host role immediately without changing the round or Ben’s point.');
+    gameTestReject(fn() => $act($ben, 'advance', ['roundId' => $roundId]), 403, 'host_only');
 
-    $next = $act($ben, 'advance', ['roundId' => $roundId])['state'];
+    $next = $act($lena, 'advance', ['roundId' => $roundId])['state'];
     $readPool = $db->prepare('SELECT pool_json FROM sg_rooms WHERE code = ?');
     $readPool->execute([$code]);
     $reserve = array_slice(json_decode($readPool->fetchColumn(), true, 512, JSON_THROW_ON_ERROR), 0, 1);
     $db->prepare('UPDATE sg_rooms SET pool_json = ? WHERE code = ?')->execute([json_encode($reserve, JSON_THROW_ON_ERROR), $code]);
     $act($ben, 'clipLoaded', ['roundId' => $next['round']['id'], 'ok' => false]);
-    $short = $act($ben, 'replace', ['roundId' => $next['round']['id']])['state'];
+    $short = $act($lena, 'replace', ['roundId' => $next['round']['id']])['state'];
     gameTestCheck($short['phase'] === 'preload' && $short['round']['number'] === 2 && $short['round']['id'] !== $next['round']['id']
         && $short['totalRounds'] === 2 && $short['notice'] !== null && array_column($short['players'], 'score') === [0, 1],
         'A failed clip ended the party instead of using the remaining playable reserve.');
     $shortId = $short['round']['id'];
+    $act($lena, 'clipLoaded', ['roundId' => $shortId, 'ok' => true]);
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $shortId, 'ok' => true])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The remaining clip could not be played.');
     $now = $countdown['round']['startAt'];
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
     $last = $act($ben, 'guess', ['roundId' => $shortId, 'answers' => ['year' => (string) $year]]);
     gameTestCheck($last['guess'] === 'won' && $last['state']['totalRounds'] === 2, 'The last playable clip did not score normally.');
-    $exhausted = $act($ben, 'advance', ['roundId' => $shortId])['state'];
+    $exhausted = $act($lena, 'advance', ['roundId' => $shortId])['state'];
     gameTestCheck($exhausted['phase'] === 'finale' && $exhausted['totalRounds'] === 2 && $exhausted['notice'] === $short['notice']
         && array_column($exhausted['players'], 'score') === [0, 2], 'The shortened party lost scores or did not enter the finale.');
     $anotherTab = $game->status($ben, $code, 'second-tab')['state'];
     gameTestCheck($anotherTab['me'] === $joined['me'] && array_column($anotherTab['players'], 'score') === [0, 2],
         'A new tab in an existing session must see the same seat and earned points.');
     gameTestCheck($game->status($outsider, $other['code'])['state']['revision'] === $other['revision'], 'The other room was mutated.');
+
+    $founder = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena', 'windowId' => 'first'])['state'];
+    $rooms[] = $lobbyCode = $founder['code'];
+    $lobbyAction = static fn(string $identity, string $action, array $data): array =>
+        $game->action($identity, ['action' => $action, 'room' => $lobbyCode] + $data)['state'];
+    $carla = bin2hex(random_bytes(32));
+    $benId = $lobbyAction($ben, 'join', ['nickname' => 'Ben'])['me'];
+    $lobbyAction($carla, 'join', ['nickname' => 'Carla']);
+
+    // Lena's first window goes silent while her second stays connected for over 25 seconds.
+    for ($i = 0; $i < 3; $i++) {
+        $now += 8_500;
+        $game->status($lena, $lobbyCode, 'second');
+        $game->status($ben, $lobbyCode);
+        $active = $game->status($carla, $lobbyCode)['state'];
+    }
+    gameTestCheck($active['hostId'] === $founder['me'] && $active['players'][0]['onlineWindows'] === 1,
+        'One silent window must not cost the founder the host role.');
+    $lastContact = $now;
+    foreach ([8_000, 16_000, 24_999] as $elapsed) {
+        $now = $lastContact + $elapsed;
+        $game->status($ben, $lobbyCode);
+        $before = $game->status($carla, $lobbyCode)['state'];
+        gameTestCheck($before['hostId'] === $founder['me'], "Lena lost the host role after only $elapsed ms.");
+    }
+    $now++;
+    $delegated = $game->status($carla, $lobbyCode)['state'];
+    gameTestCheck($delegated['hostId'] === $benId && !$delegated['players'][0]['online'],
+        'At 25,000 ms the first connected seat, Ben, must take over even when Carla polls first.');
+    gameTestReject(fn() => $lobbyAction($ben, 'removePlayer', ['playerId' => $founder['me']]), 409, 'founder_protected');
+    $decision = $lobbyAction($ben, 'rules', ['rules' => $defaults, 'answerSeconds' => 45]);
+    gameTestCheck(($founder['founderId'] ?? null) === $founder['me'] && ($decision['founderId'] ?? null) === $founder['me']
+        && $decision['hostId'] === $benId, 'Ben must remain acting host while Lena keeps the founder seat.');
+
+    $handback = $lobbyAction($lena, 'rules', ['windowId' => 'first', 'rules' => $alternative]);
+    gameTestReject(fn() => $lobbyAction($ben, 'rules', ['rules' => $defaults, 'answerSeconds' => 30]), 403, 'host_only');
+    foreach ([$handback, $game->status($ben, $lobbyCode)['state'], $game->status($carla, $lobbyCode)['state']] as $state) {
+        gameTestCheck($state['hostId'] === $founder['me'] && $state['revision'] === $handback['revision']
+            && $state['rules'] === $alternative && $state['answerSeconds'] === 45,
+            'Only Lena may change rules on return; Ben’s earlier duration must survive his delayed request.');
+    }
 
     $full = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $fullCode = $full['code'];

@@ -15,7 +15,7 @@ final class Game
     private const START_DELAY_MS = 3_500;
     private const ACTIVITY_MS = 60_000;
     private const EXPIRY_MS = 86_400_000;
-    private const ROOM_COLUMNS = 'code, phase, revision, host_id, rules_json, answer_seconds, round_id, round_number,
+    private const ROOM_COLUMNS = 'code, phase, revision, founder_id, host_id, rules_json, answer_seconds, round_id, round_number,
         round_json, start_at, ended_at, winner_id, award, notice, active_at';
 
     private readonly Catalog $catalog;
@@ -81,15 +81,16 @@ final class Game
             $host['windows']->heartbeat($payload, $now);
             $room = [
                 'code' => self::newCode(), 'phase' => 'lobby', 'revision' => 1,
-                'host_id' => $host['id'], 'rules_json' => self::encode(self::DEFAULT_RULES),
+                'founder_id' => $host['id'], 'host_id' => $host['id'],
+                'rules_json' => self::encode(self::DEFAULT_RULES),
                 'answer_seconds' => Catalog::DEFAULT_ANSWER_SECONDS,
                 'round_id' => null, 'active_at' => $now, 'notice' => null,
             ];
             $reply = $this->transaction(function () use ($room, $host): ?array {
                 try {
                     $this->query(
-                        'INSERT INTO sg_rooms (code, host_id, rules_json, active_at) VALUES (?, ?, ?, ?)',
-                        [$room['code'], $room['host_id'], $room['rules_json'], $room['active_at']]
+                        'INSERT INTO sg_rooms (code, founder_id, host_id, rules_json, active_at) VALUES (?, ?, ?, ?, ?)',
+                        [$room['code'], $room['founder_id'], $room['host_id'], $room['rules_json'], $room['active_at']]
                     );
                 } catch (PDOException $error) {
                     if ((int) ($error->errorInfo[1] ?? 0) === 1062) {
@@ -236,6 +237,9 @@ final class Game
                 $target = $payload['playerId'] ?? null;
                 if (!is_string($target) || !isset($players[$target])) {
                     throw new GameError(404, 'player_not_found', 'Diese Person ist nicht mehr im Raum.');
+                }
+                if ($target === $room['founder_id']) {
+                    throw new GameError(409, 'founder_protected', 'Der Platz des Raumgründers bleibt reserviert.');
                 }
                 if ($target === $me || self::isOnline($players[$target], $now)) {
                     throw new GameError(409, 'player_online', 'Der Platz einer verbundenen Person kann nicht freigegeben werden.');
@@ -413,7 +417,7 @@ final class Game
 
         return [
             'code' => $room['code'], 'phase' => $room['phase'], 'revision' => (int) $room['revision'],
-            'serverTime' => $now, 'me' => $me, 'hostId' => $room['host_id'],
+            'serverTime' => $now, 'me' => $me, 'founderId' => $room['founder_id'], 'hostId' => $room['host_id'],
             ...Catalog::gameRules($rules, (int) $room['answer_seconds']),
             'players' => array_values(array_map(static fn(array $player): array => [
                 'id' => $player['id'], 'nickname' => $player['nickname'], 'ready' => (bool) $player['is_ready'],
@@ -427,6 +431,10 @@ final class Game
 
     private function electHost(array &$room, array $players, int $now): void
     {
+        if (self::isOnline($players[$room['founder_id']], $now)) {
+            $room['host_id'] = $room['founder_id'];
+            return;
+        }
         if ($now - $players[$room['host_id']]['windows']->lastSeenAt() < self::HOST_GRACE_MS) {
             return;
         }
