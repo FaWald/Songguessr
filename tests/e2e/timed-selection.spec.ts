@@ -1,5 +1,6 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Locator } from '@playwright/test';
-import type { Answers, RoomResponse, Rules } from '../../src/protocol';
+import type { Answers, RoomResponse, RoomState, Rules } from '../../src/protocol';
 import { currentRound, expect, roomURL, scores, songForRound, test } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, firstSound, stopped } from './web-audio';
@@ -37,7 +38,64 @@ async function change(control: Locator, answers: Answers) {
   expect(currentRound(saved.state).myFeedback).toBeUndefined();
   expect(currentRound(saved.state).reveal).toBeNull();
   expect(scores(saved.state)).toEqual({ Lena: 0, Ben: 0 });
+  return response.request();
 }
+
+async function reloadResult({ page, api }: PlayerBrowser, expected: RoomState) {
+  const result = currentRound(expected);
+  const winner = result.reveal!.winnerNickname;
+  await page.reload();
+  const panel = page.getByRole('region', { name: winner ? 'Treffer!' : 'Kein Treffer' });
+  await expect(panel).toContainText(winner ? `${winner} gewinnt die Runde.` : '0 Punkte');
+  const actual = await api.status(expected.code);
+  expect(currentRound(actual)).toEqual(result);
+  expect(scores(actual)).toEqual(scores(expected));
+}
+
+test('two browsers retain one timed award after a replay, concurrent hits and a late deletion', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { room, round, song } = await startSelection(lena, ben, { title: 'off', artist: 'off', year: 'choice' });
+  const peer = await ben.api.onRaceServer();
+  const correct = round.options.year!.find(option => option.label === String(song.releaseYear))!;
+  const answers = { year: correct.id };
+  const original = await change(ben.page.getByRole('radio', { name: correct.label }), answers);
+  await change(ben.page.getByRole('button', { name: 'Auswahl löschen' }), {});
+  const replay = await peer.action(original.postDataJSON());
+  expect(currentRound(replay.state).myAnswers).toEqual({});
+  await expect(ben.page.getByRole('radio', { checked: true })).toHaveCount(0);
+
+  const hit = { action: 'guess', room, roundId: round.id, answers, changeId: 'new-hit' } as const;
+  const [host, guest] = await Promise.all([lena.api.action(hit), peer.action(hit)]);
+  expect([host.guess, guest.guess]).toEqual(['saved', 'saved']);
+  expect(host.state.revision).not.toBe(guest.state.revision);
+  expect(JSON.stringify([replay, host, guest])).not.toMatch(/"(winnerId|hit|myFeedback|changeId|acceptedChanges)":/);
+  const hostFirst = host.state.revision < guest.state.revision;
+  const winnerId = hostFirst ? host.state.me : guest.state.me;
+  const expected = hostFirst ? { Lena: 1, Ben: 0 } : { Lena: 0, Ben: 1 };
+
+  // Let the three requests below reach the deadline before either browser's regular polls.
+  await Promise.all([lena, ben].map(async ({ page }) => {
+    await expect(page.getByRole('radio', { checked: true })).toHaveValue(correct.id);
+    await page.route('**/api/status.php', route => route.abort('internetdisconnected'));
+  }));
+  const open = await peer.status(room);
+  expect(open.phase).toBe('playing');
+  expect(scores(open)).toEqual({ Lena: 0, Ben: 0 });
+  await delay(round.answerEndsAt! - open.serverTime + 20);
+  const [lenaEnd, benEnd, late] = await Promise.all([
+    lena.api.status(room), peer.status(room),
+    (hostFirst ? lena.api : peer).action({ ...hit, answers: {}, changeId: 'too-late' }),
+  ]);
+  expect(late.guess).toBe('closed');
+  for (const state of [lenaEnd, benEnd, late.state]) {
+    expect(state.phase).toBe('reveal');
+    expect(currentRound(state)).toMatchObject({ id: round.id, myAnswers: answers, reveal: { winnerId, points: 1 } });
+    expect(currentRound(state).advanceAt).toBe(currentRound(lenaEnd).advanceAt);
+    expect(scores(state)).toEqual(expected);
+  }
+  await Promise.all([lena, ben].map(player => player.page.unroute('**/api/status.php')));
+  await Promise.all([reloadResult(lena, lenaEnd), reloadResult(ben, benEnd)]);
+});
 
 test('rapid edits in a mixed round retain the typed band and never restore cleared choices', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
@@ -103,6 +161,7 @@ test('a timed year choice stays editable through a loop and reveals cleared and 
   await expect(ben.page.getByText('Falsch', { exact: true })).toBeVisible();
   await expect(ben.page.getByText(others[0].label, { exact: true })).toBeVisible();
   await expect(ben.page.getByText('Unvollständig', { exact: true })).toHaveCount(0);
+  await Promise.all([lena, ben].map(async player => reloadResult(player, await player.api.status(room))));
 });
 
 test('two early hits play until the deadline and a stalled poll cannot extend the music or editing', async ({ site }) => {
