@@ -72,6 +72,23 @@ async function pickNachtbus(page: Page) {
   await expect(choice).toBeChecked();
 }
 
+async function changeArtist(page: Page, title: string, band: string) {
+  const [response] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/action.php')
+      && response.request().postDataJSON().answers?.artist === band, { timeout: 2_000 }),
+    artist(page).fill(band),
+  ]);
+  expect(response.ok()).toBe(true);
+  const { guess, state } = await response.json() as RoomResponse;
+  expect(guess).toBe('saved');
+  expect(state.phase).toBe('playing');
+  expect(currentRound(state).myAnswers).toEqual({ title, artist: band });
+  expect(currentRound(state).myFeedback).toBeUndefined();
+  expect(currentRound(state).reveal).toBeNull();
+  expect(scores(state)).toEqual({ Lena: 0, Ben: 0 });
+  await expect(page.getByText(/\b(?:richtig|falsch|Treffer|unvollständig)\b/i)).toHaveCount(0);
+}
+
 const submitTip = (page: Page) => clickAction(page, 'Tipp abgeben', 'guess');
 
 async function expectVisibleScores(page: Page, lena: number, ben: number) {
@@ -86,9 +103,7 @@ async function expectReveal(page: Page, title: string, band: string, releaseYear
   const reveal = page.getByRole('region', { name: 'Treffer!' });
   await expect(reveal).toBeVisible();
   await expect(reveal).toContainText('Lena gewinnt die Runde.');
-  await expect(reveal.getByText(title, { exact: true })).toBeVisible();
-  await expect(reveal.getByText(band, { exact: true })).toBeVisible();
-  await expect(reveal.getByText(String(releaseYear), { exact: true })).toBeVisible();
+  await expect(reveal.getByRole('definition')).toHaveText([title, band, String(releaseYear)]);
   await expect(reveal).toContainText(points === 1 ? '+1 Punkt' : `+${points} Punkte`);
   await expectVisibleScores(page, points, 0);
   await expect(button(page, 'Tipp abgeben')).toBeHidden();
@@ -521,13 +536,52 @@ test('the host can free an offline seat and an invite still admits a replacement
   const joined = await enterRoom(lena, ben);
   const lobby = lena.page.getByRole('region', { name: 'Mitspielende' });
   const seat = lobby.getByRole('listitem').filter({ hasText: 'Ben' });
-  const release = 'Platz freigeben: Ben';
+  const release = button(lena.page, 'Platz freigeben: Ben');
+  const dialog = lena.page.getByRole('dialog', { name: 'Platz von Ben freigeben?' });
+  const confirm = 'Ja, Platz freigeben';
   await expect(seat.getByText('Online', { exact: true })).toBeVisible();
-  await expect(button(lena.page, release)).toHaveCount(0);
+  await expect(release).toHaveCount(0);
 
+  const { state: last } = await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  expect(last.players[1]).toMatchObject({ consented: true, ready: true });
   await ben.page.close();
-  await expect(button(lena.page, release)).toBeVisible({ timeout: 15_000 });
-  const { state: freed } = await clickAction(lena.page, release, 'removePlayer');
+  await expect(release).toBeVisible({ timeout: 15_000 });
+  expect((await lena.api.status(joined.code)).serverTime - last.serverTime).toBeGreaterThanOrEqual(10_000);
+  await release.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Spitzname');
+  const cancel = dialog.getByRole('button', { name: 'Abbrechen' });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(dialog).toBeHidden();
+  await expect(release).toBeFocused();
+  expect((await lena.api.status(joined.code)).players[1]).toMatchObject({ id: joined.me, online: false });
+
+  // Ben returns while the dialog is open. Hold Lena's poll so she confirms the old view.
+  await release.click();
+  await expect(dialog).toBeVisible();
+  let hold!: (route: Route) => void;
+  const nextPoll = new Promise<Route>(resolve => { hold = resolve; });
+  await lena.page.route('**/api/status.php', hold, { times: 1 });
+  const poll = await nextPoll;
+  try {
+    expect((await ben.api.status(joined.code)).me).toBe(joined.me);
+    const [late] = await Promise.all([
+      lena.page.waitForResponse('**/api/action.php'),
+      button(lena.page, confirm).click(),
+    ]);
+    expect(late.status()).toBe(409);
+    expect(await late.json()).toMatchObject({ error: { code: 'player_online' } });
+  } finally {
+    await poll.continue();
+  }
+  await expect(lena.page.getByRole('alert')).toContainText('verbundenen Person');
+  await expect(seat.getByText('Online', { exact: true })).toBeVisible();
+  await expect(release).toHaveCount(0);
+
+  await expect(release).toBeVisible({ timeout: 15_000 });
+  await release.click();
+  const { state: freed } = await clickAction(lena.page, confirm, 'removePlayer');
   expect(freed.players.map(player => player.nickname)).toEqual(['Lena']);
   await expect(seat).toHaveCount(0);
 
@@ -536,10 +590,43 @@ test('the host can free an offline seat and an invite still admits a replacement
   await carla.page.getByRole('textbox', { name: 'Spitzname' }).fill('Carla');
   const { state: refilled } = await clickAction(carla.page, 'Beitreten', 'join');
   expect(refilled.players.map(player => player.nickname)).toEqual(['Lena', 'Carla']);
+  expect(refilled.me).not.toBe(joined.me);
+  expect(refilled.players[1]).toMatchObject({ id: refilled.me, score: 0, consented: false, ready: false });
+  expect(refilled).toMatchObject({ round: null, previousReveal: null });
   await expect(lobby.getByText('Carla', { exact: true })).toBeVisible();
 });
 
-test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers and scores only once',
+for (const [edit, winner] of [['Andere Band', 'Lena'], ['Neon Hafen', 'Ben']] as const) {
+  test(`a mixed round rewards ${winner} after Ben changes the band to “${edit}” at second 7`, async ({ site }) => {
+    const [lena, ben] = await Promise.all([site.player(), site.player()]);
+    const { code } = await enterRoom(lena, ben);
+    await readyBoth(lena, ben);
+    const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+    const title = currentRound(state).options.title!.find(option => option.label === 'Nachtbus')!.id;
+    const start = await duringCountdown(lena, ben, code);
+    await firstSound([lena, ben].map(({ page }) => ({ page, clipIndex: 0 })), start);
+    await Promise.all([pickNachtbus(lena.page), pickNachtbus(ben.page)]);
+    await expect(artist(ben.page)).not.toHaveAttribute('enterkeyhint', 'send');
+
+    for (const [second, page, band] of [
+      [3, ben.page, 'Neonhafen'],
+      [7, ben.page, edit],
+      [9, lena.page, 'Neonhafen'],
+      [12, ben.page, '  NEONHAFEN  '],
+    ] as const) {
+      await expect(tip(page).getByRole('timer')).toHaveText(`Noch ${15 - second} s`);
+      await changeArtist(page, title, band);
+    }
+
+    for (const { page } of [lena, ben]) {
+      const reveal = page.getByRole('region', { name: 'Treffer!' });
+      await expect(reveal).toContainText(`${winner} gewinnt die Runde.`);
+      await expectVisibleScores(page, winner === 'Lena' ? 2 : 0, winner === 'Ben' ? 2 : 0);
+    }
+  });
+}
+
+test('Nachtbus loops through mixed answers and scores only once at the shared deadline',
   async ({ site }, info) => {
     const [lena, ben] = await Promise.all([site.player(), site.player()]);
     expect(lena.api.csrf).not.toBe(ben.api.csrf);
@@ -547,6 +634,7 @@ test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers 
     const start = await test.step('Both browsers receive Nachtbus as the first clip', async () => {
       const lobby = await enterRoom(lena, ben);
       expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
+      expect(lobby.answerSeconds).toBe(15);
       await readyBoth(lena, ben);
       const [hostClip, guestClip, { state }] = await Promise.all([
         lena.page.waitForResponse(/\/api\/clip\.php\?/),
@@ -577,16 +665,14 @@ test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers 
       await expect(titles(page).getByRole('radio')).toHaveCount(4);
       await expect(artist(page)).toBeEditable();
       await expect(year(page)).toHaveCount(0);
+      await expect(button(page, 'Tipp abgeben')).toHaveCount(0);
+      await expect(tip(page).getByRole('timer', { name: 'Verbleibende Antwortzeit' })).toBeVisible();
     }
 
-    await test.step('Ben gets private wrong-tip feedback and keeps his fields through a native loop', async () => {
+    await test.step('Ben keeps both fields through a native loop without a verdict', async () => {
       await pickNachtbus(ben.page);
-      await artist(ben.page).fill('Eine andere Band');
-      const wrong = await submitTip(ben.page);
-      expect(wrong.guess).toBe('wrong');
-      expect(wrong.state.phase).toBe('playing');
-      expect(scores(wrong.state)).toEqual({ Lena: 0, Ben: 0 });
-      await expect(wrongTip(ben.page)).toBeVisible();
+      await changeArtist(ben.page, nachtbus.id, 'Eine andere Band');
+      await expect(tip(ben.page).getByRole('status')).toContainText(/gesichert/i);
       await expect(wrongTip(lena.page)).toBeHidden();
 
       await Promise.all([afterNaturalLoop(lena.page, 0), afterNaturalLoop(ben.page, 0)]);
@@ -595,17 +681,27 @@ test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers 
       await Promise.all([expectVisibleScores(lena.page, 0, 0), expectVisibleScores(ben.page, 0, 0)]);
     });
 
-    await test.step('Lena wins 2:0; a correct late tip and a reload do not replay or rescore', async () => {
+    await test.step('Lena’s complete hit in the second loop leaves the music and scores unchanged', async () => {
       await pickNachtbus(lena.page);
-      await artist(lena.page).fill(' neonhafen ');
-      const { guess, state: solved } = await submitTip(lena.page);
-      expect(guess).toBe('won');
+      await changeArtist(lena.page, nachtbus.id, ' neonhafen ');
+      await Promise.all([lena, ben].map(async ({ page }) => {
+        await afterNaturalLoop(page, 0, 2);
+        await expect(artist(page)).toBeEditable();
+        await expectVisibleScores(page, 0, 0);
+      }));
+    });
+
+    await test.step('Lena wins 2:0 at 15 seconds; a late correction and reload do not replay or rescore', async () => {
+      await expect(lena.page.getByRole('region', { name: 'Treffer!' })).toBeVisible({ timeout: 9_000 });
       await expect(button(lena.page, 'Nächste Runde')).toBeDisabled();
+      const solved = await lena.api.status(room);
+      expect(solved.serverTime).toBeGreaterThanOrEqual(scheduled + 15_000);
       const late = await ben.api.action({
         action: 'guess', room, roundId: round.id, answers: { title: nachtbus.id, artist: 'Neonhafen' },
       });
       expect(late.guess).toBe('closed');
-      expect(late.state.round).toEqual(solved.round);
+      expect(currentRound(late.state).reveal).toEqual(currentRound(solved).reveal);
+      expect(currentRound(late.state).myAnswers).toEqual({ title: nachtbus.id, artist: 'Eine andere Band' });
       expect(scores(late.state)).toEqual({ Lena: 2, Ben: 0 });
 
       const [clips] = await Promise.all([
@@ -614,9 +710,9 @@ test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers 
       ]);
       for (const clip of clips) {
         const elapsed = clip.stops[0].contextTime - clip.start.when;
-        expect(elapsed, 'Nachtbus stops during its second pass').toBeGreaterThan(clip.duration);
-        expect(elapsed, 'Nachtbus stops before another wrap').toBeLessThan(2 * clip.duration);
+        expect(Math.abs(elapsed - 15), 'Nachtbus stops at the shared deadline').toBeLessThan(0.35);
       }
+      await expect(ben.page.getByText('Eine andere Band', { exact: true })).toBeVisible();
       await ben.page.reload();
       await expectReveal(ben.page, 'Nachtbus', 'Neonhafen', start.song.releaseYear, 2);
       await ben.page.waitForResponse(response =>

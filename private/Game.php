@@ -208,9 +208,12 @@ final class Game
                 if (count($online) >= 2 && $waiting === []) {
                     $room['phase'] = 'countdown';
                     $room['start_at'] = $this->now() + self::START_DELAY_MS;
-                    if (!in_array('text', self::decode($room['rules_json']), true)) {
+                    ['answerSeconds' => $seconds] = Catalog::gameRules(
+                        self::decode($room['rules_json']), (int) $room['answer_seconds'],
+                    );
+                    if ($seconds !== null) {
                         $round = self::decode($room['round_json']);
-                        $round['answerEndsAt'] = $room['start_at'] + (int) $room['answer_seconds'] * 1_000;
+                        $round['answerEndsAt'] = $room['start_at'] + $seconds * 1_000;
                         $room['round_json'] = self::encode($round);
                     }
                 }
@@ -297,6 +300,14 @@ final class Game
                 }
                 if ($target === $me || self::isOnline($players[$target], $now)) {
                     throw new GameError(409, 'player_online', 'Der Platz einer verbundenen Person kann nicht freigegeben werden.');
+                }
+                $confirmedOfflineAt = $payload['confirmedOfflineAt'] ?? null;
+                if (!is_int($confirmedOfflineAt) || $confirmedOfflineAt > $now) {
+                    throw new GameError(400, 'confirmation_required', 'Bitte bestätige die Freigabe des Platzes.');
+                }
+                // Even after a second timeout, the latest contact must predate the original prompt by ten seconds.
+                if (self::isOnline($players[$target], $confirmedOfflineAt)) {
+                    throw new GameError(409, 'stale_confirmation', 'Die Person war inzwischen wieder online. Bitte bestätige die Freigabe erneut.');
                 }
                 unset($players[$target]);
                 break;

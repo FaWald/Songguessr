@@ -16,6 +16,12 @@ const RULE_MODES: RuleMode[] = ['off', 'choice', 'text'];
 const RULE_LABELS = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 const TIP_FEEDBACK = { correct: 'Richtig', late: 'Richtig, aber zu spät', wrong: 'Falsch', incomplete: 'Unvollständig' };
+const ANSWER_STATUS = {
+  pending: 'Änderung ausstehend …',
+  saved: 'Gesichert',
+  interrupted: 'Übertragung unterbrochen – Änderung unbestätigt',
+  rejected: 'Änderung abgelehnt',
+};
 const PHASE_LABELS = {
   lobby: 'Lobby',
   preload: 'Vorladen',
@@ -393,6 +399,40 @@ function rankPlayers(players: Player[]) {
 
 const CLIP_STATUS = { waiting: 'Clip lädt', ready: 'Clip geladen', error: 'Clip-Fehler' };
 
+function SeatRelease({ player, serverTime, controller }: { player: Player; serverTime: number; controller: Controller }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const offlineAt = useRef(serverTime);
+  const heading = `release-${player.id}`;
+
+  function ask() {
+    // Keep the snapshot the host saw, even as status polls continue behind the dialog.
+    offlineAt.current = serverTime;
+    dialog.current?.showModal();
+  }
+
+  function confirm() {
+    dialog.current?.close();
+    void controller.removePlayer(player.id, offlineAt.current);
+  }
+
+  return (
+    <>
+      <button type="button" className="button button--secondary seat-release" aria-haspopup="dialog"
+        aria-label={`Platz freigeben: ${player.nickname}`} onClick={ask} disabled={controller.busy}>
+        Platz freigeben
+      </button>
+      <dialog className="panel stage-panel seat-confirmation" ref={dialog} aria-labelledby={heading} aria-describedby={`${heading}-hint`}>
+        <h2 id={heading}>Platz von {player.nickname} freigeben?</h2>
+        <p className="muted" id={`${heading}-hint`}>Auch der Spitzname wird frei. {player.nickname} muss dem Raum erneut beitreten.</p>
+        <div className="phase-actions">
+          <button type="button" className="button button--secondary" onClick={() => dialog.current?.close()}>Abbrechen</button>
+          <button type="button" className="button button--warning" onClick={confirm} disabled={controller.busy}>Ja, Platz freigeben</button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 function People({ room, controller }: { room: RoomState; controller: Controller }) {
   const rows = room.phase === 'lobby'
     ? room.players
@@ -430,15 +470,7 @@ function People({ room, controller }: { room: RoomState; controller: Controller 
                 )}
               </div>
               {canFreeSeats && !player.online && player.id !== room.me && player.id !== room.founderId && (
-                <button
-                  type="button"
-                  className="button button--secondary seat-release"
-                  aria-label={`Platz freigeben: ${player.nickname}`}
-                  onClick={() => void controller.removePlayer(player.id)}
-                  disabled={controller.busy}
-                >
-                  Platz freigeben
-                </button>
+                <SeatRelease player={player} serverTime={room.serverTime} controller={controller} />
               )}
             </div>
             <span className="score"><strong>{player.score}</strong> Pkt.</span>
@@ -599,12 +631,18 @@ function TipDock({ controller, timed }: { controller: Controller; timed: boolean
   }, []);
 
   if (timed) {
+    const status = controller.answerStatus;
     return (
       <div className="tip-dock" ref={dockRef}>
         <strong className="answer-clock" role="timer" aria-label="Verbleibende Antwortzeit">
           Noch {controller.answerSecondsLeft ?? '–'} s
         </strong>
-        <p role="status">{guessing ? 'Wird gespeichert …' : controller.room?.round?.myAnswers ? 'Gesichert' : 'Automatische Abgabe'}</p>
+        <p className="answer-status" role="status">
+          {status === 'pending' && <span className="spinner" aria-hidden="true" />}
+          {status === 'saved' && <Icon name="check" size={18} />}
+          {(status === 'interrupted' || status === 'rejected') && <Icon name="alert" size={18} />}
+          {status ? ANSWER_STATUS[status] : 'Automatische Abgabe'}
+        </p>
       </div>
     );
   }
@@ -622,6 +660,16 @@ function TipDock({ controller, timed }: { controller: Controller; timed: boolean
   );
 }
 
+function LastConfirmedAnswers({ room, categories }: { room: RoomState; categories: Category[] }) {
+  const saved = room.round?.myAnswers;
+  if (!saved) return <p className="personal-tip">Noch keine Antwort bestätigt.</p>;
+  const labels = categories.map(category => {
+    const value = saved[category];
+    return room.round?.options[category]?.find(option => option.id === value)?.label ?? (value || '–');
+  });
+  return <p className="personal-tip">Zuletzt bestätigt: <strong>{labels.join(' · ')}</strong></p>;
+}
+
 function RoundDeck({ room, controller }: { room: RoomState; controller: Controller }) {
   const [draft, setDraft] = useState<Answers>({});
   const timed = room.round?.answerEndsAt != null;
@@ -634,15 +682,12 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
 
   function change(category: Category, value: string) {
     if (!open) return;
-    if (!timed) {
+    if (timed && room.round) {
+      void controller.changeAnswer(room.round.id, category, value);
+    } else {
       if ((draft[category] ?? '') !== value) controller.entryEdited();
       setDraft(previous => ({ ...previous, [category]: value }));
-      return;
     }
-    const next = { ...answers };
-    if (value) next[category] = value;
-    else delete next[category];
-    void controller.guess(next);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -708,7 +753,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                enterKeyHint="send"
+                enterKeyHint={timed ? 'done' : 'send'}
                 disabled={!open}
                 value={answers[category] ?? ''}
                 onChange={(event) => {
@@ -720,6 +765,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
             </div>
           ))}
         </div>
+        {controller.pendingAnswers && <LastConfirmedAnswers room={room} categories={categories} />}
         <TipDock controller={controller} timed={timed} />
       </form>
     </div>
@@ -735,8 +781,10 @@ function PersonalTip({ room }: { room: RoomState }) {
       <p>Dein Tipp: <strong><Icon name={hit ? 'check' : 'alert'} size={17} /> {TIP_FEEDBACK[round.myFeedback]}</strong></p>
       {CATEGORIES.filter(category => room.rules[category] !== 'off').map(category => {
         const answer = round.myAnswers?.[category];
-        const selected = round.options[category]?.find(option => option.id === answer);
-        return <p key={category}>{CATEGORY_LABELS[category]}: <strong>{selected?.label ?? 'Keine Auswahl'}</strong></p>;
+        const label = room.rules[category] === 'text'
+          ? answer?.trim() || 'Keine Eingabe'
+          : round.options[category]?.find(option => option.id === answer)?.label ?? 'Keine Auswahl';
+        return <p key={category}>{CATEGORY_LABELS[category]}: <strong>{label}</strong></p>;
       })}
     </div>
   );
