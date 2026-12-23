@@ -281,6 +281,36 @@ export async function readyAndPreload(lena: PlayerBrowser, ben: PlayerBrowser, m
   return firstPreload(room, [lena.api, ben.api, ...otherWindows]);
 }
 
+export async function openRematch(host: PlayerBrowser, guest: PlayerBrowser, room: string) {
+  const button = (page: Page) => page.getByRole('button', { name: 'Revanche', exact: true });
+  const denied = async (api: GameApi, status: number, code: string) => {
+    const response = await api.rawAction({ action: 'rematch', room });
+    expect(response.status()).toBe(status);
+    expect(await response.json()).toMatchObject({ error: { code } });
+    await response.dispose();
+  };
+  const finale = await host.api.status(room);
+  expect(finale.rematchAt).toBeGreaterThan(finale.serverTime);
+  await expect(button(host.page)).toBeDisabled();
+  await expect(button(guest.page)).toBeHidden();
+  await denied(host.api, 409, 'rematch_too_early');
+
+  await advanceRoomTime(room, 4_000, [host.api, guest.api]);
+  await host.page.reload();
+  await expect(host.page.getByRole('timer')).toHaveText(/Revanche in [1-6] s möglich/);
+  await expect(button(host.page)).toBeDisabled();
+  await advanceRoomTime(room, 6_000, [host.api, guest.api]);
+  await expect(button(host.page)).toBeEnabled();
+  await expect(button(guest.page)).toBeHidden();
+  await denied(guest.api, 403, 'host_only');
+  const waiting = await guest.api.status(room);
+  expect(waiting).toMatchObject({ phase: 'finale', rematchAt: finale.rematchAt, round: null });
+  expect(scores(waiting)).toEqual(scores(finale));
+  const { state } = await clickAction(host.page, 'Revanche', 'rematch');
+  expect(state).toMatchObject({ code: room, phase: 'lobby', rematchAt: null });
+  return state;
+}
+
 interface Site {
   baseURL: string;
   player(): Promise<PlayerBrowser>;

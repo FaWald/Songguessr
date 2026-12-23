@@ -1,6 +1,8 @@
 import type { APIResponse } from '@playwright/test';
 import type { RoomState } from '../../src/protocol';
-import { currentRound, expect, firstPreload, lobbyTimer, roomURL, scores, songForRound, test } from './game-fixture';
+import {
+  advanceRoomTime, currentRound, expect, firstPreload, lobbyTimer, openRematch, roomURL, scores, songForRound, test,
+} from './game-fixture';
 import type { GameApi } from './game-fixture';
 
 async function enterPlaying(lena: GameApi, ben: GameApi, preload: RoomState) {
@@ -19,13 +21,12 @@ async function enterPlaying(lena: GameApi, ben: GameApi, preload: RoomState) {
   return { roundId, year: String(song.releaseYear), clipFile: song.clipFile };
 }
 
-async function advanceAfterReveal(host: GameApi, reveal: RoomState) {
+async function advanceAfterReveal(host: GameApi, guest: GameApi, reveal: RoomState) {
   const { code: room } = reveal;
   const { id: roundId, advanceAt } = currentRound(reveal);
   if (advanceAt === null) throw new Error('Missing reveal deadline');
-  await expect.poll(async () => (await host.status(room)).serverTime, {
-    intervals: [1_000], timeout: 8_000,
-  }).toBeGreaterThanOrEqual(advanceAt);
+  await advanceRoomTime(room, 5_000, [host, guest]);
+  expect((await host.status(room)).serverTime).toBeGreaterThanOrEqual(advanceAt);
   return host.action({ action: 'advance', room, roundId });
 }
 
@@ -41,7 +42,7 @@ async function expectNotMember(request: Promise<APIResponse>) {
 
 test('Concurrent correct tips award one winner; stale and cross-room tips do not mutate play; rematch resets scores',
   async ({ site }, info) => {
-    // 15 s lobby + 10 × (3.5 s countdown + 5 s reveal) + 10 s finale, plus 70 s for loads, polls and actions.
+    // The ten countdowns and the original windows' timeout still run in real time.
     info.setTimeout(180_000);
     const [lena, ben, cora] = await Promise.all([site.player(), site.player(), site.player()]);
     const { state: created } = await lena.api.action({ action: 'create', nickname: 'Lena' });
@@ -116,7 +117,7 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
       }));
     });
 
-    const next = await advanceAfterReveal(lena.api, firstReveal);
+    const next = await advanceAfterReveal(lena.api, ben.api, firstReveal);
     let active = await enterPlaying(lena.api, ben.api, next.state);
     await test.step('An old round ID cannot score even with a correct answer for the new round', async () => {
       expect(active.roundId).not.toBe(first.roundId);
@@ -129,33 +130,37 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
       }
     });
 
-    await test.step('Reach the real finale, then open a rematch for the same two players', async () => {
+    await test.step('Share first place after ten songs, then open a rematch for the same two players', async () => {
       const played = new Set([first.clipFile]);
+      const [oddWinner, evenWinner] = scoreboard.Lena === 1 ? [lena, ben] : [ben, lena];
       for (let number = 2; number <= initial.totalRounds; number++) {
         expect(played.has(active.clipFile)).toBe(false);
         played.add(active.clipFile);
-        const reply = await lena.api.action({
+        const winner = number % 2 === 0 ? evenWinner : oddWinner;
+        const reply = await winner.api.action({
           action: 'guess', room, roundId: active.roundId, answers: { year: active.year },
         });
         expect(reply.guess).toBe('won');
-        const { state } = await advanceAfterReveal(lena.api, reply.state);
+        const { state } = await advanceAfterReveal(lena.api, ben.api, reply.state);
         if (number === initial.totalRounds) {
           expect(state.phase).toBe('finale');
           expect(state.round).toBeNull();
-          expect(scores(state)).toEqual({ Lena: scoreboard.Lena + initial.totalRounds - 1, Ben: scoreboard.Ben });
+          expect(scores(state)).toEqual({ Lena: 5, Ben: 5 });
         } else {
           active = await enterPlaying(lena.api, ben.api, state);
         }
       }
-      expect(played.size).toBe(initial.totalRounds);
+      expect(played.size).toBe(10);
 
       const invite = roomURL(site.baseURL, room);
       await Promise.all([lena, ben].map(async ({ page }) => {
         await page.goto(invite);
+        await expect(page.getByRole('heading', { name: 'Geteilter Sieg' })).toBeVisible();
+        await expect(page.getByText('Lena und Ben gewinnen die Partie.')).toBeVisible();
         await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
+        await expect(page.getByRole('listitem')).toHaveText([/Platz 1\s*Lena.*5 Pkt\./, /Platz 1\s*Ben.*5 Pkt\./]);
       }));
-      await expect(ben.page.getByRole('button', { name: 'Revanche', exact: true })).toBeHidden();
-      await lena.page.getByRole('button', { name: 'Revanche', exact: true }).click();
+      await openRematch(lena, ben, room);
       for (const [player, identity] of [[lena, created.me], [ben, joined.me]] as const) {
         await expect(player.page.getByRole('button', { name: 'Ton testen & bereit', exact: true })).toBeVisible();
         const lobby = await player.api.status(room);

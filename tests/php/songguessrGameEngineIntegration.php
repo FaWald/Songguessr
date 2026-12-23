@@ -52,6 +52,28 @@ function gameTestReject(callable $call, int $status, ?string $code = null): void
     throw new RuntimeException('Expected an action to be rejected.');
 }
 
+function gameTestRematch(Game $game, int &$now, array $finale, string $host, string $guest): array
+{
+    $code = $finale['code'];
+    $rematch = ['action' => 'rematch', 'room' => $code];
+    $now += 9_999;
+    gameTestReject(fn() => $game->action($host, $rematch), 409, 'rematch_too_early');
+    $guestView = $game->status($guest, $code)['state'];
+    $now++;
+    gameTestReject(fn() => $game->action($guest, $rematch), 403, 'host_only');
+    $waiting = $game->status($host, $code)['state'];
+    foreach ([$finale, $guestView, $waiting] as $state) {
+        gameTestCheck($state['phase'] === 'finale' && $state['round'] === null && $state['rematchAt'] === $now
+            && $state['revision'] === $finale['revision'] && $state['previousReveal'] === $finale['previousReveal']
+            && array_column($state['players'], 'score') === array_column($finale['players'], 'score'),
+            'The shared finale must keep its scores and ten-second deadline until the host opens the rematch.');
+    }
+    $lobby = $game->action($host, $rematch)['state'];
+    gameTestCheck($lobby['phase'] === 'lobby' && $lobby['rematchAt'] === null,
+        'At exactly ten seconds the host may open the rematch lobby.');
+    return $lobby;
+}
+
 function gameTestSnapshot(PDO $db, string $code): array
 {
     $query = $db->prepare('SELECT round_json FROM sg_rooms WHERE code = ?');
@@ -426,7 +448,7 @@ try {
     }
     gameTestCheck($preload['phase'] === 'finale' && $preload['round'] === null
         && $preload['totalRounds'] === 10 && $preload['notice'] === null, 'Tenth reveal did not lead to the normal finale.');
-    $rematch = $act($lena, 'rematch')['state'];
+    $rematch = gameTestRematch($game, $now, $preload, $lena, $ben);
     gameTestCheck($rematch['code'] === $code && $rematch['phase'] === 'lobby' && $rematch['lobbyEndsAt'] === null
         && $rematch['revision'] > $preload['revision']
         && array_column($rematch['players'], 'score') === [0, 0] && array_column($rematch['players'], 'ready') === [false, false],

@@ -937,13 +937,14 @@ function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomS
 function Finale({ room, controller }: { room: RoomState; controller: Controller }) {
   const ranked = rankPlayers(room.players);
   const winners = ranked.filter(({ player, rank }) => rank === 1 && player.score > 0).map(({ player }) => player.nickname);
+  const isHost = room.me === room.hostId;
   return (
     <section className="panel stage-panel result-panel" aria-labelledby="finale-heading">
       <div className="result-top">
-        <span className="phase-icon"><Icon name="trophy" size={29} /></span>
+        <span className="phase-icon"><Icon name={winners.length ? 'trophy' : 'note'} size={29} /></span>
         <div>
           <p className="eyebrow">Finale</p>
-          <h1 id="finale-heading">{winners.length > 1 ? 'Geteilter Sieg' : winners.length === 1 ? 'Sieg!' : 'Partie beendet'}</h1>
+          <h1 id="finale-heading">{winners.length > 1 ? 'Geteilter Sieg' : winners.length === 1 ? 'Sieg!' : 'Kein Sieg'}</h1>
           {winners.length > 0 && (
             <p className="winner-line"><strong>{new Intl.ListFormat('de').format(winners)}</strong> {winners.length === 1 ? 'gewinnt' : 'gewinnen'} die Partie.</p>
           )}
@@ -960,11 +961,15 @@ function Finale({ room, controller }: { room: RoomState; controller: Controller 
         ))}
       </ol>
       <div className="result-actions">
-        {room.me === room.hostId ? (
-          <button className="button button--primary" type="button" onClick={() => void controller.rematch()} disabled={controller.busy}>
+        {isHost && (
+          <button className="button button--primary" type="button" onClick={() => void controller.rematch()}
+            disabled={controller.busy || controller.advanceSeconds !== 0}>
             <Icon name="repeat" size={18} /> Revanche
           </button>
-        ) : <p className="help">Der Host kann eine Revanche im selben Raum starten.</p>}
+        )}
+        {(controller.advanceSeconds ?? 0) > 0 ? (
+          <p className="help" role="timer">Revanche in {controller.advanceSeconds} s möglich.</p>
+        ) : !isHost && <p className="help">Der Host kann eine Revanche im selben Raum starten.</p>}
       </div>
     </section>
   );

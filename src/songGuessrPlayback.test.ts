@@ -58,6 +58,7 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', founderId: 'p1', hostId: 'p1',
     rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null, lobbyEndsAt: null,
+    rematchAt: phase === 'finale' ? serverNow() + 10_000 : null,
     players: [{
       id: 'p1', nickname: 'Ada', consented: false, audioEnabled: false, ready: false,
       online: true, onlineWindows: 1, score: 0, clipStatus: 'waiting',
@@ -1034,6 +1035,27 @@ describe('guesses when local audio starts 200 ms early', () => {
 });
 
 describe('room and session lifecycle', () => {
+  it('resumes the shared finale timer on reload and waits for a manual rematch', async () => {
+    const finale = state('finale', 8);
+    const calls = serve(({ url, body }) => {
+      if (url === 'api/status.php') return reply({ ...finale, serverTime: serverNow() });
+      if (body.action === 'rematch') return reply(state('lobby', 9));
+    });
+    await tick(4_000);
+    const host = makeClient();
+    host.client.followInvite(ROOM);
+    await tick();
+    expect(host.view.advanceSeconds).toBe(6);
+    await tick(5_999);
+    expect(host.view.advanceSeconds).toBe(1);
+    await host.client.rematch();
+    await tick(1);
+    expect(host.view).toMatchObject({ room: { phase: 'finale' }, advanceSeconds: 0 });
+    expect(calls.some(call => call.body.action === 'rematch')).toBe(false);
+    await host.client.rematch();
+    expect(host.view).toMatchObject({ room: { phase: 'lobby' }, advanceSeconds: null });
+  });
+
   it.each(['lobby', 'preload', 'countdown', 'playing', 'reveal', 'finale'] as const)(
     'measures the interval between status request starts during %s', async phase => {
       const starts: number[] = [];

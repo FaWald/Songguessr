@@ -70,6 +70,7 @@ export interface RoomState {
   rules: Rules;
   answerSeconds: AnswerSeconds | null; // Text-only rounds have no time limit.
   lobbyEndsAt: number | null; // Server time for the first preload, separate from the round countdown.
+  rematchAt: number | null; // Earliest server time for the host to leave the finale.
   catalogBlocked: boolean;
   players: Player[];
   round: Round | null;

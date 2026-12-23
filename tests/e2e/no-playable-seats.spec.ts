@@ -1,5 +1,5 @@
 import {
-  advanceRoomTime, clickAction, currentRound, enterRoom, expect, lobbyTimer, readyAndPreload, roomURL, test,
+  advanceRoomTime, clickAction, currentRound, enterRoom, expect, lobbyTimer, openRematch, readyAndPreload, roomURL, test,
 } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { suspendAudio } from './web-audio';
@@ -82,10 +82,13 @@ for (const points of [0, 2]) {
     const { state } = await clickAction(lena.page, 'Zum Finale', 'finishEarly');
     expect(state).toMatchObject({ phase: 'finale', totalRounds: 1, round: null, previousReveal: { roundId: first.id, points } });
     for (const { page } of players) {
+      await expect(page.getByRole('heading', { name: points ? 'Sieg!' : 'Kein Sieg', exact: true })).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
+      await expect(page.getByRole('listitem').filter({ hasText: 'Platz 1' })).toHaveCount(points ? 1 : 2);
       await expect(page.getByRole('listitem').filter({ hasText: 'Lena' })).toContainText('0 Pkt.');
       await expect(page.getByRole('listitem').filter({ hasText: 'Ben' })).toContainText(`${points} Pkt.`);
     }
+    await openRematch(lena, ben, code);
   });
 }
 

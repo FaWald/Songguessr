@@ -2,7 +2,8 @@ import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import {
-  advanceRoomTime, clickAction, currentRound, demoClips, enterRoom, expect, readyAndPreload, roomURL, scores, songForRound, test,
+  advanceRoomTime, clickAction, currentRound, demoClips, enterRoom, expect, openRematch, readyAndPreload,
+  roomURL, scores, songForRound, test,
 } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { audioTrace } from './web-audio';
@@ -118,6 +119,7 @@ for (const failureRound of [1, 9]) {
       const reveal = await ben.api.action({ action: 'guess', room, roundId, answers: { artist: song.artist } });
       expect(reveal.guess).toBe('won');
       expect(scores(reveal.state)).toEqual({ Lena: 0, Ben: number });
+      if (number === 9) await expect(lena.page.getByRole('button', { name: 'Zum Finale' })).toBeDisabled();
       await advanceRoomTime(room, 5_000, windows);
       if (number + 1 === failureRound) await failNextClip();
       state = (await clickAction(lena.page, number === 9 ? 'Zum Finale' : 'Nächste Runde', 'advance')).state;
@@ -125,9 +127,12 @@ for (const failureRound of [1, 9]) {
     expect(used.size).toBe(10);
     expect(state).toMatchObject({ phase: 'finale', totalRounds: 9, round: null, previousReveal: { roundNumber: 9 } });
     for (const { page } of players) {
+      await expect(page.getByRole('heading', { name: 'Sieg!', exact: true })).toBeVisible();
+      await expect(page.getByText('Ben gewinnt die Partie.')).toBeVisible();
       await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
-      await expect(page.getByRole('listitem').filter({ hasText: 'Ben' })).toContainText('9 Pkt.');
+      await expect(page.getByRole('listitem')).toHaveText([/Platz 1\s*Ben.*9 Pkt\./, /Platz 2\s*Lena.*0 Pkt\./]);
       await expect(page.getByText(/spielbare Tonclips.*9 Runden/)).toBeVisible();
     }
+    await openRematch(lena, ben, room);
   });
 }

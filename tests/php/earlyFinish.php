@@ -87,6 +87,7 @@ function gameTestBlockedAfterReveal(Game $game, int &$now, array &$rooms, string
                 && array_column($state['players'], 'score') === [0, $points],
                 "Discarding a failed replacement must preserve the first round and the 0:$points score for both players.");
         }
+        gameTestRematch($game, $now, $finale, $lena, $ben);
     }
 }
 
@@ -155,6 +156,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     gameTestCheck($late['guess'] === 'closed' && $late['state']['phase'] === 'finale'
         && $late['state']['revision'] === $finale['revision'] && array_column($late['state']['players'], 'score') === [0, 0],
         'Both players must see the same finale, unchanged by a double click or late hit.');
+    gameTestRematch($game, $now, $finale, $lena, $ben);
 
     ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
