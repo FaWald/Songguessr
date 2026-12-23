@@ -206,6 +206,11 @@ export class SongGuessrClient {
     return this.memberCommand('lobby', () => ({ action: 'start' }));
   }
 
+  startCountdown(): Promise<void> {
+    return this.memberCommand('preload', room => room.round
+      ? { action: 'startCountdown', roundId: room.round.id, ...this.windowAudio() } : null);
+  }
+
   replaceClip(): Promise<void> {
     return this.memberCommand('preload', room => room.round ? { action: 'replace', roundId: room.round.id } : null);
   }

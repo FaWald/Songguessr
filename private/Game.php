@@ -14,6 +14,7 @@ final class Game
     private const TOTAL_ROUNDS = 10;
     private const MAX_PLAYERS = 6;
     private const HOST_GRACE_MS = 25_000;
+    private const PRELOAD_WAIT_MS = 15_000;
     private const START_DELAY_MS = 3_500;
     private const REVEAL_MS = 5_000;
     private const ACTIVITY_MS = 60_000;
@@ -39,7 +40,7 @@ final class Game
             return $this->create(self::sessionKey($identity), $payload);
         }
         if (!in_array($action, ['join', 'rules', 'ready', 'audio', 'removePlayer', 'start', 'clipLoaded',
-            'replace', 'guess', 'advance', 'rematch'], true)) {
+            'startCountdown', 'replace', 'guess', 'advance', 'rematch'], true)) {
             throw new GameError(400, 'invalid_action', 'Unbekannte Spielaktion.');
         }
 
@@ -203,9 +204,13 @@ final class Game
             $guess = $this->applyAction($room, $players, $me, $payload, $now);
             if ($room['phase'] === 'preload') {
                 $online = self::onlinePlayers($players, $now);
-                $waiting = array_filter($online, static fn(array $player): bool =>
-                    !$player['windows']->readyToPlay($room['round_id'], $now));
-                if (count($online) >= 2 && $waiting === []) {
+                $ready = count(array_filter($online, static fn(array $player): bool =>
+                    $player['windows']->readyToPlay($room['round_id'], $now)));
+                $hostStart = $action === 'startCountdown';
+                if ($hostStart && $ready < 2) {
+                    throw new GameError(409, 'players_not_ready', 'Für den Countdown müssen mindestens zwei Personen spielbereit sein.');
+                }
+                if ($ready >= 2 && ($ready === count($online) || $hostStart)) {
                     $room['phase'] = 'countdown';
                     $room['start_at'] = $this->now() + self::START_DELAY_MS;
                     ['answerSeconds' => $seconds] = Catalog::gameRules(
@@ -333,6 +338,15 @@ final class Game
                 }
                 break;
 
+            case 'startCountdown':
+                $this->expectHost($room, $me);
+                $this->expectRound($room, $payload);
+                $this->expectPhase($room, 'preload');
+                if ($now < self::preloadDecisionAt(self::decode($room['round_json']))) {
+                    throw new GameError(409, 'preload_too_early', 'Bitte warte die ersten 15 Sekunden des Vorladens ab.');
+                }
+                break;
+
             case 'replace':
                 $this->expectHost($room, $me);
                 $this->expectRound($room, $payload);
@@ -424,6 +438,7 @@ final class Game
             $this->clearRound($room, 'preload', self::shortenedNotice($totalRounds));
             $room['round_number'] = $number;
             $room['round_id'] = self::opaqueId();
+            $round['preloadStartedAt'] = $this->now();
             $room['round_json'] = self::encode($round);
             return;
         }
@@ -463,6 +478,11 @@ final class Game
         foreach (['round_id', 'round_json', 'start_at', 'ended_at', 'winner_id'] as $field) {
             $room[$field] = null;
         }
+    }
+
+    private static function preloadDecisionAt(array $round): int
+    {
+        return $round['preloadStartedAt'] + self::PRELOAD_WAIT_MS;
     }
 
     private static function advanceAt(array $room): ?int
@@ -510,6 +530,9 @@ final class Game
                 'options' => (object) $options,
                 'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
             ];
+            if ($room['phase'] === 'preload') {
+                $round['preloadDecisionAt'] = self::preloadDecisionAt($snapshot);
+            }
             if ($room['phase'] === 'preload' && $me === $room['host_id']) {
                 $round['canReplaceClip'] = self::hasReplaceableError($players, $room['round_id'], $now);
             }
