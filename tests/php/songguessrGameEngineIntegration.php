@@ -18,6 +18,7 @@ require_once __DIR__ . '/preloadWait.php';
 require_once __DIR__ . '/earlyFinish.php';
 require_once __DIR__ . '/clipReplacement.php';
 require_once __DIR__ . '/catalogLock.php';
+require_once __DIR__ . '/songSelection.php';
 require_once __DIR__ . '/timedSelection.php';
 require_once __DIR__ . '/timedMixed.php';
 require_once __DIR__ . '/timedTransactions.php';
@@ -285,7 +286,10 @@ try {
     gameTestFailedReplacement($game, $now, $rooms, $lena, $ben);
     gameTestMissingClip($db, $config, $clock, $now, $rooms);
     gameTestCatalogLock($db, $clock, $now, $rooms, $lena, $ben);
+    gameTestSongSelection($db, $clock, $now, $rooms, $lena, $ben);
+    gameTestSelectedParty($db, $clock, $now, $rooms, $lena, $ben);
     gameTestTypoAnswers($game, $now, $rooms, $lena, $ben);
+    gameTestFirstTimedChoices($db, $game, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestTimedWindows($game, $now, $rooms, $lena, $ben);
     gameTestNachtbusReveal($game, $now, $rooms, $lena, $ben);

@@ -58,6 +58,7 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', founderId: 'p1', hostId: 'p1',
     rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null, lobbyEndsAt: null,
+    songSelection: { mode: 'all' },
     rematchAt: phase === 'finale' ? serverNow() + 10_000 : null,
     players: [{
       id: 'p1', nickname: 'Ada', consented: false, audioEnabled: false, ready: false,
@@ -84,6 +85,12 @@ function yearSelection(room: RoomState, saved: Answers | null = null, seconds: A
   round.myAnswers = saved;
   if (saved) round.myAnswerRevision = room.revision;
   return room;
+}
+
+function mixedYearSelection(room: RoomState, saved: Answers | null = null) {
+  const mixed = yearSelection(room, saved);
+  mixed.rules.artist = 'text';
+  return mixed;
 }
 
 function reply(room: RoomState, guess?: RoomResponse['guess']) {
@@ -630,13 +637,15 @@ describe('multiplayer playback', () => {
 });
 
 describe('personal answers in a timed round', () => {
-  function playing(revision: number, year: string, startAt = EPOCH) {
-    return yearSelection(state('playing', revision, startAt), { year });
+  const withBand = (artist: string) => ({ year: 'y1', artist });
+
+  function playing(revision: number, artist: string, startAt = EPOCH) {
+    return mixedYearSelection(state('playing', revision, startAt), withBand(artist));
   }
 
   async function startRound(
     save: (answers: Answers) => Response | Promise<Response>,
-    status: () => Response | Promise<Response> = () => reply(playing(6, 'y1')),
+    status: () => Response | Promise<Response> = () => reply(playing(6, 'Band A')),
   ) {
     const calls = serve(({ url, body }) => {
       if (body.action === 'guess') return save(body.answers as Answers);
@@ -652,9 +661,7 @@ describe('personal answers in a timed round', () => {
 
   it('waits for the shared answer when a silent window unlocks after the scheduled start', async () => {
     const startAt = EPOCH + 1_000;
-    const countdown = playing(5, 'y1', startAt);
-    countdown.phase = 'countdown';
-    countdown.round!.myAnswers = null;
+    const countdown = mixedYearSelection(state('countdown', 5, startAt));
     const held = deferred<Response>();
     let polls = 0;
     serve(({ url, body }) => {
@@ -662,7 +669,7 @@ describe('personal answers in a timed round', () => {
       if (url !== 'api/status.php') return;
       if (++polls === 1) return reply(countdown);
       if (polls === 2) return held.promise;
-      return reply(playing(6, 'y2', startAt));
+      return reply(playing(6, 'Band B', startAt));
     });
     const game = makeClient();
     game.client.followInvite(ROOM);
@@ -672,7 +679,7 @@ describe('personal answers in a timed round', () => {
     expect(game.view.canGuess).toBe(false);
     held.resolve(reply({ ...countdown, serverTime: EPOCH + 750 }));
     await tick(100);
-    expect(game.view).toMatchObject({ canGuess: true, room: { round: { myAnswers: { year: 'y2' } } } });
+    expect(game.view).toMatchObject({ canGuess: true, room: { round: { myAnswers: withBand('Band B') } } });
     expect(game.context.sources[0].start).toHaveBeenCalledExactlyOnceWith(0, 0.5);
   });
 
@@ -680,25 +687,25 @@ describe('personal answers in a timed round', () => {
     { elapsed: 8_000, offset: 0, remaining: 7_000 },
     { elapsed: 8_500, offset: 0.5, remaining: 6_500 },
   ])('resumes at $elapsed ms with the other window’s save and $remaining ms left', async ({ elapsed, offset, remaining }) => {
-    let saved = 'y1';
+    let saved = 'Band A';
     const status = () => {
-      const room = playing(saved === 'y1' ? 6 : 7, saved);
+      const room = playing(saved === 'Band A' ? 6 : 7, saved);
       Object.assign(room.players[0], { score: 3, onlineWindows: 2 });
-      if (saved === 'y2') room.round!.savedInAnotherWindow = true;
+      if (saved === 'Band B') room.round!.savedInAnotherWindow = true;
       return reply(room);
     };
     const { game } = await startRound(() => { throw new TypeError('Offline'); }, status);
-    await game.client.changeAnswer(ROUND, 'year', 'y0');
+    await game.client.changeAnswer(ROUND, 'artist', 'Lokale Band');
     expect(game.view.answerStatus).toBe('interrupted');
     game.context.setState('suspended');
     await tick(elapsed);
 
-    saved = 'y2'; // The other window confirmed a correction during the interruption.
+    saved = 'Band B'; // The other window confirmed a text edit during the interruption.
     await game.client.enableAudio();
     await tick();
     expect(game.view).toMatchObject({
       canGuess: true, pendingAnswers: null, answerStatus: 'saved',
-      room: { me: 'p1', players: [{ id: 'p1', score: 3 }], round: { id: ROUND, myAnswers: { year: saved } } },
+      room: { me: 'p1', players: [{ id: 'p1', score: 3 }], round: { id: ROUND, myAnswers: withBand(saved) } },
     });
     const [, resumed] = game.context.sources;
     expect(resumed.start).toHaveBeenCalledExactlyOnceWith(0, offset);
@@ -715,41 +722,41 @@ describe('personal answers in a timed round', () => {
     const stalled = deferred<Response>();
     const { game, calls } = await startRound(
       () => confirmation.promise,
-      () => serverNow() >= EPOCH + 15_000 ? stalled.promise : reply(playing(6, 'y1')),
+      () => serverNow() >= EPOCH + 15_000 ? stalled.promise : reply(playing(6, 'Band A')),
     );
     await tick(14_999);
-    const change = game.client.guess({ year: 'y0' });
+    const change = game.client.changeAnswer(ROUND, 'artist', 'Band B');
     await tick();
-    const accepted = reply(playing(7, 'y0'), 'saved');
+    const accepted = reply(playing(7, 'Band B'), 'saved');
     expect(game.view).toMatchObject({
-      answerStatus: 'pending', pendingAnswers: { year: 'y0' }, room: { round: { myAnswers: { year: 'y1' } } },
+      answerStatus: 'pending', pendingAnswers: withBand('Band B'), room: { round: { myAnswers: withBand('Band A') } },
     });
 
     await tick(1);
-    await game.client.guess({});
+    await game.client.changeAnswer(ROUND, 'artist', '');
     await tick(1);
-    await game.client.guess({ year: 'y2' });
-    expect(calls.filter(call => call.body.action === 'guess').map(call => call.body.answers)).toEqual([{ year: 'y0' }]);
+    await game.client.changeAnswer(ROUND, 'artist', 'Band C');
+    expect(calls.filter(call => call.body.action === 'guess').map(call => call.body.answers)).toEqual([withBand('Band B')]);
     expect(game.view).toMatchObject({ canGuess: false, answerSecondsLeft: 0, answerStatus: 'pending' });
 
     confirmation.resolve(accepted);
     await change;
     expect(game.view).toMatchObject({
       canGuess: false, answerSecondsLeft: 0, answerStatus: 'saved', pendingAnswers: null, guessFeedback: null,
-      room: { round: { myAnswers: { year: 'y0' }, reveal: null } },
+      room: { round: { myAnswers: withBand('Band B'), reveal: null } },
     });
   });
 
   it('keeps an interrupted deletion distinct from the previous answer after contact resumes', async () => {
     const { game } = await startRound(() => { throw new TypeError('Offline'); });
-    await game.client.guess({});
+    await game.client.changeAnswer(ROUND, 'artist', '');
     expect(game.view).toMatchObject({ connectionIssue: true, guessing: false, answerStatus: 'interrupted' });
 
     await tick(500);
-    expect(game.view.pendingAnswers).toEqual({});
+    expect(game.view.pendingAnswers).toEqual({ year: 'y1' });
     expect(game.view).toMatchObject({
       connectionIssue: false, error: null, answerStatus: 'interrupted',
-      room: { round: { myAnswers: { year: 'y1' } } },
+      room: { round: { myAnswers: withBand('Band A') } },
     });
   });
 
@@ -757,8 +764,8 @@ describe('personal answers in a timed round', () => {
     const startAt = EPOCH + 1_000;
     const loaded = deferred<Response>();
     const current = () => {
-      if (serverNow() < startAt) return yearSelection(state('countdown', 5, startAt));
-      const room = playing(7, 'y1', startAt);
+      if (serverNow() < startAt) return mixedYearSelection(state('countdown', 5, startAt));
+      const room = playing(7, 'Band A', startAt);
       room.round!.savedInAnotherWindow = true;
       return room;
     };
@@ -766,7 +773,7 @@ describe('personal answers in a timed round', () => {
     const calls = serve(({ url, body }) => {
       if (url === 'api/status.php') return reply(current());
       if (body.action === 'clipLoaded') return loaded.promise;
-      if (body.action === 'guess') return ready ? reply(playing(9, 'y2', startAt), 'saved')
+      if (body.action === 'guess') return ready ? reply(playing(9, 'Band B', startAt), 'saved')
         : Response.json({ error: { code: 'window_not_ready', message: 'Clip fehlt.' } }, { status: 409 });
     });
     const game = makeClient();
@@ -776,59 +783,59 @@ describe('personal answers in a timed round', () => {
     await tick(1_100);
     game.client.wake();
     await tick();
-    expect(game.view.room?.round?.myAnswers).toEqual({ year: 'y1' });
-    await game.client.changeAnswer(ROUND, 'year', 'y2');
-    expect(game.view).toMatchObject({ pendingAnswers: { year: 'y2' }, answerStatus: 'pending' });
+    expect(game.view.room?.round?.myAnswers).toEqual(withBand('Band A'));
+    await game.client.changeAnswer(ROUND, 'artist', 'Band B');
+    expect(game.view).toMatchObject({ pendingAnswers: withBand('Band B'), answerStatus: 'pending' });
     ready = true;
     loaded.resolve(reply({ ...current(), revision: 8 }));
     await tick();
     const edits = calls.filter(call => call.body.action === 'guess');
     expect(edits[1].body).toMatchObject({ changeId: edits[0].body.changeId, expectedAnswerRevision: 7 });
-    expect(game.view).toMatchObject({ pendingAnswers: null, answerStatus: 'saved', room: { round: { myAnswers: { year: 'y2' } } } });
+    expect(game.view).toMatchObject({ pendingAnswers: null, answerStatus: 'saved', room: { round: { myAnswers: withBand('Band B') } } });
   });
 
   it('recognizes a new save of the same value in another window, even after missing an intermediate change', async () => {
     let revision = 6;
     let savedAt = 6;
     const status = () => {
-      const room = playing(revision, 'y1');
+      const room = playing(revision, 'Band A');
       Object.assign(room.round!, { myAnswerRevision: savedAt, savedInAnotherWindow: true });
       return reply(room);
     };
     const { game } = await startRound(() => { throw new TypeError('Offline'); }, status);
-    await game.client.guess({ year: 'y0' });
+    await game.client.changeAnswer(ROUND, 'artist', 'Lokale Band');
     revision++; // Another seat edits. Ben’s confirmed answer is unchanged.
     await tick(500);
-    expect(game.view).toMatchObject({ pendingAnswers: { year: 'y0' }, answerStatus: 'interrupted' });
+    expect(game.view).toMatchObject({ pendingAnswers: withBand('Lokale Band'), answerStatus: 'interrupted' });
     game.context.setState('suspended');
-    revision += 2; // Ben chose y2, then y1 in the second tab before the next poll.
+    revision += 2; // Ben entered Band B, then Band A in the second tab before the next poll.
     savedAt = revision;
     await game.client.enableAudio();
     await tick(500);
     expect(game.view).toMatchObject({ canGuess: true, pendingAnswers: null, answerStatus: 'saved',
-      room: { round: { myAnswers: { year: 'y1' } } } });
+      room: { round: { myAnswers: withBand('Band A') } } });
   });
 
   it('keeps an interrupted edit when a poll first confirms an earlier save from this window', async () => {
     const first = deferred<Response>();
-    let status = () => reply(playing(6, 'y1'));
-    const { game } = await startRound(({ year }) => {
-      if (year === 'y0') return first.promise;
+    let status = () => reply(playing(6, 'Band A'));
+    const { game } = await startRound(({ artist }) => {
+      if (artist === 'Band B') return first.promise;
       throw new TypeError('Offline');
     }, () => status());
-    const change = game.client.guess({ year: 'y0' });
-    await game.client.guess({ year: 'y2' });
-    status = () => reply(playing(7, 'y0'));
+    const change = game.client.changeAnswer(ROUND, 'artist', 'Band B');
+    await game.client.changeAnswer(ROUND, 'artist', 'Band C');
+    status = () => reply(playing(7, 'Band B'));
     await tick(500);
-    first.resolve(reply(playing(7, 'y0'), 'saved'));
+    first.resolve(reply(playing(7, 'Band B'), 'saved'));
     await change;
     expect(game.view).toMatchObject({
-      answerStatus: 'interrupted', pendingAnswers: { year: 'y2' }, room: { round: { myAnswers: { year: 'y0' } } },
+      answerStatus: 'interrupted', pendingAnswers: withBand('Band C'), room: { round: { myAnswers: withBand('Band B') } },
     });
   });
 
   it('advances only once and keeps the next countdown when the previous save arrives late', async () => {
-    let current = playing(6, 'y1');
+    let current = playing(6, 'Band A');
     const save = deferred<Response>();
     const calls = serve(({ url, body }) => {
       if (body.action === 'guess') return save.promise;
@@ -852,10 +859,10 @@ describe('personal answers in a timed round', () => {
     await tick();
     await game.client.enableAudio();
     await tick(14_999);
-    const change = game.client.changeAnswer(ROUND, 'year', 'y0');
-    const accepted = reply(playing(7, 'y0'), 'saved');
+    const change = game.client.changeAnswer(ROUND, 'artist', 'Band B');
+    const accepted = reply(playing(7, 'Band B'), 'saved');
     await tick(1);
-    current = playing(8, 'y0');
+    current = playing(8, 'Band B');
     current.phase = 'reveal';
     current.players[0].score = 1;
     current.round!.advanceAt = serverNow() + 5_000;
@@ -878,33 +885,33 @@ describe('personal answers in a timed round', () => {
   it('never reports a rejected change as saved when a previous confirmation arrives', async () => {
     const first = deferred<Response>();
     const rejected = Response.json({ error: {
-      code: 'invalid_answers', message: 'Diese Auswahl gehört nicht zur aktuellen Runde.',
-    } }, { status: 422 });
-    const { game } = await startRound(({ year }) => year === 'y0' ? first.promise : rejected);
-    const change = game.client.guess({ year: 'y0' });
+      code: 'window_not_ready', message: 'Clip fehlt.',
+    } }, { status: 409 });
+    const { game } = await startRound(({ artist }) => artist === 'Band B' ? first.promise : rejected);
+    const change = game.client.changeAnswer(ROUND, 'artist', 'Band B');
     await tick();
-    const accepted = reply(playing(7, 'y0'), 'saved');
-    await game.client.guess({ year: 'invalid' });
+    const accepted = reply(playing(7, 'Band B'), 'saved');
+    await game.client.changeAnswer(ROUND, 'artist', 'Band C');
     first.resolve(accepted);
     await change;
     expect(game.view).toMatchObject({
-      connectionIssue: false, answerStatus: 'rejected', pendingAnswers: { year: 'invalid' }, guessFeedback: null,
-      room: { round: { myAnswers: { year: 'y0' } } },
+      connectionIssue: false, answerStatus: 'rejected', pendingAnswers: withBand('Band C'), guessFeedback: null,
+      room: { round: { myAnswers: withBand('Band B') } },
     });
   });
 
   it('recovers a lost confirmation from the personal status and ignores a superseded reply', async () => {
     const first = deferred<Response>();
-    let current = () => reply(playing(6, 'y1'));
-    const { game, calls } = await startRound(({ year }) => {
-      if (year === 'y0') return first.promise;
-      current = () => Response.json({ state: playing(8, 'y2'), pendingChangeAccepted: true });
+    let current = () => reply(playing(6, 'Band A'));
+    const { game, calls } = await startRound(({ artist }) => {
+      if (artist === 'Band B') return first.promise;
+      current = () => Response.json({ state: playing(8, 'Band C'), pendingChangeAccepted: true });
       throw new TypeError('Lost reply');
     }, () => current());
-    const change = game.client.guess({ year: 'y0' });
+    const change = game.client.changeAnswer(ROUND, 'artist', 'Band B');
     await tick();
-    const older = reply(playing(7, 'y0'), 'saved');
-    await game.client.guess({ year: 'y2' });
+    const older = reply(playing(7, 'Band B'), 'saved');
+    await game.client.changeAnswer(ROUND, 'artist', 'Band C');
     expect(game.view.answerStatus).toBe('interrupted');
 
     await tick(500);
@@ -915,20 +922,20 @@ describe('personal answers in a timed round', () => {
     first.resolve(older);
     await change;
     expect(game.view).toMatchObject({
-      answerStatus: 'saved', pendingAnswers: null, room: { round: { myAnswers: { year: 'y2' } } },
+      answerStatus: 'saved', pendingAnswers: null, room: { round: { myAnswers: withBand('Band C') } },
     });
   });
 
   it('trusts a fresh confirmation after an interruption even if the original request then fails', async () => {
     const save = deferred<Response>();
-    let status = () => reply(playing(6, 'y1'));
+    let status = () => reply(playing(6, 'Band A'));
     const { game } = await startRound(() => save.promise, () => status());
-    const change = game.client.guess({ year: 'y2' });
+    const change = game.client.changeAnswer(ROUND, 'artist', 'Band B');
     status = () => { throw new TypeError('Offline'); };
     await tick(500);
-    expect(game.view).toMatchObject({ answerStatus: 'interrupted', pendingAnswers: { year: 'y2' } });
+    expect(game.view).toMatchObject({ answerStatus: 'interrupted', pendingAnswers: withBand('Band B') });
 
-    status = () => Response.json({ state: playing(7, 'y2'), pendingChangeAccepted: true });
+    status = () => Response.json({ state: playing(7, 'Band B'), pendingChangeAccepted: true });
     game.client.wake();
     await tick();
     expect(game.view).toMatchObject({ answerStatus: 'saved', pendingAnswers: null, guessing: false });
@@ -937,29 +944,29 @@ describe('personal answers in a timed round', () => {
     expect(game.view).toMatchObject({ answerStatus: 'saved', connectionIssue: false, error: null });
   });
 
-  it.each(['direct', 'poll'])('does not confirm a reselection when the first A arrives by %s before B', async delivery => {
+  it.each(['direct', 'poll'])('does not confirm a third text edit when the first A arrives by %s before B', async delivery => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     const replies = [first.promise, second.promise, new Response(null, { status: 504 })];
-    let current = () => playing(6, 'y1');
+    let current = () => playing(6, 'Vorige Band');
     const { game } = await startRound(() => replies.shift()!, () => reply(current()));
-    const original = game.client.guess({ year: 'y0' });
-    const correction = game.client.guess({ year: 'y2' });
-    await game.client.guess({ year: 'y0' });
-    current = () => playing(7, 'y0');
+    const original = game.client.changeAnswer(ROUND, 'artist', 'Band A');
+    const correction = game.client.changeAnswer(ROUND, 'artist', 'Band B');
+    await game.client.changeAnswer(ROUND, 'artist', 'Band A');
+    current = () => playing(7, 'Band A');
     if (delivery === 'poll') {
       await tick(500);
-      expect(game.view).toMatchObject({ answerStatus: 'interrupted', pendingAnswers: { year: 'y0' } });
+      expect(game.view).toMatchObject({ answerStatus: 'interrupted', pendingAnswers: withBand('Band A') });
     }
     first.resolve(reply(current(), 'saved'));
     await original;
     expect(game.view.answerStatus).toBe('interrupted');
-    await tick(500); // A poll still shows the first saved selection.
+    await tick(500); // A poll still shows the first saved text.
     expect(game.view.answerStatus).toBe('interrupted');
-    second.resolve(reply(playing(8, 'y2'), 'saved'));
+    second.resolve(reply(playing(8, 'Band B'), 'saved'));
     await correction;
     expect(game.view).toMatchObject({
-      answerStatus: 'interrupted', pendingAnswers: { year: 'y0' }, room: { round: { myAnswers: { year: 'y2' } } },
+      answerStatus: 'interrupted', pendingAnswers: withBand('Band A'), room: { round: { myAnswers: withBand('Band B') } },
     });
   });
 });
@@ -970,6 +977,10 @@ describe('guesses when local audio starts 200 ms early', () => {
 
   function selection(saved: Answers | null = null) {
     return yearSelection(inputRound(), saved);
+  }
+
+  function mixed(saved: Answers | null = null) {
+    return mixedYearSelection(inputRound(), saved);
   }
 
   async function listen(read: () => RoomState | Promise<RoomState>, submit: (answers: Answers) => Response | Promise<Response>) {
@@ -996,24 +1007,32 @@ describe('guesses when local audio starts 200 ms early', () => {
     return { game, attempts, calls };
   }
 
-  it('reuses a change ID for the retry but issues new IDs for clearing and reselecting', async () => {
+  it('reuses the choice ID for an early retry and issues new IDs for clearing and reentering text', async () => {
     let revision = 6;
-    const { game, calls } = await listen(selection, answers => {
-      if (serverNow() < startAt) return reply(selection(), 'closed');
-      return reply({ ...selection(answers), revision: ++revision }, 'saved');
+    let saved: Answers | null = null;
+    const read = () => mixed(saved);
+    const { game, calls } = await listen(read, answers => {
+      if (serverNow() < startAt) return reply(read(), 'closed');
+      saved = answers;
+      return reply({ ...read(), revision: ++revision }, 'saved');
     });
     const early = game.client.changeAnswer(ROUND, 'year', 'y0');
+    await game.client.changeAnswer(ROUND, 'year', 'y2'); // Locked even before React re-renders.
     await tick(200);
     await early;
     await game.client.changeAnswer(ROUND, 'year', '');
-    await game.client.changeAnswer(ROUND, 'year', 'y0');
+    await game.client.changeAnswer(ROUND, 'artist', 'Band A');
+    await game.client.changeAnswer(ROUND, 'artist', '');
+    await game.client.changeAnswer(ROUND, 'artist', 'Band A');
 
     const edits = calls.filter(call => call.body.action === 'guess').map(call => call.body);
-    expect(edits.map(edit => edit.answers)).toEqual([{ year: 'y0' }, { year: 'y0' }, {}, { year: 'y0' }]);
+    expect(edits.map(edit => edit.answers)).toEqual([
+      { year: 'y0' }, { year: 'y0' }, { year: 'y0', artist: 'Band A' }, { year: 'y0' }, { year: 'y0', artist: 'Band A' },
+    ]);
     const ids = edits.map(edit => edit.changeId);
-    expect(ids).toEqual(Array(4).fill(expect.any(String)));
+    expect(ids).toEqual(Array(5).fill(expect.any(String)));
     expect(ids[0]).toBe(ids[1]);
-    expect(new Set(ids).size).toBe(3);
+    expect(new Set(ids).size).toBe(4);
   });
 
   async function interruptedStart(mode: string, loseRejection: boolean) {
@@ -1032,19 +1051,21 @@ describe('guesses when local audio starts 200 ms early', () => {
       saved = answers;
       return reply(read(), timed ? 'saved' : 'wrong');
     });
-    return { ...round, timed, answer };
+    const submit = () => timed ? round.game.client.changeAnswer(ROUND, 'year', 'y0') : round.game.client.guess(answer);
+    return { ...round, timed, answer, submit };
   }
 
   it.each(['input', 'timed'])('recovers the early %s guess when the countdown rejection is lost', async mode => {
-    const { game, attempts, calls, timed, answer } = await interruptedStart(mode, true);
-    await game.client.guess(answer);
+    const { game, attempts, calls, timed, answer, submit } = await interruptedStart(mode, true);
+    await submit();
     expect(game.view.connectionIssue).toBe(true);
     if (timed) expect(game.view).toMatchObject({ pendingAnswers: answer, answerStatus: 'interrupted' });
     await tick(1_500);
     expect(attempts).toMatchObject([{ at: -200, answers: answer }, { answers: answer }]);
     expect(attempts[1].at).toBeGreaterThanOrEqual(0);
     const edits = calls.filter(call => call.body.action === 'guess').map(call => call.body);
-    expect(edits[1]).toMatchObject({ changeId: edits[0].changeId, expectedAnswerRevision: 0, audioEnabled: true });
+    expect(edits[1]).toMatchObject({ changeId: edits[0].changeId, audioEnabled: true,
+      ...(timed ? { choiceOnly: true } : { expectedAnswerRevision: 0 }) });
     expect(game.view).toMatchObject({ connectionIssue: false, pendingAnswers: null, guessing: false,
       answerStatus: timed ? 'saved' : null, guessFeedback: timed ? null : 'Noch nicht richtig.' });
   });
@@ -1058,7 +1079,7 @@ describe('guesses when local audio starts 200 ms early', () => {
     });
 
     const answer = { year: 'y0' };
-    const submitted = game.client.guess(answer);
+    const submitted = game.client.changeAnswer(ROUND, 'year', 'y0');
     await tick(199);
     expect(game.view.pendingAnswers).toEqual(answer);
     expect(game.view.room?.round?.myAnswers).toBeNull();
@@ -1075,8 +1096,8 @@ describe('guesses when local audio starts 200 ms early', () => {
   });
 
   it.each(['input', 'timed'])('keeps a queued %s guess through suspension at the official start', async mode => {
-    const { game, attempts, calls, timed, answer } = await interruptedStart(mode, false);
-    void game.client.guess(answer);
+    const { game, attempts, calls, timed, answer, submit } = await interruptedStart(mode, false);
+    void submit();
     await tick(100);
     game.context.setState('suspended');
     await tick(500);
@@ -1087,31 +1108,32 @@ describe('guesses when local audio starts 200 ms early', () => {
     await tick(1_500);
     expect(attempts).toMatchObject([{ at: -200, answers: answer }, { answers: answer }]);
     const edits = calls.filter(call => call.body.action === 'guess').map(call => call.body);
-    expect(edits[1]).toMatchObject({ changeId: edits[0].changeId, audioEnabled: true, expectedAnswerRevision: 0 });
+    expect(edits[1]).toMatchObject({ changeId: edits[0].changeId, audioEnabled: true,
+      ...(timed ? { choiceOnly: true } : { expectedAnswerRevision: 0 }) });
     expect(edits[1].audioSequence).toBeGreaterThan(edits[0].audioSequence as number);
     expect(game.view).toMatchObject({ pendingAnswers: null, canGuess: true,
       answerStatus: timed ? 'saved' : null, guessFeedback: timed ? null : 'Noch nicht richtig.' });
   });
 
   it.each([
-    { edit: 'corrected', latest: { year: 'y2' }, expected: [{ year: 'y2' }] },
-    { edit: 'cleared', latest: {}, expected: [] },
-  ])('drops scheduled and delayed retries when a timed answer is $edit', async ({ latest, expected }) => {
+    { edit: 'corrected', latest: 'Band C', expected: [{ artist: 'Band C' }] },
+    { edit: 'cleared', latest: '', expected: [] },
+  ])('drops scheduled and delayed retries when a timed text answer is $edit', async ({ latest, expected }) => {
     const saved: Answers[] = [];
     const delayed = deferred<Response>();
-    const current = () => selection(saved.at(-1));
+    const current = () => mixed(saved.at(-1));
     const { game } = await listen(current, answers => {
-      if (serverNow() < startAt) return answers.year === 'y1' ? delayed.promise : reply(current(), 'closed');
+      if (serverNow() < startAt) return answers.artist === 'Band B' ? delayed.promise : reply(current(), 'closed');
       saved.push(answers);
       return reply(current(), 'saved');
     });
 
-    void game.client.guess({ year: 'y0' });
+    void game.client.changeAnswer(ROUND, 'artist', 'Band A');
     await tick(40);
     const rejection = reply(current(), 'closed');
-    void game.client.guess({ year: 'y1' });
+    void game.client.changeAnswer(ROUND, 'artist', 'Band B');
     await tick(40);
-    void game.client.guess(latest);
+    void game.client.changeAnswer(ROUND, 'artist', latest);
     await tick(120);
     delayed.resolve(rejection);
     await tick(1_000);
@@ -1128,7 +1150,7 @@ describe('guesses when local audio starts 200 ms early', () => {
 
     const rejection = reply(selection(), 'closed');
     const early = { year: 'y0' };
-    void game.client.guess(early);
+    void game.client.changeAnswer(ROUND, 'year', early.year);
     await tick(500);
     expect(game.view.room?.round?.myAnswers).toEqual(newer);
     delayed.resolve(rejection);
@@ -1137,19 +1159,19 @@ describe('guesses when local audio starts 200 ms early', () => {
     expect(attempts).toMatchObject([{ answers: early }]);
   });
 
-  it('conditions an early retry on the seat still being unanswered when no newer poll has arrived', async () => {
+  it('conditions an early text retry on the seat still having no draft when no newer poll has arrived', async () => {
     const delayed = deferred<Response>();
     const poll = deferred<RoomState>();
-    const newer = { year: 'y1' };
-    const { game, calls } = await listen(() => serverNow() < startAt ? selection() : poll.promise, () =>
-      serverNow() < startAt ? delayed.promise : Response.json({ state: selection(newer), guess: 'superseded' }));
-    const rejection = reply(selection(), 'closed');
-    void game.client.guess({ year: 'y0' });
+    const newer = { artist: 'Andere Band' };
+    const { game, calls } = await listen(() => serverNow() < startAt ? mixed() : poll.promise, () =>
+      serverNow() < startAt ? delayed.promise : Response.json({ state: mixed(newer), guess: 'superseded' }));
+    const rejection = reply(mixed(), 'closed');
+    void game.client.changeAnswer(ROUND, 'artist', 'Band A');
     await tick(300);
     expect(game.view.room?.round?.myAnswers).toBeNull();
     delayed.resolve(rejection);
     await tick(250);
-    poll.resolve(selection(newer));
+    poll.resolve(mixed(newer));
     const edits = calls.filter(call => call.body.action === 'guess').map(call => call.body);
     expect(edits).toHaveLength(2);
     expect(edits[0].expectedAnswerRevision).toBeUndefined();
@@ -1157,32 +1179,32 @@ describe('guesses when local audio starts 200 ms early', () => {
     expect(game.view).toMatchObject({ room: { round: { myAnswers: newer } }, pendingAnswers: null, answerStatus: 'saved' });
   });
 
-  it('keeps a lost reselection distinct from the first A in the first playing poll', async () => {
+  it('keeps a lost third text edit distinct from the first A in the first playing poll', async () => {
     const first = deferred<Response>();
     const correction = deferred<Response>();
     const responses = [first.promise, correction.promise, new Response(null, { status: 504 })];
-    const saved = { year: 'y0' };
-    const { game } = await listen(() => serverNow() < startAt ? selection() : { ...selection(saved), revision: 7 },
+    const saved = { artist: 'Band A' };
+    const { game } = await listen(() => serverNow() < startAt ? mixed() : { ...mixed(saved), revision: 7 },
       () => responses.shift()!);
     await tick(225); // All three edits are sent after the official start while the client still sees countdown.
     expect(game.view.room?.phase).toBe('countdown');
-    const firstAccepted = reply({ ...selection(saved), revision: 7 }, 'saved');
-    void game.client.guess(saved);
-    void game.client.guess({ year: 'y2' });
-    await game.client.guess(saved);
+    const firstAccepted = reply({ ...mixed(saved), revision: 7 }, 'saved');
+    void game.client.changeAnswer(ROUND, 'artist', 'Band A');
+    void game.client.changeAnswer(ROUND, 'artist', 'Band B');
+    await game.client.changeAnswer(ROUND, 'artist', 'Band A');
     await tick(1_000);
     expect(game.view).toMatchObject({ pendingAnswers: saved, answerStatus: 'interrupted', room: { phase: 'playing' } });
     first.resolve(firstAccepted);
-    correction.resolve(reply({ ...selection({ year: 'y2' }), revision: 8 }, 'saved'));
+    correction.resolve(reply({ ...mixed({ artist: 'Band B' }), revision: 8 }, 'saved'));
     await tick();
     expect(game.view).toMatchObject({ pendingAnswers: saved, answerStatus: 'interrupted',
-      room: { round: { myAnswers: { year: 'y2' } } } });
+      room: { round: { myAnswers: { artist: 'Band B' } } } });
   });
 
   it('does not send a queued choice if the tab resumes after the answer deadline', async () => {
     const { game, attempts } = await listen(selection, () =>
       reply(serverNow() < startAt ? selection() : state('reveal', 7, startAt), 'closed'));
-    void game.client.guess({ year: 'y0' });
+    void game.client.changeAnswer(ROUND, 'year', 'y0');
     await tick();
 
     // The monotonic clock advances while the tab cannot run timers or poll for a result.
