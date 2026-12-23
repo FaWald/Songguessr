@@ -1,6 +1,16 @@
 export type Category = 'title' | 'artist' | 'year';
 export type RuleMode = 'off' | 'choice' | 'text';
 export type Rules = Record<Category, RuleMode>;
+export type SongSelection =
+  | { mode: 'all' }
+  | { mode: 'genre' | 'playlist'; label: string }
+  | { mode: 'playlistMix'; playlists: string[] };
+
+export interface SongSelectionOptions {
+  genres: string[];
+  playlists: string[];
+}
+
 export const ANSWER_SECONDS = [10, 15, 20, 30, 45, 60] as const;
 export type AnswerSeconds = typeof ANSWER_SECONDS[number];
 export type Answers = Partial<Record<Category, string>>;
@@ -72,6 +82,8 @@ export interface RoomState {
   founderId: string;
   hostId: string;
   rules: Rules;
+  songSelection: SongSelection;
+  songSelectionOptions?: SongSelectionOptions; // Catalog labels are available to the host in the lobby.
   answerSeconds: AnswerSeconds | null; // Text-only rounds have no time limit.
   lobbyEndsAt: number | null; // Server time for the first preload, separate from the round countdown.
   rematchAt: number | null; // Earliest server time for the host to leave the finale.

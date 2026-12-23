@@ -58,6 +58,7 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', founderId: 'p1', hostId: 'p1',
     rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null, lobbyEndsAt: null,
+    songSelection: { mode: 'all' },
     rematchAt: phase === 'finale' ? serverNow() + 10_000 : null,
     players: [{
       id: 'p1', nickname: 'Ada', consented: false, audioEnabled: false, ready: false,
