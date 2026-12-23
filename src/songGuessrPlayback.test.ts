@@ -60,7 +60,7 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
     rules: { title: 'choice', artist: 'text', year: 'off' }, answerSeconds: 15,
     players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, score: 0, clipStatus: 'waiting' }],
     round: phase === 'lobby' ? null : {
-      id: ROUND, number: 1, startAt, options: {},
+      id: ROUND, number: 1, startAt, answerEndsAt: null, myAnswers: null, options: {},
       reveal: phase === 'reveal'
         ? { winnerId: 'p1', winnerNickname: 'Ada', points: 2, title: 'Title', artist: 'Artist', releaseYear: 2001 }
         : null,
@@ -128,6 +128,47 @@ afterEach(() => {
 });
 
 describe('multiplayer playback', () => {
+  it.each([10, 15, 20, 30, 45, 60] as const)('closes the %i-second selection and its loop while status is stalled', async seconds => {
+    const startAt = EPOCH + 1_000;
+    const current = () => {
+      const room = serverNow() < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt);
+      room.rules = { title: 'off', artist: 'off', year: 'choice' };
+      room.answerSeconds = seconds;
+      room.round!.answerEndsAt = startAt + seconds * 1_000;
+      room.round!.options.year = ['2014', '2015', '2016', '2017'].map((label, index) => ({ id: `y${index}`, label }));
+      return reply(room);
+    };
+    const stalled = deferred<Response>();
+    let hold = false;
+    const calls = serve(call => {
+      if (call.url === 'api/status.php') return hold ? stalled.promise : current();
+      if (call.body.action === 'clipLoaded') return current();
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    await game.client.enableAudio();
+    await tick(1_000);
+    expect(game.view).toMatchObject({ canGuess: true, answerSecondsLeft: seconds });
+    const [clip] = game.context.sources;
+    await tick(seconds * 1_000 - 1_300);
+    const stale = current();
+    hold = true;
+    game.client.wake();
+    await tick(1_299);
+    expect(game.view).toMatchObject({ canGuess: true, answerSecondsLeft: 1 });
+    expect(clip.stop).not.toHaveBeenCalled();
+    await tick(1);
+    expect(game.view).toMatchObject({ canGuess: false, answerSecondsLeft: 0, room: { phase: 'playing' } });
+    expect(clip.stop).toHaveBeenCalledOnce();
+    stalled.resolve(stale);
+    await tick();
+    await game.client.guess({ year: 'y0' });
+    expect(calls.some(call => call.body.action === 'guess')).toBe(false);
+    expect(game.view.canGuess).toBe(false);
+    expect(game.context.sources).toEqual([clip]);
+  });
+
   it('opens guesses from the audio timeline while a status poll is stalled and stops before publishing reveal', async () => {
     const startAt = EPOCH + 650;
     const staleStatus = deferred<Response>();
@@ -419,7 +460,7 @@ describe('room and session lifecycle', () => {
     expect(initialSongGuessrView(inviteFromSearch('?raum=%20abc123%20'))).toEqual({
       inviteCode: ROOM, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
       audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
-      guessFeedback: null, busy: false, guessing: false,
+      answerSecondsLeft: null, pendingAnswers: null, guessFeedback: null, busy: false, guessing: false,
     });
   });
 

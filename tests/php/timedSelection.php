@@ -1,0 +1,87 @@
+<?php
+declare(strict_types=1);
+
+function gameTestChoiceCountdown(Game $game, array &$rooms, string $lena, string $ben, array $rules, int $seconds): array
+{
+    $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
+    $rooms[] = $code = $created['code'];
+    $act = static fn(string $who, string $action, array $data = []): array =>
+        $game->action($who, ['action' => $action, 'room' => $code] + $data);
+    $act($ben, 'join', ['nickname' => 'Ben']);
+    $act($lena, 'rules', ['rules' => $rules, 'answerSeconds' => $seconds]);
+    $act($lena, 'ready', ['ready' => true]);
+    $act($ben, 'ready', ['ready' => true]);
+    $preload = $act($lena, 'start')['state'];
+    $loaded = ['roundId' => $preload['round']['id'], 'ok' => true];
+    $act($lena, 'clipLoaded', $loaded);
+    return $act($ben, 'clipLoaded', $loaded)['state'];
+}
+
+function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $year = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
+    foreach ([10, 15, 20, 30, 45, 60] as $seconds) {
+        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $year, $seconds);
+        $deadline = $round['startAt'] + $seconds * 1_000;
+        gameTestCheck($round['answerEndsAt'] === $deadline
+            && $game->status($lena, $code)['state']['round']['answerEndsAt'] === $deadline,
+            "The shared $seconds-second deadline must be announced with the round start.");
+
+        $now = $deadline - 1;
+        $open = $game->status($lena, $code)['state'];
+        gameTestCheck($open['phase'] === 'playing' && $open['round']['reveal'] === null,
+            "The unanswered $seconds-second round ended early.");
+        gameTestCheck(is_readable($game->clip($ben, $code, $round['id'])['path']), 'The current clip closed early.');
+        $now = $deadline;
+        gameTestReject(fn() => $game->clip($ben, $code, $round['id']), 404, 'clip_not_found');
+        $end = $game->status($ben, $code)['state'];
+        $reveal = $end['round']['reveal'];
+        gameTestCheck($end['phase'] === 'reveal' && $reveal['winnerId'] === null && $reveal['winnerNickname'] === null
+            && $reveal['points'] === 0 && $reveal['title'] === 'Nachtbus' && array_column($end['players'], 'score') === [0, 0],
+            "The unanswered $seconds-second round must reveal the song without awarding points.");
+    }
+
+    foreach ([1 => $year, 2 => ['title' => 'choice', 'artist' => 'choice', 'year' => 'off'],
+        3 => ['title' => 'choice', 'artist' => 'choice', 'year' => 'choice']] as $points => $rules) {
+        $state = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $rules, 15);
+        ['code' => $code, 'round' => $round] = $state;
+        $change = static fn(string $who, array $answers): array => $game->action($who,
+            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+        $song = ['title' => 'Nachtbus', 'artist' => 'Neonhafen', 'year' => '2014'];
+        $correct = [];
+        foreach ($round['options'] as $category => $options) {
+            $correct[$category] = array_column($options, 'id', 'label')[$song[$category]];
+        }
+        $first = array_key_first($correct);
+        $decoys = array_diff(array_column($round['options']->$first, 'id'), [$correct[$first]]);
+        $wrong = [$first => reset($decoys)] + $correct;
+        $now = $round['startAt'];
+        $saved = $change($ben, $correct);
+        gameTestCheck($saved['guess'] === 'saved' && $saved['state']['phase'] === 'playing'
+            && $saved['state']['round']['reveal'] === null && !isset($saved['state']['round']['myFeedback']),
+            'A complete hit at the start must remain private and editable.');
+        $now += 500;
+        $change($ben, $wrong);
+        $now += 500;
+        $change($lena, $correct);
+        $now += 500;
+        $change($ben, $correct);
+        $now += 500;
+        $change($lena, $correct); // Still continuously correct since the first second.
+        $now = $round['answerEndsAt'] - 1;
+        $open = $game->status($ben, $code)['state'];
+        gameTestCheck($open['phase'] === 'playing' && array_column($open['players'], 'score') === [0, 0],
+            'Two early, correct answers must leave the full answer time available.');
+
+        $now++;
+        $late = $change($ben, $wrong);
+        $end = $game->status($lena, $code)['state'];
+        gameTestCheck($late['guess'] === 'closed' && $end['round']['reveal']['winnerId'] === $state['hostId']
+            && $end['round']['reveal']['points'] === $points && array_column($end['players'], 'score') === [$points, 0]
+            && $late['state']['round']['reveal'] === $end['round']['reveal'],
+            "Only Lena was continuously correct from the first second. Expected a single award of $points.");
+        gameTestCheck($end['round']['myFeedback'] === 'correct' && $late['state']['round']['myFeedback'] === 'late'
+            && (array) $late['state']['round']['myAnswers'] === $correct,
+            'Each player must see their own verdict and the late change must not replace the accepted answer.');
+    }
+}

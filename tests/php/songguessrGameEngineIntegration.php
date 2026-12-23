@@ -9,6 +9,7 @@ if (PHP_SAPI !== 'cli') {
 $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR;
 require_once $private . 'Game.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
+require_once __DIR__ . '/timedSelection.php';
 
 function gameTestDb(): PDO
 {
@@ -354,6 +355,7 @@ try {
     gameTestCheck((int) $remainingMembers->fetchColumn() === 0, 'Expired room left orphaned membership records.');
     gameTestCheck($game->status($lena, $code)['state']['revision'] === $exhausted['revision']
         && $db->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn() === $timeout, 'Housekeeping affected an active room or connection setting.');
+    gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     echo "Game engine integration passed (two-process scoring race included).\n";
 } finally {
     $delete = $db->prepare('DELETE FROM sg_rooms WHERE code = ?');

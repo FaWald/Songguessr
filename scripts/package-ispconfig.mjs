@@ -23,7 +23,7 @@ for (const name of ['session.php', 'status.php', 'action.php', 'clip.php']) {
   await add(join('public', 'api', name), `web/api/${name}`);
 }
 for (const name of [
-  'config.example.php', 'GameError.php', 'Http.php', 'Game.php',
+  'config.example.php', 'GameError.php', 'Http.php', 'Game.php', 'TimedRound.php',
   'ClipInspector.php',
   'Catalog.php', 'catalog.demo.json', 'catalog.example.json',
 ]) {

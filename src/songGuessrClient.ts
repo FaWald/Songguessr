@@ -20,6 +20,8 @@ export interface SongGuessrView {
   volume: number;
   canGuess: boolean;
   countdownSeconds: number | null;
+  answerSecondsLeft: number | null;
+  pendingAnswers: Answers | null;
   guessFeedback: string | null;
   busy: boolean;
   guessing: boolean;
@@ -29,7 +31,7 @@ export function initialSongGuessrView(inviteCode = ''): SongGuessrView {
   return {
     inviteCode, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
     audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
-    guessFeedback: null, busy: false, guessing: false,
+    answerSecondsLeft: null, pendingAnswers: null, guessFeedback: null, busy: false, guessing: false,
   };
 }
 
@@ -43,10 +45,11 @@ function clipRound(room: RoomState | null) {
     ? room.round : null;
 }
 
-function timedRound(room: RoomState | null) {
+function playbackRound(room: RoomState | null) {
   if (room?.phase !== 'countdown' && room?.phase !== 'playing') return null;
   const round = clipRound(room);
-  return round && round.startAt !== null ? { id: round.id, startAt: round.startAt } : null;
+  return round && round.startAt !== null
+    ? { id: round.id, startAt: round.startAt, answerEndsAt: round.answerEndsAt } : null;
 }
 
 type Timer = ReturnType<typeof setTimeout>;
@@ -85,7 +88,7 @@ export class SongGuessrClient {
   private clip: Clip | null = null;
   private entry: AbortController | null = null;
   private command: object | null = null;
-  private pendingGuess: { roundId: string } | null = null;
+  private pendingGuess: { roundId: string; answers: Answers } | null = null;
   private sequence = 0;
   private booting = false;
   private bootTimer?: Timer;
@@ -216,9 +219,12 @@ export class SongGuessrClient {
 
   async guess(answers: Answers): Promise<void> {
     const scope = this.scope;
-    const round = timedRound(this.view.room);
-    if (!scope || !round || this.pendingGuess || !this.audio.isPlaying(round.id)) return;
-    const ticket = { roundId: round.id };
+    const round = playbackRound(this.view.room);
+    if (round?.answerEndsAt != null) this.updatePlayback();
+    if (!scope || !round || !this.audio.isPlaying(round.id)) return;
+    // Timed changes are sent immediately, even while a previous save is in flight.
+    if (this.pendingGuess && round.answerEndsAt === null) return;
+    const ticket = { roundId: round.id, answers };
     this.pendingGuess = ticket;
     this.updatePlayback({ error: null, guessFeedback: null });
     const sequence = ++this.sequence;
@@ -228,10 +234,10 @@ export class SongGuessrClient {
       if (this.scope !== scope) return;
       this.accept(scope, reply, sequence);
       const room = this.view.room;
-      if (this.pendingGuess !== ticket || room?.round?.id !== round.id
+      if (round.answerEndsAt !== null || this.pendingGuess !== ticket || room?.round?.id !== round.id
         || reply.value.state.round?.id !== round.id) return;
       const outcome = reply.value.guess;
-      if (outcome === 'wrong' && timedRound(room)) {
+      if (outcome === 'wrong' && playbackRound(room)) {
         this.publish({ guessFeedback: 'Noch nicht richtig.' });
       } else if (outcome === 'won' && room.round.reveal?.winnerId === room.me) {
         this.publish({ guessFeedback: 'Treffer!' });
@@ -240,7 +246,7 @@ export class SongGuessrClient {
           ? 'Die Runde hat noch nicht begonnen.' : 'Die Runde ist nicht mehr offen.' });
       }
     } catch (error) {
-      if (this.scope === scope && this.pendingGuess === ticket && timedRound(this.view.room)) {
+      if (this.scope === scope && this.pendingGuess === ticket && playbackRound(this.view.room)) {
         this.requestFailed(scope, sequence, error, true);
       }
     } finally {
@@ -405,7 +411,7 @@ export class SongGuessrClient {
     this.updatePlayback({
       ...health, room: next, inviteCode: scope.code, busy: !!(this.entry || this.command),
       error: changedPhase || changedRound ? null : this.view.error,
-      guessFeedback: changedRound || (changedPhase && !timedRound(next)) ? null : this.view.guessFeedback,
+      guessFeedback: changedRound || (changedPhase && !playbackRound(next)) ? null : this.view.guessFeedback,
     });
     if (load) void this.loadClip(load);
     this.queuePoll(scope, this.pollInterval());
@@ -463,7 +469,7 @@ export class SongGuessrClient {
     if (this.life.signal.aborted) return;
     clearTimeout(this.playbackTimer);
     const room = patch.room === undefined ? this.view.room : patch.room;
-    const round = timedRound(room);
+    const round = playbackRound(room);
     const now = this.now();
     const receivedAt = this.scope?.roomReceivedAt;
     // A confirmed playing response anchors a lower bound when the clock has no reliable RTT sample.
@@ -471,6 +477,11 @@ export class SongGuessrClient {
       ?? (room?.phase === 'playing' && receivedAt !== undefined
         ? room.serverTime + Math.max(0, now - receivedAt)
         : null);
+    // A delayed playing response must never reopen a locally expired round.
+    const expired = this.view.answerSecondsLeft === 0 && this.view.room?.round?.id === round?.id;
+    const answerMs = round?.answerEndsAt != null && serverNow !== null
+      ? round.answerEndsAt - Math.max(round.startAt, serverNow) : null;
+    const answerSecondsLeft = expired ? 0 : answerMs === null ? null : countdownSeconds(answerMs);
     const clip = this.clip;
     const audioEnabled = this.audio.enabled;
     const suspended = this.view.audioEnabled && !audioEnabled;
@@ -480,8 +491,11 @@ export class SongGuessrClient {
       clip.scope.resumeAfterSequence = this.sequence;
     }
 
-    if (!round || !audioEnabled || this.scope?.resumeAfterSequence !== undefined) {
+    if (!round || answerSecondsLeft === 0 || !audioEnabled) {
       this.audio.stop();
+    } else if (this.scope?.resumeAfterSequence !== undefined) {
+      // A scheduled timed loop can finish offline. Starting a new source still needs fresh state.
+      if (round.answerEndsAt === null) this.audio.stop();
     } else if (serverNow !== null && clip?.roundId === round.id && clip.result && !this.playbackIssue) {
       try {
         this.audio.play(round.id, clip.result, round.startAt, serverNow);
@@ -495,6 +509,8 @@ export class SongGuessrClient {
     const seconds = remaining === null ? null : countdownSeconds(remaining);
     if (seconds && remaining !== null) {
       this.playbackTimer = setTimeout(() => this.updatePlayback(), Math.max(8, remaining - (seconds - 1) * 1_000));
+    } else if (answerSecondsLeft && answerMs !== null) {
+      this.playbackTimer = setTimeout(() => this.updatePlayback(), Math.ceil(answerMs - (answerSecondsLeft - 1) * 1_000));
     }
 
     const meReady = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.ready);
@@ -507,6 +523,8 @@ export class SongGuessrClient {
         ?? (!audioEnabled && (clip || meReady || this.triedAudio) ? this.audio.issue : null),
       canGuess: audioDelay === 0,
       countdownSeconds: room?.phase === 'countdown' || (seconds ?? 0) > 0 ? seconds : null,
+      answerSecondsLeft,
+      pendingAnswers: round?.answerEndsAt != null ? this.pendingGuess?.answers ?? null : null,
       guessing: !!round && this.pendingGuess?.roundId === round.id,
     });
   }

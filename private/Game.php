@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'GameError.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'Catalog.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'TimedRound.php';
 
 final class Game
 {
@@ -65,7 +66,7 @@ final class Game
         }
         if ($room['round_id'] === $roundId && in_array($room['phase'], ['preload', 'countdown', 'playing'], true)) {
             $round = self::decode($room['round_json']);
-            $clip = $this->catalog->clip($round['song']['clipFile']);
+            $clip = TimedRound::expired($round, $this->now()) ? null : $this->catalog->clip($round['song']['clipFile']);
             if ($clip !== null) {
                 return $clip;
             }
@@ -172,6 +173,12 @@ final class Game
             if ($room['phase'] === 'countdown' && $now >= (int) $room['start_at']) {
                 $room['phase'] = 'playing';
             }
+            if ($room['phase'] === 'playing') {
+                $round = self::decode($room['round_json']);
+                if (TimedRound::expired($round, $now)) {
+                    self::reveal($room, $players, TimedRound::winner($round), $now);
+                }
+            }
 
             $guess = $this->applyAction($room, $players, $me, $payload, $now);
             if ($room['phase'] === 'preload') {
@@ -179,6 +186,11 @@ final class Game
                 if ($online !== [] && array_diff(array_column($online, 'clip_status'), ['ready']) === []) {
                     $room['phase'] = 'countdown';
                     $room['start_at'] = $this->now() + self::START_DELAY_MS;
+                    if (!in_array('text', self::decode($room['rules_json']), true)) {
+                        $round = self::decode($room['round_json']);
+                        $round['answerEndsAt'] = $room['start_at'] + (int) $room['answer_seconds'] * 1_000;
+                        $room['round_json'] = self::encode($round);
+                    }
                 }
             }
 
@@ -274,15 +286,16 @@ final class Game
                 }
                 $rules = self::decode($room['rules_json']);
                 $answers = self::answers($payload['answers'] ?? null);
-                if ($answers === null || !Catalog::correct(self::decode($room['round_json']), $rules, $answers)) {
+                $round = self::decode($room['round_json']);
+                if (isset($round['answerEndsAt'])) {
+                    TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1);
+                    $room['round_json'] = self::encode($round);
+                    return 'saved';
+                }
+                if ($answers === null || !Catalog::correct($round, $rules, $answers)) {
                     return 'wrong';
                 }
-                $points = count(array_filter($rules, static fn(string $mode): bool => $mode !== 'off'));
-                $room['phase'] = 'reveal';
-                $room['winner_id'] = $me;
-                $room['award'] = $points;
-                $room['ended_at'] = $now;
-                $players[$me]['score'] += $points;
+                self::reveal($room, $players, $me, $now);
                 return 'won';
 
             case 'advance':
@@ -309,6 +322,18 @@ final class Game
                 break;
         }
         return null;
+    }
+
+    private static function reveal(array &$room, array &$players, ?string $winnerId, int $now): void
+    {
+        $room['phase'] = 'reveal';
+        $room['ended_at'] = $now; // The reveal becomes available on this request, even after a gap in polling.
+        $room['winner_id'] = $winnerId;
+        $room['award'] = 0;
+        if ($winnerId !== null) {
+            $room['award'] = count(array_diff(self::decode($room['rules_json']), ['off']));
+            $players[$winnerId]['score'] += $room['award'];
+        }
     }
 
     private function preload(array &$room, array &$players, array $pool, int $number): void
@@ -392,9 +417,8 @@ final class Game
             $reveal = null;
             if ($room['phase'] === 'reveal') {
                 $song = $snapshot['song'];
-                $winner = $players[$room['winner_id']];
                 $reveal = [
-                    'winnerId' => $winner['id'], 'winnerNickname' => $winner['nickname'],
+                    'winnerId' => $room['winner_id'], 'winnerNickname' => $players[$room['winner_id']]['nickname'] ?? null,
                     'points' => (int) $room['award'], 'title' => $song['title'],
                     'artist' => $song['artist'], 'releaseYear' => (int) $song['releaseYear'],
                 ];
@@ -405,8 +429,13 @@ final class Game
             $round = [
                 'id' => $room['round_id'], 'number' => (int) $room['round_number'],
                 'startAt' => $room['start_at'] === null ? null : (int) $room['start_at'],
+                'answerEndsAt' => $snapshot['answerEndsAt'] ?? null,
+                'myAnswers' => isset($snapshot['responses'][$me]) ? (object) $snapshot['responses'][$me]['answers'] : null,
                 'options' => (object) $options, 'reveal' => $reveal,
             ];
+            if ($reveal !== null && isset($snapshot['answerEndsAt'])) {
+                $round['myFeedback'] = TimedRound::feedback($snapshot, $rules, $me, $room['winner_id']);
+            }
         }
 
         return [
@@ -597,7 +626,7 @@ final class Game
         if ($input instanceof stdClass) {
             $input = get_object_vars($input);
         }
-        if (!is_array($input) || array_is_list($input)) {
+        if (!is_array($input) || ($input !== [] && array_is_list($input))) {
             return null;
         }
         foreach ($input as $answer) {
