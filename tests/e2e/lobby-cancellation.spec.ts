@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import {
-  advanceClock, clickAction, enterRoom, expect, firstPreload, lobbyTimer, readyBoth, roomURL, scores, test,
+  advanceRoomTime, clickAction, enterRoom, expect, lobbyTimer, readyBoth, roomURL, scores, test,
 } from './game-fixture';
 
 async function expectStopped(page: Page, reason: string, pending: string) {
@@ -17,7 +17,7 @@ test('an old status delivered after Ben withdraws cannot restore his consent or 
   await enterRoom(lena, ben);
   const room = await readyBoth(lena, ben);
   const running = await lena.api.status(room);
-  await Promise.all(players.map(({ api }) => advanceClock(api.context, 7_000)));
+  await advanceRoomTime(room, 7_000, [lena.api, ben.api]);
   await expect.poll(() => lobbyTimer(ben.page).textContent(), { intervals: [100] }).toBe('Spielstart in 5 s');
   await ben.page.route('**/api/status.php', async route => {
     const previous = await route.fetch();
@@ -72,9 +72,8 @@ test('Carla joining or returning stops the timer, while two ready players keep i
   const { state: ready } = await clickAction(carla.page, 'Ton testen & bereit', 'ready');
 
   await carla.page.goto('about:blank');
-  await Promise.all(players.map(({ api }) => advanceClock(api.context, 7_000)));
+  await advanceRoomTime(code, 10_000, [lena.api, ben.api], [carla.api]);
   await Promise.all([lena, ben].map(async ({ page, api }) => {
-    await api.status(code);
     const seat = page.getByRole('listitem').filter({ hasText: 'Carla' });
     await expect(seat.getByText('Offline')).toBeVisible();
     await expect(lobbyTimer(page)).toBeVisible();
@@ -97,8 +96,7 @@ test('Lena sees the two-person minimum when Ben drops out of their running timer
   await enterRoom(lena, ben);
   const room = await readyBoth(lena, ben);
   await ben.page.goto('about:blank');
-  await advanceClock(lena.api.context, 7_000);
-  await lena.api.status(room);
+  await advanceRoomTime(room, 10_000, [lena.api], [ben.api]);
   await expect(lena.page.getByRole('listitem').filter({ hasText: 'Ben' })).toContainText('Offline');
   await expect(lobbyTimer(lena.page)).toHaveCount(0);
   await expect(lena.page.getByRole('status').filter({ hasText: 'Starttimer gestoppt' }))
@@ -119,9 +117,10 @@ test('Carla keeps her seat and joins round two with no points for the missed sta
   await clickAction(carla.page, 'Ton testen & bereit', 'ready');
   await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
   await carla.page.goto('about:blank');
-  const first = await firstPreload(code, [lena.api, ben.api]);
+  await advanceRoomTime(code, 15_000, [lena.api, ben.api], [carla.api]);
+  const first = await lena.api.status(code);
+  expect(first.round?.number).toBe(1);
   expect(first.players[2]).toMatchObject({ id: joined.me, online: false });
-  await advanceClock(carla.api.context, 15_000);
 
   await lena.page.getByRole('textbox', { name: 'Interpret / Band' }).fill('Neonhafen');
   const { guess } = await clickAction(lena.page, 'Tipp abgeben', 'guess');
