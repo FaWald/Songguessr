@@ -101,6 +101,26 @@ final class PlayerWindows
         return count($this->online($now));
     }
 
+    /**
+     * @param array<string, self> $seats
+     * @return list<int> Window timeouts since the last room heartbeat, in order.
+     */
+    public static function timeouts(array $seats, int $now): array
+    {
+        $last = max(array_map(static fn(self $seat): int => $seat->lastSeenAt(), $seats));
+        $due = [];
+        foreach ($seats as $seat) {
+            foreach ($seat->byId as $window) {
+                $at = $window['last_seen_at'] + self::ONLINE_MS;
+                if ($at > $last && $at <= $now) {
+                    $due[$at] = $at;
+                }
+            }
+        }
+        sort($due);
+        return $due;
+    }
+
     public function currentAudioEnabled(): bool
     {
         return $this->byId[$this->current]['audio_enabled'];
@@ -160,7 +180,22 @@ final class PlayerWindows
 
     public function currentWindowReady(string $roundId): bool
     {
-        $window = $this->byId[$this->current];
+        return self::canPlayClip($this->byId[$this->current], $roundId);
+    }
+
+    // Once the start is scheduled, a second silent window cannot prevent play in a working one.
+    public function hasPlayableWindow(string $roundId, int $now): bool
+    {
+        foreach ($this->online($now) as $window) {
+            if (self::canPlayClip($window, $roundId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function canPlayClip(array $window, string $roundId): bool
+    {
         return $window['audio_enabled'] && $window['clip_round_id'] === $roundId && $window['clip_failures'] === 0;
     }
 

@@ -219,6 +219,13 @@ export class SongGuessrClient {
     return this.memberCommand('reveal', room => room.round ? { action: 'advance', roundId: room.round.id } : null);
   }
 
+  finishEarly(): Promise<void> {
+    const { room } = this.view;
+    if (room?.round?.earlyFinishAt == null || room.serverTime < room.round.earlyFinishAt) return Promise.resolve();
+    const { id: roundId, earlyFinishAt } = room.round;
+    return this.memberCommand(room.phase, () => ({ action: 'finishEarly', roundId, earlyFinishAt, ...this.windowAudio() }));
+  }
+
   rematch(): Promise<void> {
     return this.memberCommand('finale', () => ({ action: 'rematch' }));
   }
@@ -540,8 +547,10 @@ export class SongGuessrClient {
   }
 
   private async reportAudio(scope: Scope): Promise<void> {
-    if (this.view.room?.phase !== 'lobby' && this.view.room?.phase !== 'preload') return;
-    // A pending poll must not delay an interruption. Regular polls repeat the current state on recovery.
+    const { room, audioEnabled } = this.view;
+    if (!room || room.phase === 'finale') return;
+    // Report interruptions even during a pending poll. Restoring playback still needs a fresh status.
+    if (audioEnabled && room.phase !== 'lobby' && room.phase !== 'preload') return;
     const sequence = ++this.sequence;
     try {
       const reply = await this.api.action({ action: 'audio', room: scope.code, ...this.windowAudio() }, scope.abort.signal);
