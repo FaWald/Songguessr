@@ -1,4 +1,4 @@
-import type { Answers, AnswerSeconds, EarlyFinishTarget, RoomResponse, Rules, SessionResponse } from './protocol';
+import type { Answers, AnswerSeconds, EarlyFinishTarget, RoomResponse, Rules, SessionResponse, SongSelection } from './protocol';
 
 /**
  * Ordered within a windowVersion. clipLoaded.ok describes decoding independently of output.
@@ -8,6 +8,7 @@ export type WindowAudio = { audioEnabled: boolean; audioSequence: number };
 
 export type MemberAction =
   | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
+  | { action: 'songSelection'; songSelection: SongSelection }
   | { action: 'retryCatalog' }
   | ({ action: 'startGame'; lobbyEndsAt: number; revision: number } & WindowAudio)
   | ({ action: 'ready'; ready: boolean; revision: number } & WindowAudio)

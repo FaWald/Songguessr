@@ -159,6 +159,49 @@ withCatalogFixture(static function (array $config, string $log, Closure $setSize
     catalogCheck(count($catalog->prepare($mixed)) === 10, 'One more playable song should satisfy the minimum.');
 });
 
+withCatalogFixture(static function (array $config) use ($mixed): void {
+    $rows = json_decode(file_get_contents($config['catalogFile']), true, flags: JSON_THROW_ON_ERROR);
+    foreach (range(0, 11) as $index) {
+        $rows[$index]['genres'] = ['Synth'];
+    }
+    file_put_contents($config['catalogFile'], json_encode($rows, JSON_THROW_ON_ERROR));
+    $catalog = new Catalog($config['catalogFile'], $config['clipDir']);
+    catalogReject(static fn () => $catalog->prepare($mixed, ['mode' => 'genre', 'label' => 'Synth']),
+        'catalog_unavailable', '9 Songs');
+});
+
+withCatalogFixture(static function (array $config) use ($mixed): void {
+    $rows = json_decode(file_get_contents($config['catalogFile']), true, flags: JSON_THROW_ON_ERROR);
+    foreach (range(3, 13) as $index) {
+        $rows[$index]['playlists'] = ['Set'];
+        if ($index <= 7) {
+            $rows[$index]['playlists'][] = 'Morgen';
+        }
+        if ($index >= 7 && $index <= 12) {
+            $rows[$index]['playlists'][] = 'Abend';
+        }
+    }
+    $catalog = new Catalog($config['catalogFile'], $config['clipDir']);
+    $mix = ['mode' => 'playlistMix', 'playlists' => ['Abend', 'Morgen']];
+    $untaggedExcerpt = [...$rows[3], 'id' => 'untagged', 'playlists' => []];
+    file_put_contents($config['catalogFile'], json_encode([$untaggedExcerpt, ...$rows], JSON_THROW_ON_ERROR));
+    $pool = $catalog->prepare($mixed, $mix);
+    $ids = array_column(array_column($pool, 'song'), 'id');
+    $expected = array_map(static fn (int $n): string => "private-$n", range(4, 13));
+    catalogCheck(count($ids) === 10 && array_diff($expected, $ids) === [],
+        'The overlapping playlists must offer their ten distinct playable songs as one pool.');
+    catalogReject(static fn () => $catalog->prepare($mixed, ['mode' => 'playlist', 'label' => 'Morgen']),
+        'catalog_unavailable', '5 Songs');
+    catalogCheck(count($catalog->prepare($mixed, ['mode' => 'playlist', 'label' => 'Set'])) === 11,
+        'One playlist must offer all of its songs and exclude other songs.');
+    catalogCheck(count($catalog->prepare($mixed)) === 37, 'Mix aus allen must also keep untagged songs.');
+
+    // An untagged entry shares the fourth recording’s solution and the fifth recording’s file.
+    $bridge = [...$untaggedExcerpt, 'id' => 'bridge', 'clipFile' => $rows[4]['clipFile']];
+    file_put_contents($config['catalogFile'], json_encode([...$rows, $bridge], JSON_THROW_ON_ERROR));
+    catalogReject(static fn () => $catalog->prepare($mixed, $mix), 'catalog_unavailable', '9 Songs');
+});
+
 $prefix = 'catalog-fixture-' . bin2hex(random_bytes(6)) . '-';
 $name = static fn (string $leaf): string => $prefix . $leaf;
 $path = static fn (string $leaf): string => __DIR__ . DIRECTORY_SEPARATOR . $name($leaf);

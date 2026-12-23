@@ -61,13 +61,13 @@ async function expectVisibleScores(page: Page, lena: number, ben: number) {
   }
 }
 
-async function expectReveal(page: Page, title: string, band: string, releaseYear: number, points: number) {
+async function expectReveal(page: Page, title: string, band: string, releaseYear: number, points: number, guestPoints = 0) {
   const reveal = page.getByRole('region', { name: 'Treffer!' });
   await expect(reveal).toBeVisible();
   await expect(reveal).toContainText('Lena gewinnt die Runde.');
   await expect(reveal.getByRole('definition')).toHaveText([title, band, String(releaseYear)]);
   await expect(reveal).toContainText(points === 1 ? '+1 Punkt' : `+${points} Punkte`);
-  await expectVisibleScores(page, points, 0);
+  await expectVisibleScores(page, points, guestPoints);
   await expect(button(page, 'Tipp abgeben')).toBeHidden();
 }
 
@@ -1184,7 +1184,7 @@ for (const [benBand, verdict, feedback] of [
 
       const [clips] = await Promise.all([
         recordStops(lena, ben, info),
-        ...[lena, ben].map(({ page }) => expectReveal(page, 'Nachtbus', 'Neonhafen', start.song.releaseYear, 2)),
+        ...[lena, ben].map(({ page }) => expectReveal(page, 'Nachtbus', 'Neonhafen', start.song.releaseYear, 2, guestPoints)),
       ]);
       for (const clip of clips) {
         const elapsed = clip.stops[0].contextTime - clip.start.when;
@@ -1197,7 +1197,7 @@ for (const [benBand, verdict, feedback] of [
       await expect(ben.page.getByText('neonhafen', { exact: true })).toHaveCount(0);
       await expect(ben.page.getByText('Richtig', { exact: true })).toHaveCount(0);
       await ben.page.reload();
-      await expectReveal(ben.page, 'Nachtbus', 'Neonhafen', start.song.releaseYear, 2);
+      await expectReveal(ben.page, 'Nachtbus', 'Neonhafen', start.song.releaseYear, 2, guestPoints);
       await expectNachtbusTip(ben.page, benBand, feedback);
       await ben.page.waitForResponse(response =>
         new URL(response.url()).pathname.endsWith('/api/status.php') && response.ok(), { timeout: 6_000 });

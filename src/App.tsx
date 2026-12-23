@@ -3,6 +3,7 @@ import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { ANSWER_SECONDS, earlyFinishDecision } from './protocol';
 import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules, Standing } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
+import { SongSelectionSettings } from './SongSelectionSettings';
 
 type Controller = ReturnType<typeof useSongGuessr>;
 
@@ -234,7 +235,7 @@ function Landing({ controller }: { controller: Controller }) {
           <p className="eyebrow">02 / Spielprinzip</p>
           <h2 id="howto-heading">So läuft’s</h2>
           <ol className="howto-list">
-            <li><span>01</span><div><strong>Ton testen</strong><p>Sind mindestens zwei Personen online und alle Anwesenden bereit, läuft der Starttimer 15 Sekunden. Der Host kann mit „Jetzt starten“ die Wartezeit überspringen.</p></div></li>
+            <li><span>01</span><div><strong>Ton testen</strong><p>Sind mindestens zwei Personen online und alle Anwesenden bereit, läuft der Starttimer automatisch 15 Sekunden. Der Host kann mit „Jetzt starten“ die Wartezeit überspringen.</p></div></li>
             <li><span>02</span><div><strong>Zeitrunde</strong><p>Bei A/B/C/D zählt die erste Wahl je Kategorie. Freitext bleibt bis zum Ablauf änderbar. Dann gewinnt, wer am längsten durchgehend richtig liegt.</p></div></li>
             <li><span>03</span><div><strong>Eingaberunde</strong><p>Nur eigene Eingaben? Ihr habt beliebig viele Versuche ohne Zeitlimit. Der erste vollständig richtige Tipp gewinnt sofort.</p></div></li>
           </ol>
@@ -377,6 +378,9 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
         <p className="rule-summary" role="status">
           {room.answerSeconds === null ? 'Eingaberunde ohne Zeitlimit' : `Zeitrunde · ${room.answerSeconds} Sekunden Antwortzeit`}
         </p>
+
+        <SongSelectionSettings selection={room.songSelection} options={room.songSelectionOptions}
+          busy={controller.busy} onSave={controller.updateSongSelection} />
 
         <div className="ready-actions">
           <div className="action-group">

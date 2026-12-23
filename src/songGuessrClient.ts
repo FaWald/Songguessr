@@ -1,4 +1,4 @@
-import type { Answers, AnswerSeconds, Category, ClipStatus, Phase, RoomResponse, RoomState, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Category, ClipStatus, Phase, RoomResponse, RoomState, Rules, SongSelection } from './protocol';
 import { earlyFinishDecision } from './protocol';
 import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
 import type { Action, MemberAction, Timed, WindowAudio } from './songGuessrApi';
@@ -207,6 +207,10 @@ export class SongGuessrClient {
     return this.memberCommand('lobby', () => ({ action: 'rules', rules, answerSeconds }));
   }
 
+  updateSongSelection(songSelection: SongSelection): Promise<void> {
+    return this.memberCommand('lobby', room => room.me === room.hostId ? { action: 'songSelection', songSelection } : null);
+  }
+
   retryCatalog(): Promise<void> {
     return this.memberCommand('lobby', room => room.catalogBlocked ? { action: 'retryCatalog' } : null);
   }
@@ -275,7 +279,8 @@ export class SongGuessrClient {
     const round = room?.round;
     if (!room || round?.id !== roundId || round.answerEndsAt === null) return Promise.resolve();
     if (room.rules[category] === 'choice') {
-      if (!value || round.myAnswers?.[category] || this.pendingChoices.has(category)) return Promise.resolve();
+      const pending = this.pendingChoices.get(category);
+      if (!value || round.myAnswers?.[category] || (pending && pending.failure !== 'rejected')) return Promise.resolve();
       return this.guess({ [category]: value }, category);
     }
     // A second edit can arrive before React renders the first pending answer.
@@ -725,7 +730,9 @@ export class SongGuessrClient {
     const choices = [...this.pendingChoices.values()];
     let pendingAnswers = draft?.answers ?? null;
     if (choices.length) {
-      pendingAnswers = Object.assign({ ...(pendingAnswers ?? confirmed) }, ...choices.map(choice => choice.answers));
+      // Keep rejection feedback visible without showing the rejected option as selected.
+      const unconfirmed = choices.filter(choice => choice.failure !== 'rejected');
+      pendingAnswers = Object.assign({ ...(pendingAnswers ?? confirmed) }, ...unconfirmed.map(choice => choice.answers));
     }
     let answerStatus: SongGuessrView['answerStatus'] = timed && confirmed ? 'saved' : null;
     if (pendingAnswers) {

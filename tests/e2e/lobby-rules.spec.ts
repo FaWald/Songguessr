@@ -8,7 +8,9 @@ test('the demo explains both ways to start and both scoring rules before joining
   const start = steps.filter({ hasText: 'Starttimer' });
   await expect(start).toContainText('15 Sekunden');
   await expect(start).toContainText(/Host.*Jetzt starten/);
-  await expect(steps.filter({ hasText: 'Zeitrunde' })).toContainText(/A\/B\/C\/D.*Eingaben.*Ablauf.*durchgehend/);
+  const timed = steps.filter({ hasText: 'Zeitrunde' });
+  await expect(timed).toContainText('Bei A/B/C/D zählt die erste Wahl je Kategorie.');
+  await expect(timed).toContainText(/Freitext.*bis zum Ablauf.*änderbar.*durchgehend/);
   await expect(steps.filter({ hasText: 'Eingaberunde' })).toContainText(/ohne Zeitlimit.*erste.*richtige Tipp.*sofort/);
 });
 

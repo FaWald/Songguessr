@@ -182,8 +182,9 @@ function gameTestLegacyReveal(PDO $db, Game $game, int &$now, array &$rooms, str
         $winner => ['answers' => ['title' => 'Nachtbus', 'artist' => 'Neonhafen']],
         $guest => ['answers' => ['title' => 'NACHTBUS']],
     ];
-    $db->prepare("UPDATE sg_rooms SET phase = 'reveal', round_number = 3, ended_at = ?, winner_id = ?, award = 2, round_json = ? WHERE code = ?")
-        ->execute([$now, $winner, json_encode($snapshot, JSON_THROW_ON_ERROR), $code]);
+    $db->prepare("UPDATE sg_rooms SET phase = 'reveal', round_number = 3, ended_at = ?, winner_id = ?, award = 2,
+        round_json = ?, rules_json = ? WHERE code = ?")
+        ->execute([$now, $winner, json_encode($snapshot, JSON_THROW_ON_ERROR), json_encode($rules, JSON_THROW_ON_ERROR), $code]);
     $saveScore = $db->prepare('UPDATE sg_players SET score = ? WHERE room_code = ? AND id = ?');
     $saveScore->execute([4, $code, $winner]);
     $saveScore->execute([2, $code, $guest]);

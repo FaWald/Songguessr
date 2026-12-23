@@ -5,6 +5,8 @@
     "artist": "Neonhafen",
     "releaseYear": 2014,
     "clipFile": "clip-001.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub"],
     "titleAliases": ["Der Nachtbus", "Nacht Bus"],
     "artistAliases": ["Neon Hafen"]
   },
@@ -14,6 +16,8 @@
     "artist": "Lot & Leinen",
     "releaseYear": 1998,
     "clipFile": "clip-002.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub"],
     "titleAliases": ["Das Kreisellicht"],
     "artistAliases": ["Lot und Leinen"]
   },
@@ -23,6 +27,8 @@
     "artist": "Falterkollektiv",
     "releaseYear": 2007,
     "clipFile": "clip-003.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub"],
     "titleAliases": ["Papier-Mond"],
     "artistAliases": ["Das Falterkollektiv"]
   },
@@ -32,6 +38,8 @@
     "artist": "Splittersaat",
     "releaseYear": 2019,
     "clipFile": "clip-004.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub"],
     "titleAliases": ["Glas und Kies"],
     "artistAliases": ["Splitter Saat"]
   },
@@ -41,6 +49,8 @@
     "artist": "Moosatelier",
     "releaseYear": 1995,
     "clipFile": "clip-005.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub"],
     "titleAliases": ["Der Holzkompass"],
     "artistAliases": ["Moos Atelier"]
   },
@@ -50,6 +60,8 @@
     "artist": "Wellenbüro",
     "releaseYear": 2003,
     "clipFile": "clip-006.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub"],
     "titleAliases": ["Moewenfunk"],
     "artistAliases": ["Wellenbuero"]
   },
@@ -59,6 +71,8 @@
     "artist": "Taktgärtnerei",
     "releaseYear": 2017,
     "clipFile": "clip-007.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub"],
     "titleAliases": ["Die Zimtuhr"],
     "artistAliases": ["Taktgaertnerei"]
   },
@@ -68,6 +82,8 @@
     "artist": "Tandemwolke",
     "releaseYear": 2011,
     "clipFile": "clip-008.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub"],
     "titleAliases": ["Leiter zum Himmel"],
     "artistAliases": ["Tandem Wolke"]
   },
@@ -77,6 +93,8 @@
     "artist": "Antennenfuchs",
     "releaseYear": 2001,
     "clipFile": "clip-009.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub", "Ausklang"],
     "titleAliases": ["Kurzwelle"],
     "artistAliases": ["Antennen-Fuchs"]
   },
@@ -86,6 +104,8 @@
     "artist": "Oranger Frost",
     "releaseYear": 2022,
     "clipFile": "clip-010.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub", "Ausklang"],
     "titleAliases": ["Regen aus Kieseln"],
     "artistAliases": ["Orange Frost"]
   },
@@ -95,6 +115,8 @@
     "artist": "Kreidewiese",
     "releaseYear": 1994,
     "clipFile": "clip-011.wav",
+    "genres": ["Elektronik"],
+    "playlists": ["Plattenclub", "Ausklang"],
     "titleAliases": ["Samtstraßen"],
     "artistAliases": ["Die Kreidewiese"]
   },
@@ -104,6 +126,7 @@
     "artist": "Zirkelchor",
     "releaseYear": 2016,
     "clipFile": "clip-012.wav",
+    "playlists": ["Ausklang"],
     "titleAliases": ["Wind der Tangenten"],
     "artistAliases": ["Chor der Zirkel"]
   },

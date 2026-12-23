@@ -129,6 +129,44 @@ test('a first choice stays locked offline and retries with the same edit ID on r
   expect(currentRound(await ben.api.status(room)).myAnswers).toEqual({ year: choice.id });
 });
 
+test('a definitively rejected choice can be replaced before the deadline', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { room, round } = await startSelection(lena, ben, { title: 'off', artist: 'off', year: 'choice' }, 30);
+  const [attempted, replacement] = round.options.year!;
+  const { page, api } = ben;
+  const form = page.getByRole('form', { name: 'Dein Tipp' });
+  const status = form.getByRole('status');
+  const first = form.getByRole('radio', { name: attempted.label });
+  const next = form.getByRole('radio', { name: replacement.label });
+
+  // An option outside the live round gets a definitive rejection from PHP.
+  await page.route('**/api/action.php', route => {
+    const body = route.request().postDataJSON();
+    return route.continue(body.action === 'guess' && body.answers.year === attempted.id
+      ? { postData: JSON.stringify({ ...body, answers: { year: 'not-an-option' } }) }
+      : undefined);
+  });
+  const [rejected] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/action.php') && response.status() === 422),
+    first.click(),
+  ]);
+  expect(await rejected.json()).toMatchObject({ error: { code: 'invalid_answers' } });
+  await expect(status).toHaveText('Änderung abgelehnt');
+  expect(currentRound(await api.status(room)).myAnswers).toBeNull();
+  await expect(next).toBeEnabled({ timeout: 2_000 });
+  await expect(first).not.toBeChecked();
+
+  const [fresh] = await Promise.all([
+    page.waitForRequest(request => request.url().endsWith('/api/action.php')
+      && request.postDataJSON().answers?.year === replacement.id),
+    change(next, { year: replacement.id }),
+  ]);
+  expect(fresh.postDataJSON().changeId).not.toBe(rejected.request().postDataJSON().changeId);
+  await expect(status).toHaveText('Gesichert');
+  await expect(next).toBeChecked();
+  await expect(first).toBeDisabled();
+});
+
 test('two browsers retain their timed points after a replay, concurrent hits and a late deletion', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { room, round, song } = await startSelection(lena, ben, { title: 'off', artist: 'text', year: 'choice' });
