@@ -181,8 +181,8 @@ export class SongGuessrClient {
     return this.memberCommand('lobby', () => ({ action: 'rules', rules, answerSeconds }));
   }
 
-  removePlayer(playerId: string): Promise<void> {
-    return this.memberCommand('lobby', () => ({ action: 'removePlayer', playerId }));
+  removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void> {
+    return this.memberCommand('lobby', () => ({ action: 'removePlayer', playerId, confirmedOfflineAt }));
   }
 
   start(): Promise<void> {

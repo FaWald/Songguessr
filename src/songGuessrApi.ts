@@ -3,7 +3,7 @@ import type { Answers, AnswerSeconds, RoomResponse, Rules, SessionResponse } fro
 export type MemberAction =
   | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
   | { action: 'ready'; ready: boolean }
-  | { action: 'removePlayer'; playerId: string }
+  | { action: 'removePlayer'; playerId: string; confirmedOfflineAt: number }
   | { action: 'start' | 'rematch' }
   | { action: 'clipLoaded'; roundId: string; ok: boolean }
   | { action: 'replace' | 'advance'; roundId: string }

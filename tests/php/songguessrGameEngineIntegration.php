@@ -266,7 +266,9 @@ try {
     $brokenSong = gameTestSnapshot($db, $code);
     gameTestReject(fn() => $act($outsider, 'join', ['nickname' => 'Dana']), 409, 'invalid_phase');
     gameTestReject(fn() => $game->status($outsider, $code), 403, 'not_member');
-    gameTestReject(fn() => $act($lena, 'removePlayer', ['playerId' => $joined['me']]), 409);
+    gameTestReject(fn() => $act($lena, 'removePlayer', [
+        'playerId' => $joined['me'], 'confirmedOfflineAt' => $preload['serverTime'],
+    ]), 409, 'invalid_phase');
     gameTestReject(fn() => $game->clip($outsider, $code, $broken), 403, 'not_member');
     $brokenClip = $game->clip($ben, $code, $broken)['path'];
     gameTestCheck(is_readable($brokenClip), 'Member could not access the current preloaded clip.');
@@ -455,6 +457,7 @@ try {
     $carla = bin2hex(random_bytes(32));
     $benId = $lobbyAction($ben, 'join', ['nickname' => 'Ben'])['me'];
     $lobbyAction($carla, 'join', ['nickname' => 'Carla']);
+    $absentGuest = $lobbyAction($outsider, 'join', ['nickname' => 'Dana'])['me'];
 
     // Lena's first window goes silent while her second stays connected for over 25 seconds.
     for ($i = 0; $i < 3; $i++) {
@@ -476,13 +479,18 @@ try {
     $delegated = $game->status($carla, $lobbyCode)['state'];
     gameTestCheck($delegated['hostId'] === $benId && !$delegated['players'][0]['online'],
         'At 25,000 ms the first connected seat, Ben, must take over even when Carla polls first.');
-    gameTestReject(fn() => $lobbyAction($ben, 'removePlayer', ['playerId' => $founder['me']]), 409, 'founder_protected');
+    gameTestReject(fn() => $lobbyAction($ben, 'removePlayer', [
+        'playerId' => $founder['me'], 'confirmedOfflineAt' => $delegated['serverTime'],
+    ]), 409, 'founder_protected');
     $decision = $lobbyAction($ben, 'rules', ['rules' => $defaults, 'answerSeconds' => 45]);
     gameTestCheck(($founder['founderId'] ?? null) === $founder['me'] && ($decision['founderId'] ?? null) === $founder['me']
         && $decision['hostId'] === $benId, 'Ben must remain acting host while Lena keeps the founder seat.');
 
     $handback = $lobbyAction($lena, 'rules', ['windowId' => 'first', 'rules' => $alternative]);
     gameTestReject(fn() => $lobbyAction($ben, 'rules', ['rules' => $defaults, 'answerSeconds' => 30]), 403, 'host_only');
+    gameTestReject(fn() => $lobbyAction($ben, 'removePlayer', [
+        'playerId' => $absentGuest, 'confirmedOfflineAt' => $decision['serverTime'],
+    ]), 403, 'host_only');
     foreach ([$handback, $game->status($ben, $lobbyCode)['state'], $game->status($carla, $lobbyCode)['state']] as $state) {
         gameTestCheck($state['hostId'] === $founder['me'] && $state['revision'] === $handback['revision']
             && $state['rules'] === $alternative && $state['answerSeconds'] === 45,
@@ -532,19 +540,41 @@ try {
     $now++;
     $single = $game->status($lena, $fullCode)['state']['players'][1];
     gameTestCheck($single['online'] && $single['onlineWindows'] === 1, 'Only the first window must time out at 10,000 ms.');
+    gameTestReject(fn() => $fullAction($lena, 'removePlayer', [
+        'playerId' => $benSeat, 'confirmedOfflineAt' => $now,
+    ]), 409, 'player_online');
     $back = $game->status($ben, $fullCode, 'first-tab', 2)['state'];
     gameTestCheck($back['me'] === $benSeat && $back['players'][1]['onlineWindows'] === 2,
         'A returning window must count again for its seat.');
-    gameTestReject(fn() => $fullAction($lena, 'removePlayer', ['playerId' => $benSeat]), 409, 'player_online');
     $now += 10_000;
     $before = $game->status($lena, $fullCode)['state'];
     gameTestCheck(!$before['players'][1]['online'] && $before['players'][1]['onlineWindows'] === 0,
         'A seat must be offline once all of its windows have timed out.');
     $replacement = bin2hex(random_bytes(32));
     gameTestReject(fn() => $fullAction($replacement, 'join', ['nickname' => 'Ben B.']), 409, 'room_full');
-    gameTestReject(fn() => $fullAction($cem, 'removePlayer', ['playerId' => $benSeat]), 403, 'host_only');
-    $released = $fullAction($lena, 'removePlayer', ['playerId' => $benSeat])['state'];
-    gameTestCheck(count($released['players']) === 5 && $released['revision'] > $before['revision']
+    $confirmation = ['playerId' => $benSeat, 'confirmedOfflineAt' => $before['serverTime']];
+    gameTestReject(fn() => $fullAction($cem, 'removePlayer', $confirmation), 403, 'host_only');
+    gameTestReject(fn() => $fullAction($lena, 'removePlayer', ['playerId' => $benSeat]), 400, 'confirmation_required');
+    gameTestReject(fn() => $fullAction($lena, 'removePlayer', ['confirmedOfflineAt' => $now + 1] + $confirmation),
+        400, 'confirmation_required');
+    gameTestCheck($game->status($lena, $fullCode)['state']['players'] === $before['players'],
+        'Without confirmation Ben must keep his seat in the full lobby.');
+
+    // Ben returns in his other window while Lena is deciding, then loses contact again.
+    $now++;
+    $game->status($ben, $fullCode, 'second-tab');
+    gameTestReject(fn() => $fullAction($lena, 'removePlayer', $confirmation), 409, 'player_online');
+    $now += 9_999;
+    gameTestReject(fn() => $fullAction($lena, 'removePlayer', $confirmation), 409, 'player_online');
+    $now++;
+    gameTestReject(fn() => $fullAction($lena, 'removePlayer', $confirmation), 409, 'stale_confirmation');
+    $again = $game->status($lena, $fullCode)['state'];
+    gameTestCheck($again['players'][1]['id'] === $benSeat && !$again['players'][1]['online'],
+        'The earlier confirmation must not release a guest who has since returned and gone offline again.');
+    $released = $fullAction($lena, 'removePlayer', [
+        'playerId' => $benSeat, 'confirmedOfflineAt' => $again['serverTime'],
+    ])['state'];
+    gameTestCheck(count($released['players']) === 5 && $released['revision'] > $again['revision']
         && !in_array($benSeat, array_column($released['players'], 'id'), true), 'The host did not free the offline seat.');
     gameTestReject(fn() => $game->status($ben, $fullCode), 403, 'not_member');
     $refilled = $fullAction($replacement, 'join', ['nickname' => 'Ben B.'])['state'];
@@ -560,6 +590,19 @@ try {
     gameTestCheck((int) $remainingMembers->fetchColumn() === 0, 'Expired room left orphaned membership records.');
     gameTestCheck($game->status($lena, $code)['state']['revision'] === $exhausted['revision']
         && $db->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn() === $timeout, 'Housekeeping affected an active room or connection setting.');
+
+    // Ben won the shortened game. A replacement can take his name only after the host opens the rematch lobby and releases his seat.
+    $now += 10_000;
+    gameTestReject(fn() => $act($lena, 'removePlayer', [
+        'playerId' => $joined['me'], 'confirmedOfflineAt' => $now,
+    ]), 409, 'invalid_phase');
+    $rematch = $act($lena, 'rematch')['state'];
+    $act($lena, 'removePlayer', ['playerId' => $joined['me'], 'confirmedOfflineAt' => $rematch['serverTime']]);
+    $newBen = $act($replacement, 'join', ['nickname' => 'Ben'])['state'];
+    gameTestCheck($newBen['me'] !== $joined['me'] && $newBen['players'][1]['id'] === $newBen['me']
+        && $newBen['players'][1]['score'] === 0 && !$newBen['players'][1]['ready']
+        && $newBen['round'] === null && $newBen['previousReveal'] === null,
+        'A replacement in the rematch lobby must start with a fresh seat and no earlier results.');
     echo "Game engine integration passed (two-process join and scoring races included).\n";
 } finally {
     unlink($catalogFile);

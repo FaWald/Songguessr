@@ -379,13 +379,53 @@ test('the host can free an offline seat and an invite still admits a replacement
   const joined = await enterRoom(lena, ben);
   const lobby = lena.page.getByRole('region', { name: 'Mitspielende' });
   const seat = lobby.getByRole('listitem').filter({ hasText: 'Ben' });
-  const release = 'Platz freigeben: Ben';
+  const release = button(lena.page, 'Platz freigeben: Ben');
+  const dialog = lena.page.getByRole('dialog', { name: 'Platz von Ben freigeben?' });
+  const confirm = 'Ja, Platz freigeben';
   await expect(seat.getByText('Online', { exact: true })).toBeVisible();
-  await expect(button(lena.page, release)).toHaveCount(0);
+  await expect(release).toHaveCount(0);
 
+  await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  const last = await ben.api.status(joined.code);
+  expect(last.players[1].ready).toBe(true);
   await ben.page.close();
-  await expect(button(lena.page, release)).toBeVisible({ timeout: 15_000 });
-  const { state: freed } = await clickAction(lena.page, release, 'removePlayer');
+  await expect(release).toBeVisible({ timeout: 15_000 });
+  expect((await lena.api.status(joined.code)).serverTime - last.serverTime).toBeGreaterThanOrEqual(10_000);
+  await release.click();
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Spitzname');
+  const cancel = dialog.getByRole('button', { name: 'Abbrechen' });
+  await expect(cancel).toBeFocused();
+  await cancel.click();
+  await expect(dialog).toBeHidden();
+  await expect(release).toBeFocused();
+  expect((await lena.api.status(joined.code)).players[1]).toMatchObject({ id: joined.me, online: false });
+
+  // Ben returns while the dialog is open. Hold Lena's poll so she confirms the old view.
+  await release.click();
+  await expect(dialog).toBeVisible();
+  let hold!: (route: Route) => void;
+  const nextPoll = new Promise<Route>(resolve => { hold = resolve; });
+  await lena.page.route('**/api/status.php', hold, { times: 1 });
+  const poll = await nextPoll;
+  try {
+    expect((await ben.api.status(joined.code)).me).toBe(joined.me);
+    const [late] = await Promise.all([
+      lena.page.waitForResponse('**/api/action.php'),
+      button(lena.page, confirm).click(),
+    ]);
+    expect(late.status()).toBe(409);
+    expect(await late.json()).toMatchObject({ error: { code: 'player_online' } });
+  } finally {
+    await poll.continue();
+  }
+  await expect(lena.page.getByRole('alert')).toContainText('verbundenen Person');
+  await expect(seat.getByText('Online', { exact: true })).toBeVisible();
+  await expect(release).toHaveCount(0);
+
+  await expect(release).toBeVisible({ timeout: 15_000 });
+  await release.click();
+  const { state: freed } = await clickAction(lena.page, confirm, 'removePlayer');
   expect(freed.players.map(player => player.nickname)).toEqual(['Lena']);
   await expect(seat).toHaveCount(0);
 
@@ -394,6 +434,9 @@ test('the host can free an offline seat and an invite still admits a replacement
   await carla.page.getByRole('textbox', { name: 'Spitzname' }).fill('Carla');
   const { state: refilled } = await clickAction(carla.page, 'Beitreten', 'join');
   expect(refilled.players.map(player => player.nickname)).toEqual(['Lena', 'Carla']);
+  expect(refilled.me).not.toBe(joined.me);
+  expect(refilled.players[1]).toMatchObject({ id: refilled.me, score: 0, ready: false });
+  expect(refilled).toMatchObject({ round: null, previousReveal: null });
   await expect(lobby.getByText('Carla', { exact: true })).toBeVisible();
 });
 
