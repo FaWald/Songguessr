@@ -542,7 +542,7 @@ test('a rejoin resets the wait and a hit just before a voluntary finish still sc
   await finish.click();
   // A correct tip reaches the locked room just ahead of the already confirmed finish.
   await lena.page.route('**/api/action.php', async route => {
-    await lena.api.action({ action: 'guess', room, roundId: first.id, answers: { artist: 'Neonhafen' } });
+    await lena.api.action({ action: 'guess', room, roundId: first.id, changeId: 'hit', answers: { artist: 'Neonhafen' } });
     await route.continue();
   }, { times: 1 });
   const [late] = await Promise.all([lena.page.waitForResponse('**/api/action.php'), button(lena.page, 'Zum Finale').click()]);
@@ -1045,7 +1045,7 @@ for (const [benBand, verdict, feedback] of [
       }));
     });
 
-    const lateEdit = { action: 'guess', room, roundId: round.id, answers: { title: nachtbus.id, artist: 'Neonhafen' } } as const;
+    const lateEdit = { action: 'guess', room, roundId: round.id, changeId: 'late', answers: { title: nachtbus.id, artist: 'Neonhafen' } } as const;
     const result = await test.step('A late edit and reload preserve the 2:0 result without replaying Nachtbus', async () => {
       await atSecond(ben.page, 13);
       const edit = await holdNext(ben.page, 'action', () => artist(ben.page).fill(lateEdit.answers.artist));

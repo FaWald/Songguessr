@@ -9,6 +9,7 @@ function gameTestNachtbusReveal(Game $game, int &$now, array &$rooms, string $le
         ['code' => $code, 'round' => $round] = $start;
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $edit = static fn(string $who, string $artist): array => $game->action($who, [
+            'changeId' => bin2hex(random_bytes(8)),
             'action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => ['title' => $title, 'artist' => $artist],
         ]);
 
@@ -83,7 +84,8 @@ function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $l
         ] as [$second, $who, $artist]) {
             $now = $round['startAt'] + $second * 1_000;
             $answers = compact('title', 'artist');
-            $reply = $game->action($who, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+            $reply = $game->action($who, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
+                'changeId' => "edit-$second", 'answers' => $answers]);
             $state = $reply['state'];
             gameTestCheck($reply['guess'] === 'saved' && $state['phase'] === 'playing'
                 && (array) $state['round']['myAnswers'] === $answers && !isset($state['round']['myFeedback'])
@@ -107,6 +109,7 @@ function gameTestTimedWindows(Game $game, int &$now, array &$rooms, string $lena
         ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $edit = static fn(array $window, string $artist): array => $game->action($ben, $window + [
+            'changeId' => bin2hex(random_bytes(8)),
             'action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => ['title' => $title, 'artist' => $artist],
         ]);
         $now = $round['startAt'];
@@ -153,7 +156,7 @@ function gameTestMixedFormats(Game $game, int &$now, array &$rooms, string $lena
         }
         ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
         $save = static fn(string $who, array $answers): array => $game->action($who,
-            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'changeId' => bin2hex(random_bytes(8)), 'answers' => $answers]);
         $correct = array_intersect_key($song, array_diff($rules, ['off']));
         foreach ($round['options'] as $category => $options) {
             $correct[$category] = array_column($options, 'id', 'label')[$song[$category]];

@@ -49,7 +49,7 @@ function gameTestReplacementRace(PDO $db, Game $game, int &$now, array &$rooms, 
     $now = $first['startAt'];
     $title = array_column($first['options']->title, 'id', 'label')['Nachtbus'];
     $game->action($lena, ['action' => 'guess', 'room' => $code, 'roundId' => $first['id'],
-        'answers' => ['title' => $title, 'artist' => 'Neonhafen']]);
+        'changeId' => 'hit', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']]);
     $now = $first['answerEndsAt'];
     $now = $game->status($lena, $code)['state']['round']['advanceAt'];
     $second = $game->action($lena, ['action' => 'advance', 'room' => $code, 'roundId' => $first['id']])['state']['round'];
@@ -76,7 +76,7 @@ function gameTestReplacementRace(PDO $db, Game $game, int &$now, array &$rooms, 
         'Both seats must preload new choices in round two with Lena’s score intact.');
 
     gameTestReject(fn() => $game->action($ben, $report + ['audioSequence' => 4, 'ok' => true]), 409, 'stale_round');
-    $old = $game->action($ben, ['action' => 'guess', 'room' => $code, 'roundId' => $second['id'], 'answers' => []]);
+    $old = $game->action($ben, ['action' => 'guess', 'room' => $code, 'roundId' => $second['id'], 'changeId' => 'clear', 'answers' => []]);
     $seen = $game->status($ben, $code)['state'];
     gameTestCheck($old['guess'] === 'closed' && $seen['revision'] === $accepted[0]['revision']
         && $seen['round']['options']->title === $replacement['options']['title']

@@ -37,7 +37,7 @@ function gameTestRoomWithHistory(Game $game, int &$now, array &$rooms, string $a
     $now = $first['startAt'];
     $title = array_column($first['options']->title, 'id', 'label')['Nachtbus'];
     $game->action($benWins ? $ben : $lena, ['action' => 'guess', 'room' => $code, 'roundId' => $first['id'],
-        'answers' => ['title' => $title, 'artist' => 'Neon Hafen']]);
+        'changeId' => 'first-hit', 'answers' => ['title' => $title, 'artist' => 'Neon Hafen']]);
     $now = $first['answerEndsAt'];
     $end = $game->status($lena, $code)['state'];
     $now = $end['round']['advanceAt'];

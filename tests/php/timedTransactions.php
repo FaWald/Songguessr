@@ -23,6 +23,7 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $now++;
     $cleared = $game->action($ben, $clear)['state'];
     $now++;
+    gameTestReject(fn() => $game->action($ben, $tip + ['answers' => $hit['answers']]), 400, 'invalid_payload');
     $retry = $game->action($ben, $hit);
     gameTestCheck($retry['guess'] === 'saved' && $retry['state']['revision'] === $cleared['revision']
         && (array) $retry['state']['round']['myAnswers'] === [],

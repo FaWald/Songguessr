@@ -239,6 +239,7 @@ try {
     gameTestLobbyTimeout($game, $now, $rooms, $lena, $ben);
     gameTestLobbyReadiness($game, $now, $rooms);
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
+    gameTestInputWindows($game, $now, $rooms, $lena, $ben);
     gameTestPreloadWait($game, $now, $rooms, $lena, $ben);
     gameTestEarlyFinish($db, $game, $now, $rooms, $lena, $ben);
     gameTestBlockedStart($game, $now, $rooms, $lena, $ben);
@@ -494,7 +495,7 @@ try {
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $roundId, 'ok' => true,
         'audioEnabled' => true, 'audioSequence' => 5])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The returning second seat should complete preload.');
-    $now += 26_000;
+    gameTestStayOnline($game, $now, $code, $now + 26_000, $ben);
     $playing = $game->status($ben, $code)['state'];
     gameTestStaleTip($game, $ben, $tip, $playing); // The last correct tip from the previous game.
     gameTestCheck($playing['hostId'] === $joined['me'] && $playing['phase'] === 'playing', 'Host role did not transfer to the online player.');
@@ -508,7 +509,7 @@ try {
             && $open['answerSeconds'] === null && array_column($open['players'], 'score') === [0, 0],
             'Year-only guesses must remain open and unscored after repeated wrong years.');
     }
-    $now = $countdown['round']['startAt'] + 120_000;
+    gameTestStayOnline($game, $now, $code, $countdown['round']['startAt'] + 120_000, $ben);
     $won = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['year' => (string) $year]]);
     gameTestCheck($won['guess'] === 'won' && $won['state']['phase'] === 'reveal' && $won['state']['round']['reveal']['points'] === 1
         && array_column($won['state']['players'], 'score') === [0, 1]

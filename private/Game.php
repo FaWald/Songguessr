@@ -481,13 +481,13 @@ final class Game
                 if ($room['phase'] !== 'playing') {
                     return 'closed';
                 }
+                if (!$players[$me]['windows']->currentWindowReady($room['round_id'])) {
+                    throw new GameError(409, 'window_not_ready', 'Zum Mitraten brauchst du in diesem Spielfenster Ton und den aktuellen Clip.');
+                }
                 $rules = self::decode($room['rules_json']);
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
                 if (isset($round['answerEndsAt'])) {
-                    if (!$players[$me]['windows']->currentWindowReady($room['round_id'])) {
-                        throw new GameError(409, 'window_not_ready', 'Zum Mitraten brauchst du in diesem Spielfenster Ton und den aktuellen Clip.');
-                    }
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
                         self::timedChangeKey($payload), $payload['windowId'] ?? '');
                     $room['round_json'] = self::encode($round);
@@ -1044,12 +1044,9 @@ final class Game
         return $payload[$key];
     }
 
-    private static function timedChangeKey(array $payload): ?string
+    private static function timedChangeKey(array $payload): string
     {
-        if (!array_key_exists('changeId', $payload)) {
-            return null; // Clients without a change ID submit a fresh edit each time.
-        }
-        $id = $payload['changeId'];
+        $id = $payload['changeId'] ?? null;
         if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $id)) {
             throw new GameError(400, 'invalid_payload', 'Die Kennung der Änderung ist ungültig.');
         }

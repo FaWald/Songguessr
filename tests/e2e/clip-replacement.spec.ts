@@ -116,7 +116,7 @@ for (const failureRound of [1, 9]) {
       used.add(song.clipFile);
       await expect.poll(async () => (await lena.api.status(room)).phase).toBe('countdown');
       await advanceRoomTime(room, 3_500, windows);
-      const reveal = await ben.api.action({ action: 'guess', room, roundId, answers: { artist: song.artist } });
+      const reveal = await ben.api.action({ action: 'guess', room, roundId, changeId: 'band', answers: { artist: song.artist } });
       expect(reveal.guess).toBe('won');
       expect(scores(reveal.state)).toEqual({ Lena: 0, Ben: number });
       if (number === 9) await expect(lena.page.getByRole('button', { name: 'Zum Finale' })).toBeDisabled();

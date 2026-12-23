@@ -285,9 +285,9 @@ export class SongGuessrClient {
     this.pendingGuess = ticket;
     this.updatePlayback({ error: null, guessFeedback: null });
     // The first edit may overtake a poll sent before audio was enabled. Keep its ID across retries.
-    const edit = round.answerEndsAt === null ? {} : { changeId: String(ticket.sequence), ...this.windowAudio() };
+    const changeId = String(ticket.sequence);
     const submit = () => this.api.action(
-      { action: 'guess', room: scope.code, roundId: round.id, answers, ...edit }, scope.abort.signal);
+      { action: 'guess', room: scope.code, roundId: round.id, answers, changeId, ...this.windowAudio() }, scope.abort.signal);
     try {
       let reply = await submit();
       const { state, guess } = reply.value;

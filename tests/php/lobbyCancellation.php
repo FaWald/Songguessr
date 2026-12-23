@@ -131,7 +131,7 @@ function gameTestLobbyReturn(Game $game, int &$now, array &$rooms, string $lena,
     $countdown = $game->action($ben, $loaded)['state']['round'];
     $now = $countdown['startAt'];
     $title = array_column($countdown['options']->title, 'id', 'label')['Nachtbus'];
-    $game->action($lena, $round + ['action' => 'guess', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']]);
+    $game->action($lena, $round + ['action' => 'guess', 'changeId' => 'hit', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']]);
     $now = $countdown['answerEndsAt'];
     $result = $game->status($lena, $code)['state'];
     $returned = $game->status($carla, $code)['state'];

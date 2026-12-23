@@ -15,8 +15,8 @@ final class TimedRound
         ?array $answers,
         int $now,
         int $revision,
-        ?string $changeKey = null,
-        string $windowId = '',
+        string $changeKey,
+        string $windowId,
     ): void {
         if ($answers === null) {
             throw new GameError(422, 'invalid_answers', 'Der Antwortstand ist ungültig.');
@@ -31,12 +31,10 @@ final class TimedRound
             }
         }
         // New edits can repeat earlier values or arrive out of order. Only accepted IDs identify retries.
-        if ($changeKey !== null) {
-            if (isset($round['acceptedChanges'][$playerId][$changeKey])) {
-                return;
-            }
-            $round['acceptedChanges'][$playerId][$changeKey] = true;
+        if (isset($round['acceptedChanges'][$playerId][$changeKey])) {
+            return;
         }
+        $round['acceptedChanges'][$playerId][$changeKey] = true;
         // The locked room revision orders new hits accepted in the same millisecond.
         $hit = Catalog::correct($round, $rules, $answers)
             ? ($round['responses'][$playerId]['hit'] ?? [$now, $revision])

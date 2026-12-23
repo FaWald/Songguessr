@@ -73,7 +73,8 @@ function gameTestBlockedAfterReveal(Game $game, int &$now, array &$rooms, string
         $now = $first['startAt'];
         if ($points === 1) {
             $year = array_column($first['options']->year, 'id', 'label')['2014'];
-            $game->action($ben, ['action' => 'guess', 'room' => $code, 'roundId' => $first['id'], 'answers' => ['year' => $year]]);
+            $game->action($ben, ['action' => 'guess', 'room' => $code, 'roundId' => $first['id'],
+                'changeId' => 'year', 'answers' => ['year' => $year]]);
         }
         gameTestStayOnline($game, $now, $code, $first['answerEndsAt'], $lena, $ben);
         $reveal = $game->status($lena, $code)['state']['round'];
@@ -224,7 +225,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     gameTestReject(fn() => $game->action($lena, $finish), 409, 'early_finish_unavailable');
     $now = $round['startAt'];
     $game->action($lena, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
-        'answers' => ['year' => array_column($round['options']->year, 'id', 'label')['2014']]]);
+        'changeId' => 'year', 'answers' => ['year' => array_column($round['options']->year, 'id', 'label')['2014']]]);
     gameTestStayOnline($game, $now, $code, $round['answerEndsAt'] - 1, $lena);
     $open = $game->status($lena, $code)['state'];
     gameTestCheck($open['phase'] === 'playing' && !isset($open['round']['earlyFinishAt'])

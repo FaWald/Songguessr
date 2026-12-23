@@ -23,7 +23,8 @@ function gameTestEarlyGuesses(Game $game, int &$now, array &$rooms, string $lena
         $round = $start['round'];
         $timed = $mode === 'choice';
         $answer = $timed ? array_column($round['options']->year, 'id', 'label')['2014'] : '2014';
-        $tip = ['action' => 'guess', 'room' => $start['code'], 'roundId' => $round['id'], 'answers' => ['year' => $answer]];
+        $tip = ['action' => 'guess', 'room' => $start['code'], 'roundId' => $round['id'],
+            'changeId' => 'early-year', 'answers' => ['year' => $answer]];
         foreach ([200, 1] as $lead) {
             $now = $round['startAt'] - $lead;
             $early = $game->action($ben, $tip);
@@ -86,7 +87,7 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
         $state = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
         ['code' => $code, 'round' => $round] = $state;
         $change = static fn(string $who, array $answers): array => $game->action($who,
-            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'changeId' => bin2hex(random_bytes(8)), 'answers' => $answers]);
         $song = ['title' => 'Nachtbus', 'artist' => 'Neonhafen', 'year' => '2014'];
         $correct = [];
         foreach ($round['options'] as $category => $options) {
@@ -129,7 +130,7 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
         ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $year, 15);
         $answer = ['year' => array_column($round['options']->year, 'id', 'label')['2014']];
         $change = static fn(string $who, array $answers): array => $game->action($who,
-            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'changeId' => bin2hex(random_bytes(8)), 'answers' => $answers]);
         $now = $round['startAt'] + 3_000;
         $change($ben, $answer); // Ben loses contact immediately after this save.
         $now = $round['startAt'] + 5_000;

@@ -13,6 +13,23 @@ function gameTestCountdownPreload(Game $game, int &$now, array &$rooms, string $
     return gameTestFirstPreload($game, $now, $code, array_filter([$lena, $ben, $carla]));
 }
 
+function gameTestInputWindows(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $input = ['title' => 'off', 'artist' => 'off', 'year' => 'text'];
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $input, 15);
+    $now = $round['startAt'];
+    $tip = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => ['year' => '2014']];
+    $second = ['windowId' => 'second'];
+    $game->status($ben, $code, 'second', 1, true, 1);
+    gameTestReject(fn() => $game->action($ben, $second + $tip), 409, 'window_not_ready');
+    $game->action($ben, $second + ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'],
+        'ok' => true, 'audioEnabled' => false, 'audioSequence' => 2]);
+    gameTestReject(fn() => $game->action($ben, $second + $tip), 409, 'window_not_ready');
+    $win = $game->action($ben, $tip + ['audioEnabled' => true, 'audioSequence' => 2]);
+    gameTestCheck($win['guess'] === 'won' && array_column($win['state']['players'], 'score') === [0, 1],
+        'Only Ben’s own ready window may win the input round.');
+}
+
 function gameTestCountdown(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     foreach ([false, true] as $successFirst) {

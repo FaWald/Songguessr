@@ -68,7 +68,7 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
     });
 
     const first = await enterPlaying(lena.api, ben.api, initial);
-    const correct = { action: 'guess', room, roundId: first.roundId, answers: { year: first.year } } as const;
+    const correct = { action: 'guess', room, roundId: first.roundId, changeId: 'first', answers: { year: first.year } } as const;
     await test.step('An unrelated room session cannot access this room, clip or guessing endpoint', async () => {
       await expectNotMember(cora.api.rawStatus(room));
       await expectNotMember(cora.api.clip(room, first.roundId));
@@ -85,8 +85,9 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
       const accepted = entries.find(entry => entry.guess === 'won')!;
       const winnerId = accepted.state.me;
       const winnerScore = winnerId === created.me ? { Lena: 1, Ben: 0 } : { Lena: 0, Ben: 1 };
-      const winner = winnerId === created.me ? lena.api : guestRaceApi;
-      const retries = await Promise.all([winner.action(correct), winner.action(correct)]);
+      const [winner, peer] = winnerId === created.me ? [lena.api, await lena.api.onRaceServer()] : [ben.api, guestRaceApi];
+      const retries = await Promise.all([winner.action(correct), peer.action(correct)]);
+      expect(retries.map(entry => entry.state.me)).toEqual([winnerId, winnerId]);
       expect(retries.map(entry => entry.guess)).toEqual(['closed', 'closed']);
       const replies = [...entries, ...retries].map(entry => entry.state);
       for (const state of [...replies, await lena.api.status(room), await ben.api.status(room)]) {
@@ -139,7 +140,7 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
         played.add(active.clipFile);
         const winner = number % 2 === 0 ? evenWinner : oddWinner;
         const reply = await winner.api.action({
-          action: 'guess', room, roundId: active.roundId, answers: { year: active.year },
+          action: 'guess', room, roundId: active.roundId, changeId: `year-${number}`, answers: { year: active.year },
         });
         expect(reply.guess).toBe('won');
         const { state } = await advanceAfterReveal(lena.api, ben.api, reply.state);
@@ -196,7 +197,7 @@ test('Ben can read a missed finale in the rematch lobby; Carla and a replacement
   const first = currentRound(await ben.api.status(room));
   const title = first.options.title!.find(option => option.label === 'Nachtbus')!.id;
   for (const [player, artist] of [[lena, 'Mein privater Tipp'], [ben, 'Neon Hafen']] as const) {
-    const result = await player.api.action({ action: 'guess', room, roundId: first.id, answers: { title, artist } });
+    const result = await player.api.action({ action: 'guess', room, roundId: first.id, changeId: 'band', answers: { title, artist } });
     expect(result.guess).toBe('saved');
   }
 
