@@ -9,6 +9,8 @@ export type Phase = 'lobby' | 'preload' | 'countdown' | 'playing' | 'reveal' | '
 export interface Player {
   id: string;
   nickname: string;
+  consented: boolean;
+  audioEnabled: boolean; // All connected windows of this seat.
   ready: boolean;
   online: boolean;
   onlineWindows: number;

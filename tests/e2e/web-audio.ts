@@ -46,6 +46,12 @@ export async function installAudioProbe(context: BrowserContext) {
     };
 
     // Call the native methods; only observe the live context clock and the native ended event.
+    let toneContext: BaseAudioContext | undefined;
+    const playTone = OscillatorNode.prototype.start;
+    OscillatorNode.prototype.start = function (this: OscillatorNode, ...args: Parameters<typeof playTone>) {
+      playTone.apply(this, args);
+      toneContext = this.context;
+    };
     proto.start = function (this: AudioBufferSourceNode, ...args: Parameters<typeof start>) {
       const [when = 0, offset = 0] = args;
       const sample = {
@@ -78,8 +84,8 @@ export async function installAudioProbe(context: BrowserContext) {
       contextState: node.context.state,
     }));
     window.suspendSongGuessrAudio = async () => {
-      const audio = started.at(-1)?.node.context;
-      if (!(audio instanceof AudioContext)) throw new Error('No clip to suspend');
+      const audio = started.at(-1)?.node.context ?? toneContext;
+      if (!(audio instanceof AudioContext)) throw new Error('No clip or test tone to suspend');
       await audio.suspend();
     };
   });

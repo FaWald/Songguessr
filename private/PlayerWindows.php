@@ -5,26 +5,29 @@ final class PlayerWindows
 {
     private const ONLINE_MS = 10_000;
 
-    /** @var array<string, array{version: int, last_seen_at: int}> */
+    /** @var array<string, array{version: int, audio_enabled: bool, audio_sequence: int, last_seen_at: int}> */
     private array $byId = [];
     private string $current;
 
     /** @return array<string, self> Indexed by seat owner within the locked room. */
     public static function inRoom(PDO $db, string $code): array
     {
-        $query = $db->prepare('SELECT player_id, window_id, window_version, last_seen_at FROM sg_windows WHERE room_code = ?');
+        $query = $db->prepare('SELECT player_id, window_id, window_version, audio_enabled, audio_sequence, last_seen_at
+            FROM sg_windows WHERE room_code = ?');
         $query->execute([$code]);
         $seats = [];
         while ($row = $query->fetch(PDO::FETCH_ASSOC)) {
             $windows = $seats[$row['player_id']] ??= new self();
             $windows->byId[$row['window_id']] = [
-                'version' => (int) $row['window_version'], 'last_seen_at' => (int) $row['last_seen_at'],
+                'version' => (int) $row['window_version'], 'audio_enabled' => (bool) $row['audio_enabled'],
+                'audio_sequence' => (int) $row['audio_sequence'], 'last_seen_at' => (int) $row['last_seen_at'],
             ];
         }
         return $seats;
     }
 
-    public function heartbeat(array $payload, int $now): void
+    /** Returns true when a reload replaced the previous document in this window. */
+    public function heartbeat(array $payload, int $now): bool
     {
         $id = $payload['windowId'] ?? null;
         $version = $payload['windowVersion'] ?? 1;
@@ -34,31 +37,72 @@ final class PlayerWindows
         }
         // Clients without a window identifier have one implicit window per seat.
         $this->current = $id ?? '';
-        if (($this->byId[$this->current]['version'] ?? 0) > $version) {
+        $previous = $this->byId[$this->current] ?? null;
+        if ($previous !== null && $previous['version'] > $version) {
             throw new GameError(409, 'stale_window', 'Dieses Spielfenster wurde bereits neu geladen.');
         }
-        $this->byId[$this->current] = ['version' => $version, 'last_seen_at' => $now];
+        $reloaded = $previous !== null && $previous['version'] < $version;
+        $window = $previous === null || $reloaded
+            ? ['version' => $version, 'audio_enabled' => false, 'audio_sequence' => 0, 'last_seen_at' => $now]
+            : $previous;
+        if ($now - $window['last_seen_at'] >= self::ONLINE_MS) {
+            $window['audio_enabled'] = false;
+        }
+
+        // An action and a status poll can arrive out of order within the same document.
+        $audio = $payload['audioEnabled'] ?? null;
+        $sequence = $payload['audioSequence'] ?? null;
+        if ($audio !== null || $sequence !== null || ($payload['action'] ?? null) === 'audio') {
+            if (!is_bool($audio) || !is_int($sequence) || $sequence < 1 || $sequence > 4_294_967_295) {
+                throw new GameError(400, 'invalid_payload', 'Die Tonfreigabe ist ungültig.');
+            }
+            if ($sequence > $window['audio_sequence']) {
+                $window['audio_enabled'] = $audio;
+                $window['audio_sequence'] = $sequence;
+            }
+        }
+        $window['last_seen_at'] = $now;
+        $this->byId[$this->current] = $window;
+        return $reloaded;
     }
 
     public function save(PDO $db, string $code, string $playerId): void
     {
         $window = $this->byId[$this->current];
-        $query = $db->prepare('INSERT INTO sg_windows (room_code, player_id, window_id, window_version, last_seen_at)
-            VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE window_version = ?, last_seen_at = ?');
+        $query = $db->prepare('INSERT INTO sg_windows
+            (room_code, player_id, window_id, window_version, audio_enabled, audio_sequence, last_seen_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE window_version = VALUES(window_version),
+            audio_enabled = VALUES(audio_enabled), audio_sequence = VALUES(audio_sequence), last_seen_at = VALUES(last_seen_at)');
         $query->bindValue(1, $code);
         $query->bindValue(2, $playerId);
         $query->bindValue(3, $this->current);
         $query->bindValue(4, $window['version'], PDO::PARAM_INT);
-        $query->bindValue(5, $window['last_seen_at'], PDO::PARAM_INT);
-        $query->bindValue(6, $window['version'], PDO::PARAM_INT);
+        $query->bindValue(5, (int) $window['audio_enabled'], PDO::PARAM_INT);
+        $query->bindValue(6, $window['audio_sequence'], PDO::PARAM_INT);
         $query->bindValue(7, $window['last_seen_at'], PDO::PARAM_INT);
         $query->execute();
     }
 
     public function onlineCount(int $now): int
     {
-        return count(array_filter($this->byId,
-            static fn(array $window): bool => $now - $window['last_seen_at'] < self::ONLINE_MS));
+        return count($this->online($now));
+    }
+
+    public function currentAudioEnabled(): bool
+    {
+        return $this->byId[$this->current]['audio_enabled'];
+    }
+
+    public function allAudioEnabled(int $now): bool
+    {
+        $online = $this->online($now);
+        return $online !== [] && !in_array(false, array_column($online, 'audio_enabled'), true);
+    }
+
+    private function online(int $now): array
+    {
+        return array_filter($this->byId,
+            static fn(array $window): bool => $now - $window['last_seen_at'] < self::ONLINE_MS);
     }
 
     public function lastSeenAt(): int

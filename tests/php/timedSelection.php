@@ -9,8 +9,8 @@ function gameTestChoiceCountdown(Game $game, array &$rooms, string $lena, string
         $game->action($who, ['action' => $action, 'room' => $code] + $data);
     $act($ben, 'join', ['nickname' => 'Ben']);
     $act($lena, 'rules', ['rules' => $rules, 'answerSeconds' => $seconds]);
-    $act($lena, 'ready', ['ready' => true]);
-    $act($ben, 'ready', ['ready' => true]);
+    gameTestReady($game, $lena, $code);
+    gameTestReady($game, $ben, $code);
     $preload = $act($lena, 'start')['state'];
     $loaded = ['roundId' => $preload['round']['id'], 'ok' => true];
     $act($lena, 'clipLoaded', $loaded);

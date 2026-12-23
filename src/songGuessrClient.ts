@@ -1,6 +1,6 @@
 import type { Answers, AnswerSeconds, Phase, RoomResponse, RoomState, Rules } from './protocol';
 import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
-import type { Action, MemberAction, Timed } from './songGuessrApi';
+import type { Action, MemberAction, Timed, WindowAudio } from './songGuessrApi';
 import { AudioUnavailable, SongGuessrAudio } from './songGuessrAudio';
 import { countdownSeconds, ServerClock } from './songGuessrClock';
 
@@ -105,10 +105,11 @@ export class SongGuessrClient {
   private command: object | null = null;
   private pendingGuess: PendingGuess | null = null;
   private sequence = 0;
+  private audioSequence = 0;
   private booting = false;
   private bootTimer?: Timer;
   private playbackTimer?: Timer;
-  private triedAudio = false;
+  private showAudioHint = false;
   private playbackIssue: string | null = null;
 
   constructor(
@@ -164,21 +165,23 @@ export class SongGuessrClient {
     this.publish({ volume: value });
   }
 
-  enableAudio(): Promise<boolean> {
+  async enableAudio(): Promise<boolean> {
     const scope = this.scope;
     const entry = this.entry;
-    return this.unlockAudio(
+    const enabled = await this.unlockAudio(
       () => this.scope === scope && this.entry === entry,
       () => !this.view.room || this.view.room.phase === 'lobby',
     );
+    if (enabled && scope && this.scope === scope) void this.reportAudio(scope);
+    return enabled;
   }
 
   toggleReady(): Promise<void> {
     return this.memberCommand('lobby', async (room, current) => {
       const me = room.players.find(player => player.id === room.me);
       if (!me) return null;
-      if (!me.ready && !await this.unlockAudio(current, () => true)) return null;
-      return { action: 'ready', ready: !me.ready };
+      if (!me.consented && !await this.unlockAudio(current, () => true)) return null;
+      return { action: 'ready', ready: !me.consented, revision: room.revision, ...this.windowAudio() };
     });
   }
 
@@ -410,7 +413,7 @@ export class SongGuessrClient {
     const sequence = ++this.sequence;
     let failed = false;
     try {
-      const reply = await this.api.status(scope.code, scope.abort.signal);
+      const reply = await this.api.status(scope.code, this.windowAudio(), scope.abort.signal);
       if (this.scope !== scope) return;
       this.accept(scope, reply, sequence);
       if (this.view.room?.phase === 'preload' && this.clip?.report === 'retry') void this.reportClip(this.clip);
@@ -444,6 +447,7 @@ export class SongGuessrClient {
       scope.resumeAfterSequence = undefined;
     }
     scope.roomReceivedAt = reply.receivedAt;
+    if (!previous && !this.entry && next.phase === 'lobby') this.showAudioHint = true;
     const round = clipRound(next);
     let load: Clip | null = null;
     if (this.clip?.roundId !== round?.id) {
@@ -500,6 +504,22 @@ export class SongGuessrClient {
     this.updatePlayback({ ...health, ...(show ? { error: messageOf(error) } : {}) });
   }
 
+  private windowAudio(): WindowAudio {
+    return { audioEnabled: this.view.audioEnabled && this.audio.enabled, audioSequence: ++this.audioSequence };
+  }
+
+  private async reportAudio(scope: Scope): Promise<void> {
+    if (this.view.room?.phase !== 'lobby' && this.view.room?.phase !== 'preload') return;
+    // A pending poll must not delay an interruption. Regular polls repeat the current state on recovery.
+    const sequence = ++this.sequence;
+    try {
+      const reply = await this.api.action({ action: 'audio', room: scope.code, ...this.windowAudio() }, scope.abort.signal);
+      this.accept(scope, reply, sequence);
+    } catch (error) {
+      this.requestFailed(scope, sequence, error, false);
+    }
+  }
+
   private async unlockAudio(current: () => boolean, shouldTest: () => boolean): Promise<boolean> {
     const unlocked = await this.audio.unlock();
     if (this.life.signal.aborted) return false;
@@ -507,7 +527,7 @@ export class SongGuessrClient {
       this.updatePlayback();
       return false;
     }
-    this.triedAudio = true;
+    this.showAudioHint = true;
     this.playbackIssue = null;
     if (unlocked && shouldTest()) {
       try {
@@ -571,7 +591,7 @@ export class SongGuessrClient {
       this.playbackTimer = setTimeout(() => this.updatePlayback(), Math.ceil(answerMs - (answerSecondsLeft - 1) * 1_000));
     }
 
-    const meReady = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.ready);
+    const consented = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.consented);
     const reportIssue = room?.phase === 'preload' && (clip?.report === 'retry' || clip?.report === 'failed');
     const timed = round?.answerEndsAt != null;
     const pending = timed ? this.pendingGuess : null;
@@ -582,10 +602,10 @@ export class SongGuessrClient {
     }
     this.publish({
       ...patch,
-      audioEnabled,
+      audioEnabled: audioEnabled && !this.playbackIssue,
       audioIssue: this.playbackIssue ?? clip?.issue
         ?? (reportIssue ? 'Die Clip-Bereitschaft konnte nicht bestätigt werden. Versuche es erneut.' : null)
-        ?? (!audioEnabled && (clip || meReady || this.triedAudio) ? this.audio.issue : null),
+        ?? (!audioEnabled && (clip || consented || this.showAudioHint) ? this.audio.issue : null),
       canGuess: audioDelay === 0,
       countdownSeconds: round && (room?.phase === 'countdown' || (seconds ?? 0) > 0) ? seconds : null,
       answerSecondsLeft,
@@ -594,6 +614,7 @@ export class SongGuessrClient {
       advanceSeconds: advanceDelay === null ? null : seconds,
       guessing: !!round && this.pendingGuess?.roundId === round.id && !this.pendingGuess.failure,
     });
+    if (suspended && this.scope) void this.reportAudio(this.scope);
   }
 
   private newClip(scope: Scope, roundId: string): Clip {
@@ -629,7 +650,7 @@ export class SongGuessrClient {
     const sequence = ++this.sequence;
     try {
       const reply = await this.api.action(
-        { action: 'clipLoaded', room: scope.code, roundId: clip.roundId, ok: clip.result !== false },
+        { action: 'clipLoaded', room: scope.code, roundId: clip.roundId, ok: clip.result !== false, ...this.windowAudio() },
         clip.abort.signal,
       );
       if (this.clip !== clip) return;
