@@ -94,6 +94,33 @@ export async function installAudioProbe(context: BrowserContext) {
 export const audioTrace = (page: Page) => page.evaluate(() => window.songGuessrAudioTrace());
 export const suspendAudio = (page: Page) => page.evaluate(() => window.suspendSongGuessrAudio());
 
+export async function watchAudioContexts(page: Page) {
+  // Keep observing the browser's native audio contexts even when a document's trace is gone.
+  const session = await page.context().newCDPSession(page);
+  const running = new Set<string>();
+  const update = ({ context }: { context: { contextId: string; contextState: string } }) => {
+    if (context.contextState === 'running') running.add(context.contextId);
+    else running.delete(context.contextId);
+  };
+  session.on('WebAudio.contextCreated', update);
+  session.on('WebAudio.contextChanged', update);
+  session.on('WebAudio.contextWillBeDestroyed', ({ contextId }) => running.delete(contextId));
+  await session.send('WebAudio.enable');
+  return async () => {
+    for (const contextId of running) {
+      try {
+        await session.send('WebAudio.getRealtimeData', { contextId });
+        return true;
+      } catch (error) {
+        // A renderer change can remove the context without delivering its destruction event.
+        if (!(error instanceof Error) || !error.message.includes('Cannot find BaseAudioContext with such id')) throw error;
+        running.delete(contextId);
+      }
+    }
+    return false;
+  };
+}
+
 export interface ListeningPlayer {
   page: Page;
   clipIndex: number;
