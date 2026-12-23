@@ -1,6 +1,6 @@
 import type { Page, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
-import { currentRound, demoClips, expect, roomURL, scores, songForRound, test } from './game-fixture';
+import { currentRound, expect, roomURL, scores, songForClip, songForRound, test } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, audioTrace, firstSound, stopped } from './web-audio';
 
@@ -135,32 +135,24 @@ test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers 
     const [lena, ben] = await Promise.all([site.player(), site.player()]);
     expect(lena.api.csrf).not.toBe(ben.api.csrf);
 
-    const start = await test.step('Create through the UI and identify the real first clip before countdown', async () => {
-      const catalog = await demoClips();
-      expect([...catalog.values()].some(song => song.title === 'Nachtbus' && song.artist === 'Neonhafen')).toBe(true);
-      for (let attempt = 0; attempt < 40; attempt++) {
-        const lobby = await enterRoom(lena, ben);
-        expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
-        const held = site.holdClips(lobby.code);
-        try {
-          await readyBoth(lena, ben);
-          let { state } = await clickAction(lena.page, 'Spiel starten', 'start');
-          const candidates = catalog.size - state.totalRounds + 1;
-          for (let i = 0; i < candidates && state.phase === 'preload'; i++) {
-            const song = await songForRound(ben.api, state);
-            if (song.title === 'Nachtbus') return { state, song };
-            const { id } = currentRound(state);
-            held.discard(id);
-            // Use the ordinary pre-countdown replacement API while the catalog still has spare clips.
-            if (i + 1 < candidates) {
-              ({ state } = await lena.api.action({ action: 'replace', room: lobby.code, roundId: id }));
-            }
-          }
-        } finally {
-          held.release();
-        }
-      }
-      throw new Error('Nachtbus did not occur in the first playable rounds of 40 independent demo rooms');
+    const start = await test.step('Both browsers receive Nachtbus as the first clip', async () => {
+      const lobby = await enterRoom(lena, ben);
+      expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
+      await readyBoth(lena, ben);
+      const [hostClip, guestClip, { state }] = await Promise.all([
+        lena.page.waitForResponse(/\/api\/clip\.php\?/),
+        ben.page.waitForResponse(/\/api\/clip\.php\?/),
+        clickAction(lena.page, 'Spiel starten', 'start'),
+      ]);
+      expect(currentRound(state).number).toBe(1);
+      const [song, guestSong] = await Promise.all([hostClip, guestClip].map(async response => {
+        expect(response.ok()).toBe(true);
+        return songForClip(await response.body());
+      }));
+      expect(song, 'Use tests/e2e/config.e2e.php on the isolated PHP site')
+        .toMatchObject({ title: 'Nachtbus', artist: 'Neonhafen', releaseYear: 2014 });
+      expect(guestSong).toEqual(song);
+      return { state, song };
     });
 
     const { code: room } = start.state;
