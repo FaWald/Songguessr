@@ -264,8 +264,10 @@ export class SongGuessrClient {
     const ticket: PendingGuess = { roundId: round.id, answers, earlyEntry, sequence: ++this.sequence };
     this.pendingGuess = ticket;
     this.updatePlayback({ error: null, guessFeedback: null });
+    // A retry gets a new request sequence but still represents the same edit in this window.
+    const changeId = round.answerEndsAt === null ? undefined : String(ticket.sequence);
     const submit = () => this.api.action(
-      { action: 'guess', room: scope.code, roundId: round.id, answers }, scope.abort.signal);
+      { action: 'guess', room: scope.code, roundId: round.id, answers, changeId }, scope.abort.signal);
     try {
       let reply = await submit();
       const { state, guess } = reply.value;
