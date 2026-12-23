@@ -6,11 +6,11 @@ import type { GameApi } from './game-fixture';
 async function enterPlaying(lena: GameApi, ben: GameApi, preload: RoomState) {
   expect(preload.phase).toBe('preload');
   const { code: room } = preload;
-  const { id: roundId } = currentRound(preload);
+  const { id: roundId, number } = currentRound(preload);
   const [song, guestSong] = await Promise.all([songForRound(lena, preload), songForRound(ben, preload)]);
   expect(guestSong.clipFile).toBe(song.clipFile);
   const loaded = await Promise.all([lena, ben].map(client =>
-    client.action({ action: 'clipLoaded', room, roundId, ok: true })));
+    client.action({ action: 'clipLoaded', room, roundId, ok: true, audioEnabled: true, audioSequence: number + 1 })));
   expect(loaded.some(({ state }) => state.phase === 'countdown')).toBe(true);
 
   await expect.poll(async () => (await lena.status(room)).phase, {
@@ -51,8 +51,10 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
     expect(other.code).not.toBe(room);
 
     const yearOnly = { title: 'off', artist: 'off', year: 'text' } as const;
-    await lena.api.action({ action: 'rules', room, rules: yearOnly });
-    await Promise.all([lena, ben].map(({ api }) => api.action({ action: 'ready', room, ready: true })));
+    const { state: rules } = await lena.api.action({ action: 'rules', room, rules: yearOnly });
+    await Promise.all([lena, ben].map(({ api }) => api.action({
+      action: 'ready', room, ready: true, revision: rules.revision, audioEnabled: true, audioSequence: 1,
+    })));
     const { state: initial } = await lena.api.action({ action: 'start', room });
     const guestRaceApi = await ben.api.onRaceServer();
     expect((await guestRaceApi.status(room)).me, 'Race listener must see Ben in the shared room DB').toBe(joined.me);
