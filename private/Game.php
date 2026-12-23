@@ -353,7 +353,8 @@ final class Game
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
                 if (isset($round['answerEndsAt'])) {
-                    TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1);
+                    TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
+                        self::timedChangeKey($payload));
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }
@@ -733,6 +734,18 @@ final class Game
             throw new GameError(400, 'invalid_payload', 'Die Spielaktion enthält ungültige Daten.');
         }
         return $payload[$key];
+    }
+
+    private static function timedChangeKey(array $payload): ?string
+    {
+        if (!array_key_exists('changeId', $payload)) {
+            return null; // Clients without a change ID submit a fresh edit each time.
+        }
+        $id = $payload['changeId'];
+        if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $id)) {
+            throw new GameError(400, 'invalid_payload', 'Die Kennung der Änderung ist ungültig.');
+        }
+        return ($payload['windowId'] ?? '') . ':' . ($payload['windowVersion'] ?? 1) . ':' . $id;
     }
 
     private static function answers(mixed $input): ?array
