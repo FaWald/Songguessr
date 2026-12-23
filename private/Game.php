@@ -206,9 +206,12 @@ final class Game
                 if ($online !== [] && $waiting === []) {
                     $room['phase'] = 'countdown';
                     $room['start_at'] = $this->now() + self::START_DELAY_MS;
-                    if (!in_array('text', self::decode($room['rules_json']), true)) {
+                    ['answerSeconds' => $seconds] = Catalog::gameRules(
+                        self::decode($room['rules_json']), (int) $room['answer_seconds'],
+                    );
+                    if ($seconds !== null) {
                         $round = self::decode($room['round_json']);
-                        $round['answerEndsAt'] = $room['start_at'] + (int) $room['answer_seconds'] * 1_000;
+                        $round['answerEndsAt'] = $room['start_at'] + $seconds * 1_000;
                         $room['round_json'] = self::encode($round);
                     }
                 }

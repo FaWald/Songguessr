@@ -1,4 +1,4 @@
-import type { Answers, AnswerSeconds, Phase, RoomResponse, RoomState, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Category, Phase, RoomResponse, RoomState, Rules } from './protocol';
 import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
 import type { Action, MemberAction, Timed, WindowAudio } from './songGuessrApi';
 import { AudioUnavailable, SongGuessrAudio } from './songGuessrAudio';
@@ -234,6 +234,16 @@ export class SongGuessrClient {
         this.updatePlayback();
       }
     });
+  }
+
+  changeAnswer(roundId: string, category: Category, value: string): Promise<void> {
+    const round = this.view.room?.round;
+    if (round?.id !== roundId || round.answerEndsAt === null) return Promise.resolve();
+    // A second edit can arrive before React renders the first pending answer.
+    const next = { ...(this.view.pendingAnswers ?? round.myAnswers) };
+    if (value) next[category] = value;
+    else delete next[category];
+    return this.guess(next);
   }
 
   entryEdited(): void {

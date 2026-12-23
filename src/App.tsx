@@ -677,15 +677,12 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
 
   function change(category: Category, value: string) {
     if (!open) return;
-    if (!timed) {
+    if (timed && room.round) {
+      void controller.changeAnswer(room.round.id, category, value);
+    } else {
       if ((draft[category] ?? '') !== value) controller.entryEdited();
       setDraft(previous => ({ ...previous, [category]: value }));
-      return;
     }
-    const next = { ...answers };
-    if (value) next[category] = value;
-    else delete next[category];
-    void controller.guess(next);
   }
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -751,7 +748,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
-                enterKeyHint="send"
+                enterKeyHint={timed ? 'done' : 'send'}
                 disabled={!open}
                 value={answers[category] ?? ''}
                 onChange={(event) => {
@@ -779,8 +776,10 @@ function PersonalTip({ room }: { room: RoomState }) {
       <p>Dein Tipp: <strong><Icon name={hit ? 'check' : 'alert'} size={17} /> {TIP_FEEDBACK[round.myFeedback]}</strong></p>
       {CATEGORIES.filter(category => room.rules[category] !== 'off').map(category => {
         const answer = round.myAnswers?.[category];
-        const selected = round.options[category]?.find(option => option.id === answer);
-        return <p key={category}>{CATEGORY_LABELS[category]}: <strong>{selected?.label ?? 'Keine Auswahl'}</strong></p>;
+        const label = room.rules[category] === 'text'
+          ? answer?.trim() || 'Keine Eingabe'
+          : round.options[category]?.find(option => option.id === answer)?.label ?? 'Keine Auswahl';
+        return <p key={category}>{CATEGORY_LABELS[category]}: <strong>{label}</strong></p>;
       })}
     </div>
   );
