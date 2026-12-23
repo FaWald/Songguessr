@@ -648,6 +648,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
   function change(category: Category, value: string) {
     if (!open) return;
     if (!timed) {
+      if ((draft[category] ?? '') !== value) controller.entryEdited();
       setDraft(previous => ({ ...previous, [category]: value }));
       return;
     }

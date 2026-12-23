@@ -608,6 +608,197 @@ describe('personal answers in a timed round', () => {
   });
 });
 
+describe('guesses when local audio starts 200 ms early', () => {
+  const startAt = EPOCH + 1_600;
+  const inputRound = () => serverNow() < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt);
+
+  function selection(saved: Answers | null = null) {
+    const room = inputRound();
+    room.rules = { title: 'off', artist: 'off', year: 'choice' };
+    room.answerSeconds = 15;
+    room.round!.answerEndsAt = startAt + 15_000;
+    room.round!.options.year = ['2014', '2015', '2016', '2017'].map((label, index) => ({ id: `y${index}`, label }));
+    room.round!.myAnswers = saved;
+    return room;
+  }
+
+  async function listen(read: () => RoomState, submit: (answers: Answers) => Response | Promise<Response>) {
+    const attempts: { at: number; roundId: unknown; answers: Answers }[] = [];
+    serve(({ url, body }) => {
+      // A 400 ms outbound trip and instant return put the midpoint estimate 200 ms ahead.
+      if (url === 'api/status.php' || body.action === 'clipLoaded') {
+        return new Promise<Response>(resolve => setTimeout(() => resolve(reply(read())), 400));
+      }
+      if (body.action === 'guess') {
+        const answers = body.answers as Answers;
+        attempts.push({ at: serverNow() - startAt, roundId: body.roundId, answers });
+        return submit(answers);
+      }
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick(400);
+    await game.client.enableAudio();
+    await tick(999);
+    expect(game.view.canGuess).toBe(false);
+    await tick(1);
+    expect(game.view.canGuess).toBe(true);
+    return { game, attempts };
+  }
+
+  it('keeps a timed choice visible and resends it once at the official start during a slow poll', async () => {
+    let saved: Answers | null = null;
+    const { game, attempts } = await listen(() => selection(saved), answers => {
+      if (serverNow() < startAt) return reply(selection(), 'closed');
+      saved = answers;
+      return reply(selection(saved), 'saved');
+    });
+
+    const answer = { year: 'y0' };
+    const submitted = game.client.guess(answer);
+    await tick(199);
+    expect(game.view.pendingAnswers).toEqual(answer);
+    expect(game.view.room?.round?.myAnswers).toBeNull();
+    await tick(1);
+    expect(game.view.room?.round?.myAnswers).toEqual(answer);
+    await submitted;
+    await tick(1_000);
+    expect(attempts).toEqual([
+      { at: -200, roundId: ROUND, answers: answer },
+      { at: 0, roundId: ROUND, answers: answer },
+    ]);
+    expect(game.view.pendingAnswers).toBeNull();
+    expect(game.context.sources).toHaveLength(1);
+  });
+
+  it.each([
+    { edit: 'corrected', latest: { year: 'y2' }, expected: [{ year: 'y2' }] },
+    { edit: 'cleared', latest: {}, expected: [] },
+  ])('drops scheduled and delayed retries when a timed answer is $edit', async ({ latest, expected }) => {
+    const saved: Answers[] = [];
+    const delayed = deferred<Response>();
+    const current = () => selection(saved.at(-1));
+    const { game } = await listen(current, answers => {
+      if (serverNow() < startAt) return answers.year === 'y1' ? delayed.promise : reply(current(), 'closed');
+      saved.push(answers);
+      return reply(current(), 'saved');
+    });
+
+    void game.client.guess({ year: 'y0' });
+    await tick(40);
+    const rejection = reply(current(), 'closed');
+    void game.client.guess({ year: 'y1' });
+    await tick(40);
+    void game.client.guess(latest);
+    await tick(120);
+    delayed.resolve(rejection);
+    await tick(1_000);
+    expect(saved).toEqual(expected);
+    expect(game.view.room?.round?.myAnswers).toEqual(expected[0] ?? null);
+    expect(game.view.pendingAnswers).toBeNull();
+  });
+
+  it('preserves a newer answer confirmed for the same seat while a countdown rejection is in flight', async () => {
+    const delayed = deferred<Response>();
+    const newer = { year: 'y1' };
+    const { game, attempts } = await listen(() => selection(serverNow() < startAt ? null : newer), answers =>
+      serverNow() < startAt ? delayed.promise : reply(selection(answers), 'saved'));
+
+    const rejection = reply(selection(), 'closed');
+    const early = { year: 'y0' };
+    void game.client.guess(early);
+    await tick(500);
+    expect(game.view.room?.round?.myAnswers).toEqual(newer);
+    delayed.resolve(rejection);
+    await tick(500);
+    expect(game.view.pendingAnswers).toBeNull();
+    expect(attempts).toMatchObject([{ answers: early }]);
+  });
+
+  it('does not send a queued choice if the tab resumes after the answer deadline', async () => {
+    const { game, attempts } = await listen(selection, () =>
+      reply(serverNow() < startAt ? selection() : state('reveal', 7, startAt), 'closed'));
+    void game.client.guess({ year: 'y0' });
+    await tick();
+
+    // The monotonic clock advances while the tab cannot run timers or poll for a result.
+    const now = performance.now.bind(performance);
+    const resumed = vi.spyOn(performance, 'now').mockImplementation(() => now() + 15_000);
+    try {
+      await tick(200);
+      expect(attempts).toMatchObject([{ at: -200 }]);
+      expect(game.view.canGuess).toBe(false);
+    } finally {
+      resumed.mockRestore();
+    }
+  });
+
+  it.each([
+    { latency: 0, retryAt: 0 },
+    { latency: 600, retryAt: 400 }, // A poll has already confirmed play when the rejection arrives.
+  ])('retries an explicit entry once when the countdown rejection takes $latency ms', async ({ latency, retryAt }) => {
+    const { game, attempts } = await listen(inputRound, () => {
+      if (serverNow() >= startAt) return reply(inputRound(), 'wrong');
+      const rejection = reply(inputRound(), 'closed');
+      return new Promise<Response>(resolve => setTimeout(() => resolve(rejection), latency));
+    });
+
+    const entry = { title: 'Title', artist: 'Wrong' };
+    void game.client.guess(entry);
+    await tick(199);
+    expect(game.view).toMatchObject({ guessing: true, guessFeedback: null });
+    void game.client.guess(entry); // A second click while pending must not add another attempt.
+    await tick(1_000);
+    expect(game.view).toMatchObject({ guessing: false, guessFeedback: 'Noch nicht richtig.' });
+    expect(attempts).toMatchObject([{ at: -200, answers: entry }, { at: retryAt, answers: entry }]);
+  });
+
+  it('lets an edit withdraw a submitted entry before or after the early rejection without submitting the draft', async () => {
+    const first = { title: 'First', artist: 'Artist' };
+    const second = { title: 'Second', artist: 'Artist' };
+    const delayed = deferred<Response>();
+    const { game, attempts } = await listen(inputRound, answers => {
+      if (answers.title === first.title) return delayed.promise;
+      return reply(inputRound(), serverNow() < startAt ? 'closed' : 'wrong');
+    });
+
+    const rejection = reply(inputRound(), 'closed');
+    void game.client.guess(first);
+    await tick(50);
+    game.client.entryEdited();
+    expect(game.view.guessing).toBe(false);
+    void game.client.guess(second);
+    await tick(50);
+    delayed.resolve(rejection);
+    await tick();
+    expect(game.view).toMatchObject({ guessing: true, guessFeedback: null });
+    game.client.entryEdited();
+    await tick(1_000);
+    expect(attempts).toMatchObject([{ answers: first }, { answers: second }]);
+    expect(game.view).toMatchObject({ canGuess: true, guessing: false, guessFeedback: null });
+  });
+
+  it.each([500, 6_200])('drops an early entry rejected after the reveal or round change (%i ms later)', async wait => {
+    const delayed = deferred<Response>();
+    const current = () => {
+      if (serverNow() < startAt) return state('countdown', 5, startAt);
+      if (serverNow() < startAt + 5_000) return state('reveal', 7, startAt);
+      const next = state('countdown', 9, startAt + 9_000);
+      Object.assign(next.round!, { id: 'round2', number: 2 });
+      return next;
+    };
+    const { game, attempts } = await listen(current, () => delayed.promise);
+    const rejection = reply(current(), 'closed');
+    void game.client.guess({ title: 'Title', artist: 'Artist' });
+    await tick(wait);
+    expect(game.view.room).toMatchObject(wait === 500 ? { phase: 'reveal' } : { round: { id: 'round2' } });
+    delayed.resolve(rejection);
+    await tick(500);
+    expect(attempts).toMatchObject([{ roundId: ROUND }]);
+    expect(game.view.guessFeedback).toBeNull();
+  });
+});
+
 describe('room and session lifecycle', () => {
   it.each(['lobby', 'preload', 'countdown', 'playing', 'reveal', 'finale'] as const)(
     'measures the interval between status request starts during %s', async phase => {
