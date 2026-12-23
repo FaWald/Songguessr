@@ -151,3 +151,34 @@ test('an unanswered selection ends on time in both browsers even when one loses 
     await stopped(page, 0);
   }
 });
+
+test('an interrupted correction stays distinct from the last confirmed answer until the reveal', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { song, round } = await startSelection(lena, ben, { title: 'off', artist: 'off', year: 'choice' });
+  const saved = round.options.year!.find(option => option.label === String(song.releaseYear))!;
+  const other = round.options.year!.find(option => option.id !== saved.id)!;
+  const form = ben.page.getByRole('form', { name: 'Dein Tipp' });
+  const status = form.getByRole('status');
+  await change(form.getByRole('radio', { name: saved.label }), { year: saved.id });
+  await expect(status).toHaveText('Gesichert');
+
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await ben.page.route('**/api/action.php', async route => {
+    await held;
+    await route.abort('internetdisconnected');
+  }, { times: 1 });
+  const correction = form.getByRole('radio', { name: other.label });
+  try {
+    await correction.click();
+    await expect(status).toContainText('ausstehend', { timeout: 2_000 });
+    await expect(form).toContainText(`Zuletzt bestätigt: ${saved.label}`);
+  } finally {
+    release();
+  }
+  await expect(status).toContainText('unterbrochen');
+  await expect(correction).toBeChecked();
+  await expect(form).toContainText(`Zuletzt bestätigt: ${saved.label}`);
+  await expect(lena.page.getByText(/Zuletzt bestätigt/)).toHaveCount(0);
+  await expect(ben.page.getByRole('region', { name: 'Treffer!' })).toContainText('Ben gewinnt die Runde.', { timeout: 12_000 });
+});

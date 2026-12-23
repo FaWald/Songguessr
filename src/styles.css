@@ -751,6 +751,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 .answer-text input { padding-block: .7rem; }
 .clear-choice { margin-block-start: .5rem; min-height: 2.6rem; padding: .45rem .75rem; font-size: .85rem; }
 .answer-clock { color: var(--accent-light); font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.answer-status { display: flex; align-items: center; gap: .4rem; }
 
 .tip-dock {
   position: sticky;
