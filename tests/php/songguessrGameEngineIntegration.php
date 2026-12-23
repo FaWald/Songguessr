@@ -281,6 +281,7 @@ try {
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
     gameTestInputWindows($game, $now, $rooms, $lena, $ben);
     gameTestLastInputPoints($game, $now, $rooms, $lena, $ben);
+    gameTestInputRetries($game, $now, $rooms, $lena, $ben);
     gameTestPartialDeadline($db, $game, $now, $rooms, $lena, $ben);
     gameTestStableCatalogPoints($game, $now, $rooms, $lena, $ben, $catalogFile);
     gameTestDiscardedChoiceKeepsHit($game, $now, $rooms, $lena, $ben, $catalogFile);

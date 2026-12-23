@@ -215,7 +215,8 @@ final class Game
                 $myWindows->save($this->db, $code, $me);
             }
             // A failed input attempt is private until the reveal. Keep it out of the shared revision.
-            if ($guess === 'wrong') {
+            $privateInputChanged = $guess === 'wrong' && $room['round_json'] !== $beforeRoom['round_json'];
+            if ($privateInputChanged) {
                 $beforeRoom['round_json'] = $room['round_json'];
             }
             $visibleChange = $playerChanged || $room !== $beforeRoom
@@ -229,7 +230,7 @@ final class Game
             if ($visibleChange) {
                 $room['revision'] = (int) $room['revision'] + 1;
             }
-            if ($visibleChange || $guess === 'wrong') {
+            if ($visibleChange || $privateInputChanged) {
                 $this->saveRoom($room);
             } elseif ($cleanupDue) {
                 $this->query('UPDATE sg_rooms SET active_at = ? WHERE code = ?', [$now, $code]);
@@ -237,8 +238,9 @@ final class Game
             $window = $payload['windowId'] ?? '';
             $reply = ['state' => $this->state($room, $players, $me, is_string($window) ? $window : '')];
             if ($action === null && isset($payload['pendingChangeId']) && self::matchesRound($room, $payload)) {
-                $key = self::timedChangeKey($payload, 'pendingChangeId');
-                $reply['pendingChangeAccepted'] = isset(self::decode($room['round_json'])['acceptedChanges'][$me][$key]);
+                $key = self::answerChangeKey($payload, 'pendingChangeId');
+                $round = self::decode($room['round_json']);
+                $reply['pendingChangeAccepted'] = isset($round['answerEndsAt'], $round['acceptedChanges'][$me][$key]);
             }
             if ($guess !== null) {
                 $reply['guess'] = $guess;
@@ -548,7 +550,9 @@ final class Game
                 $rules = self::answerRules($room);
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
-                $changeKey = isset($round['answerEndsAt']) ? self::timedChangeKey($payload) : null;
+                $timed = isset($round['answerEndsAt']);
+                $changeKey = $timed || array_key_exists('changeId', $payload) ? self::answerChangeKey($payload) : null;
+                $alreadyAccepted = $changeKey !== null && isset($round['acceptedChanges'][$me][$changeKey]);
                 // A delayed draft may replace only the version the player edited. An already
                 // accepted ID is acknowledged against the current stand without applying it again.
                 if (array_key_exists('expectedAnswerRevision', $payload)) {
@@ -558,17 +562,23 @@ final class Game
                     }
                     $previous = $round['responses'][$me] ?? null;
                     $currentRevision = $previous === null ? 0 : ($previous['revision'] ?? null);
-                    if ($expected !== $currentRevision
-                        && ($changeKey === null || !isset($round['acceptedChanges'][$me][$changeKey]))) {
+                    if ($expected !== $currentRevision && !($timed && $alreadyAccepted)) {
                         return 'superseded';
                     }
                 }
-                if ($changeKey !== null) {
+                if ($timed) {
                     $choiceOnly = array_key_exists('choiceOnly', $payload) && self::boolean($payload, 'choiceOnly');
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
                         $changeKey, $payload['windowId'] ?? '', $this->catalog, choiceOnly: $choiceOnly);
                     $room['round_json'] = self::encode($round);
                     return 'saved';
+                }
+                if ($alreadyAccepted) {
+                    // This round is still open, so the accepted attempt was incomplete or wrong.
+                    return 'wrong';
+                }
+                if ($changeKey !== null) {
+                    $round['acceptedChanges'][$me][$changeKey] = true;
                 }
                 ['correctCategories' => $correct, 'complete' => $complete] = Catalog::evaluateTip($round, $rules, $answers, $this->catalog);
                 $round['responses'][$me] = [
@@ -1188,7 +1198,7 @@ final class Game
         return $payload[$key];
     }
 
-    private static function timedChangeKey(array $payload, string $field = 'changeId'): string
+    private static function answerChangeKey(array $payload, string $field = 'changeId'): string
     {
         $id = $payload[$field] ?? null;
         if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $id)) {

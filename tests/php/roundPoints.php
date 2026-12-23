@@ -47,6 +47,35 @@ function gameTestLastInputPoints(Game $game, int &$now, array &$rooms, string $l
     }
 }
 
+function gameTestInputRetries(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $rules = ['title' => 'text', 'artist' => 'text', 'year' => 'text'];
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
+    $tip = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'changeId' => 'submission'];
+    $now = $round['startAt'];
+    $secondWindow = gameTestAudio(true, 1, 'second');
+    $game->action($ben, ['action' => 'clipLoaded', 'ok' => true] + $secondWindow + $tip);
+    $first = $tip + ['answers' => ['title' => 'Nachtbus', 'artist' => 'Neonhafen', 'year' => '2000']];
+    $last = ['artist' => 'Neon Hafen'];
+    foreach ([$first, $tip + $secondWindow + ['answers' => $last], $first] as $attempt) {
+        $reply = $game->action($ben, $attempt);
+        $peer = $game->status($lena, $code)['state'];
+        gameTestCheck($reply['guess'] === 'wrong' && $reply['state']['phase'] === 'playing'
+            && $reply['state']['revision'] === $peer['revision'] && array_column($peer['players'], 'score') === [0, 0]
+            && $peer['round']['myAnswers'] === null && !isset($peer['round']['myCorrectCategories']),
+            'Eine erneute Zustellung darf vor der Auflösung weder den Versuch noch Teilpunkte offenlegen.');
+    }
+    $check = $game->status($ben, $code, ['roundId' => $round['id'], 'pendingChangeId' => 'submission']);
+    gameTestCheck(empty($check['pendingChangeAccepted']), 'Nur Zeitrunden bestätigen einen ausstehenden Antwortstand im Status.');
+
+    $now++;
+    $win = $game->action($lena, $tip + ['answers' => ['title' => 'Nachtbus', 'artist' => 'Neonhafen', 'year' => '2014']]);
+    $benResult = $game->status($ben, $code)['state'];
+    gameTestCheck($win['guess'] === 'won' && array_column($benResult['players'], 'score') === [3, 1]
+        && (array) $benResult['round']['myAnswers'] === $last && $benResult['round']['myCorrectCategories'] === ['artist'],
+        'Dieselbe Kennung eines anderen Platzes oder Fensters zählt; eine alte Zustellung aus demselben Fenster ersetzt den Tipp nicht.');
+}
+
 function gameTestPartialDeadline(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'text'];
