@@ -4,20 +4,30 @@ Deutschsprachiges Musikquiz für **2–6 Personen** in einem privaten Raum. Blei
 
 ## So spielt ihr
 
-Der Host wählt in der Lobby für Songtitel, Interpret und Erscheinungsjahr jeweils **Aus**, **A/B/C/D** oder **Eingabe**. Mindestens eine Kategorie muss aktiv sein. Alle wählen „Ton testen & bereit“. Jedes verbundene Spielfenster braucht eine eigene Tonfreigabe.
+Der Host wählt in der Lobby für Songtitel, Interpret und Erscheinungsjahr jeweils **Aus**, **A/B/C/D** oder **Eingabe**. Mindestens eine Kategorie muss aktiv sein.
 
-**Start:** Sobald mindestens zwei Personen online und alle Anwesenden bereit sind, läuft der Starttimer automatisch **15 Sekunden**. Bei Beitritt, Rückkehr, Neuladen, Regeländerung oder „Nicht mehr bereit“ beginnt er nach erneuter Bereitschaft von vorn. Ein Ausfall lässt ihn weiterlaufen, solange mindestens zwei Bereite bleiben. Nach Ablauf prüft der Server den Katalog. Dann laden alle den ersten Clip. Auf das Vorladen folgt der gemeinsame Countdown (3,5 Sekunden). Mit dem ersten Ton öffnen sich die Felder. Der Clip läuft in Schleife.
+**Musikauswahl:** Der Host legt in der Lobby unter „Songauswahl“ den Songvorrat für die ganze Partie fest: **„Genre“** für ein Genre, **„Playlist“** für eine Playlist, **„Playlist-Mix“** für mindestens zwei gewählte Playlists oder **„Mix aus allen“** (Voreinstellung). Genres und Playlists stammen aus dem lokalen Musikkatalog. „Mix aus allen“ funktioniert auch ohne Zuordnungen; der Demokatalog bleibt vom eigenen Katalog getrennt. Der Host speichert die Auswahl mit „Songauswahl übernehmen“. Alle sehen die gewählte Quelle und bestätigen nach einer Änderung ihre Bereitschaft erneut.
+
+Beim Playlist-Mix zieht das Spiel zufällig aus dem gemeinsamen Songvorrat, ohne Quoten je Playlist. Ein Song in mehreren gewählten Playlists zählt nur einmal. Zum Start braucht ihr im gewählten Vorrat mindestens zehn verschiedene spielbare Songs; bei weniger bleibt ihr in der Lobby. Auch Ersatzclips stammen aus diesem Vorrat. Kein Song wird innerhalb einer Partie wiederholt.
+
+**Start:** Alle wählen „Ton testen & bereit“. Jedes verbundene Spielfenster braucht eine eigene Tonfreigabe. Sobald mindestens zwei Personen online und alle Anwesenden bereit sind, läuft der Starttimer automatisch **15 Sekunden**. Der aktuelle Host kann ihn mit „Jetzt starten“ überspringen. Bei Beitritt, Rückkehr, Neuladen, Regeländerung oder „Nicht mehr bereit“ beginnt er nach erneuter Bereitschaft von vorn. Ein Ausfall lässt ihn weiterlaufen, solange mindestens zwei Bereite bleiben. Ob nach Ablauf oder per Klick: Der Server prüft die Startvoraussetzungen und den Musikkatalog, bevor das Vorladen beginnt. Danach folgt der gemeinsame Countdown (3,5 Sekunden). Mit dem ersten Ton öffnen sich die Felder. Der Clip läuft in Schleife.
 
 | Spielweise | So zählt euer Tipp |
 | --- | --- |
-| **Zeitrunde** – mindestens einmal A/B/C/D, auch zusammen mit Eingaben | Der Host wählt 10, 15, 20, 30, 45 oder 60 Sekunden Antwortzeit. Sie läuft immer vollständig ab. Alle Felder sind bis dahin änderbar. Ihr seht den Speicherstatus. Automatisch zählt der letzte **vor Ablauf** vom Server angenommene Antwortstand, auch bei Verbindungsabbruch. Erst die Auflösung zeigt, ob er stimmt. Wer bei Ablauf am längsten durchgehend alles richtig hat, gewinnt. |
-| **Eingaberunde** – alle aktiven Kategorien mit eigener Eingabe | „Tipp abgeben“ sendet alle Felder zusammen. Bei „Noch nicht richtig“ kannst du es sofort erneut versuchen, beliebig oft und ohne Zeitlimit. Der erste vollständig richtige, vom Server angenommene Tipp beendet die Runde sofort. |
+| **Zeitrunde** – mindestens einmal A/B/C/D, auch zusammen mit Eingaben | Der Host wählt 10, 15, 20, 30, 45 oder 60 Sekunden Antwortzeit. Sie läuft immer vollständig ab. Je A/B/C/D-Feld ist die erste vom Server angenommene Wahl verbindlich und lässt sich weder ändern noch zurücknehmen. Felder mit eigener Eingabe bleiben bis zum Fristende änderbar. Ihr seht den Speicherstatus. Automatisch zählt der letzte **vor Ablauf** vom Server angenommene Antwortstand, auch bei Verbindungsabbruch. Ob eure Antworten richtig sind, erfahrt ihr erst bei der Auflösung. |
+| **Eingaberunde** – alle aktiven Kategorien mit eigener Eingabe | „Tipp abgeben“ sendet alle Felder zusammen. Bei „Noch nicht richtig“ kannst du es sofort erneut versuchen, beliebig oft und ohne Zeitlimit. Hinweise zu einzelnen Feldern gibt es erst bei der Auflösung. Der erste vollständig richtige, vom Server angenommene Tipp gewinnt und beendet die Runde sofort. |
 
-Voreingestellt ist eine **Zeitrunde** mit Titelwahl, eigener Eingabe für den Interpreten, Jahr aus und 15 Sekunden Antwortzeit. Bei gleichzeitigem Treffer entscheidet die Annahmereihenfolge des Servers. Nur der Rundensieger erhält einen Punkt je aktiver Kategorie. Ohne vollständigen Treffer gibt es keine Punkte.
+Voreingestellt ist eine **Zeitrunde** mit Titelwahl, eigener Eingabe für den Interpreten, Jahr aus und 15 Sekunden Antwortzeit.
+
+**Freitext:** Bei Songtitel und Interpret ist Groß- und Kleinschreibung egal. Im Musikkatalog hinterlegte alternative Schreibweisen zählen ebenfalls. Das Spiel toleriert höchstens einen Buchstabenfehler: einen fehlenden, zusätzlichen, falschen oder mit seinem Nachbarn vertauschten Buchstaben. Die Eingabe und die verglichene Katalogschreibweise müssen dafür jeweils mindestens fünf Buchstaben haben. Die Zuordnung im Musikkatalog muss eindeutig sein. Das Erscheinungsjahr muss vierstellig exakt stimmen.
+
+**Rundensieg und Punkte:** In der Zeitrunde gewinnt, wessen Antwortstand bei Fristende am längsten ununterbrochen vollständig richtig ist. Bei gleichem Trefferzeitpunkt entscheidet die Annahmereihenfolge des Servers. Bei regulärer Auflösung erhält jede Person einen Punkt je richtiger aktiver Kategorie ihres letzten vom Server angenommenen Tipps, auch wenn jemand anderes gewinnt oder niemand vollständig richtig liegt. Falsche oder fehlende Antworten und ausgeschaltete Kategorien geben keine Punkte. Frühere Versuche zählen nicht mit. Für den Rundensieg gibt es keinen Bonus. Abgebrochene Durchgänge bleiben ungewertet.
 
 **Auflösung und Revanche:** Nach mindestens fünf Sekunden Auflösung kann der Host direkt zum nächsten Vorladen oder nach der letzten Runde zum Finale wechseln. Die letzte Auflösung bleibt nachlesbar. Bei gleicher positiver Höchstpunktzahl teilt ihr den Sieg, bei ausschließlich null Punkten gibt es keinen Sieg. Nach mindestens zehn Sekunden im Finale kann der Host die Revanche eröffnen. Raum, Code, Plätze und Regeln bleiben erhalten. Alle beginnen mit null Punkten und bestätigen ihre Bereitschaft neu. Bis die nächste Partie startet, sehen nur die bisherigen Teilnehmer die vorige Rangliste und die letzte Auflösung.
 
-**Wiedereinstieg:** Tabs desselben Browserprofils teilen einen Platz, Punktestand und Antwortstand. Nach zehn Sekunden ohne Kontakt zählt ein Fenster als getrennt. Ohne verbundenes Fenster ist der Platz offline. Wer in eine laufende Runde zurückkehrt, hört nach der Tonfreigabe die aktuelle Stelle der Schleife. In Zeitrunden bleiben der bestätigte Antwortstand und die Restzeit erhalten. Eine beendete Runde zeigt sofort das Ergebnis und spielt den Clip nicht erneut ab.
+**Wiedereinstieg:** Tabs desselben Browserprofils teilen einen Platz, Punktestand und Antwortstand. Nach zehn Sekunden ohne Kontakt zählt ein Fenster als getrennt. Ohne verbundenes Fenster ist der Platz offline. Wer in eine laufende Runde zurückkehrt, hört nach der Tonfreigabe die aktuelle Stelle der Schleife. In Zeitrunden bleiben der bestätigte Antwortstand mit den gewählten A/B/C/D-Optionen und die Restzeit erhalten. Eine beendete Runde zeigt sofort das Ergebnis und spielt den Clip nicht erneut ab.
+
+Das Logo und der Schriftzug „songguessr.“ im Kopfbereich führen zurück zur Startseite mit „Raum erstellen“ und „Beitreten“ ohne vorausgefüllten Raumcode. Der Clip stoppt in diesem Spielfenster. Raum, Platz und Spielstand bleiben für den Wiedereinstieg erhalten.
 
 Nach 25 Sekunden ohne Kontakt zum Host übernimmt die erste verbundene Person in Sitzreihenfolge. Der Platz des Raumgründers ist geschützt. Bei seiner Rückkehr ist er sofort wieder Host. Nur in der Lobby darf der Host einen Offline-Gastplatz nach Bestätigung freigeben. Während der Partie bleiben alle Plätze reserviert.
 
@@ -42,15 +52,28 @@ Vite leitet `/api/` lokal an PHP weiter. Die [Paketabnahme](#tests) verwendet ei
 
 ## Versionswechsel
 
-**Das SQL-Schema ist für eine neue, leere Datenbank bestimmt.** `CREATE TABLE IF NOT EXISTS` und `INSERT IGNORE` migrieren vorhandene Tabellen auch dann nicht, wenn sie leer sind. Ein erneuter Import kann einzelne Tabellen ergänzen und ein inkompatibles Schema hinterlassen. Die neue Fassung trennt z. B. `founder_id` von `host_id`, speichert frühere Ergebnisse in `previous_reveal_json` und `previous_standings_json` und führt Anwesenheit, Ton und Clipstatus pro Spielfenster in `sg_windows`.
+Zwischen Partien wechseln: Laufende Partien beenden und neue Zugriffe für den Wechsel anhalten. Die Datenbank vollständig und konsistent sichern. Bisheriges `web/`, `private/` einschließlich Konfiguration, Katalog und Clips sowie die Website-Einstellungen sichern. Sicherungen geschützt außerhalb des Webroots aufbewahren und die Wiederherstellung getrennt prüfen.
 
-1. Laufende Partien beenden und für den Wechsel neue Zugriffe anhalten. Die Datenbank vollständig und konsistent sichern. Bisheriges `web/`, `private/` einschließlich Konfiguration, eigenem Katalog und Clips sowie die Website-Einstellungen sichern. Sicherungen geschützt außerhalb des Webroots aufbewahren und die Wiederherstellung getrennt prüfen.
-2. Eine **zusätzliche leere Datenbank** mit eigenem Benutzer und das neue Paket separat vorbereiten, wie unten beschrieben. Die bisherige Datenbank unverändert lassen. Aus der neuen Beispielkonfiguration eine `config.php` für die neue Datenbank erstellen. Eigene Katalog- und Clipdaten samt Pfaden übernehmen und prüfen.
-3. Webdateien, privaten PHP-Code und Konfiguration mit dem neuen Datenbankziel zusammen umschalten. Mit einem neuen Raum prüfen. Für eine Rückkehr die bisherige Version mit ihrer bisherigen Konfiguration und Datenbank wieder aktivieren.
+### Update mit dem Schema des vorherigen Pakets (`0f8aeb6`)
+
+Die Spieltest-Änderungen aus Tickets 38–43 verwenden dasselbe `schema.sql` wie das Paket `0f8aeb6`. Wenn dessen Schema bereits eingerichtet ist, die Datenbank weiterverwenden und **`schema.sql` nicht erneut importieren**.
+
+Das neue Paket separat entpacken. Vorhandene `private/config.php`, Katalogdateien und eigene Clips unverändert in die vorbereitete Installation übernehmen und ihre Pfade und Leserechte prüfen. Danach Webdateien und privaten PHP-Code zusammen umschalten und mit einem neuen Raum prüfen.
+
+Bestehende Kataloge funktionieren mit „Mix aus allen“ weiter. [Genre- und Playlist-Zuordnungen](#eigene-oder-lizenzierte-clips) können bei Bedarf ergänzt werden. Für die Rückkehr die vorige Version zusammen mit der gesicherten Konfiguration, den Katalogen und dem gesicherten Datenbankstand wiederherstellen.
+
+### Wechsel von einem älteren Schema (vor `0f8aeb6`)
+
+**Das SQL-Schema ist für eine neue, leere Datenbank bestimmt.** `CREATE TABLE IF NOT EXISTS` und `INSERT IGNORE` migrieren vorhandene Tabellen auch dann nicht, wenn sie leer sind. Ein erneuter Import kann einzelne Tabellen ergänzen und ein inkompatibles Schema hinterlassen. Das Schema des Pakets `0f8aeb6` trennt z. B. `founder_id` von `host_id`, speichert frühere Ergebnisse in `previous_reveal_json` und `previous_standings_json` und führt Anwesenheit, Ton und Clipstatus pro Spielfenster in `sg_windows`.
+
+1. Eine **zusätzliche leere Datenbank** mit eigenem Benutzer und das neue Paket separat vorbereiten, wie unten beschrieben. Die bisherige Datenbank unverändert lassen. Aus der neuen Beispielkonfiguration eine `config.php` für die neue Datenbank erstellen. Die bisherige Konfiguration und den bisherigen Katalog erhalten; eigene Katalog- und Clipdaten samt Pfaden in die vorbereitete Installation übernehmen und prüfen.
+2. Webdateien, privaten PHP-Code und Konfiguration mit dem neuen Datenbankziel zusammen umschalten. Mit einem neuen Raum prüfen. Für eine Rückkehr die bisherige Version mit ihrer Konfiguration, ihrem Katalog und der bisherigen Datenbank wieder aktivieren.
 
 Die neue Datenbank startet **ohne alte Räume, Spielstände oder Punkte**. Müssen diese erhalten bleiben, vor dem Wechsel eine eigene Migration einschließlich Gründerzuordnung, Fenstern und gespeichertem Rundenzustand an einer Kopie entwickeln und testen.
 
 ## Bei ISPConfig installieren
+
+Die folgenden Schritte gelten für eine Neuinstallation. Bei einer vorhandenen Installation zuerst den [Versionswechsel](#versionswechsel) lesen.
 
 Im Quellprojekt nach `npm ci` mit `npm run package:ispconfig` lokal bauen. Der Befehl führt `npm run build` für das Frontend in `dist/` aus und erzeugt **`release/songguessr-ispconfig.zip`**. Mit `node tests/ispconfig-archive.mjs` den Inhalt prüfen. Wer das fertige ZIP erhält, beginnt mit dem Entpacken in ein leeres Verzeichnis. Enthalten sind:
 
@@ -82,9 +105,11 @@ Der Produktionsbuild enthält eine Content Security Policy (CSP): Skripte, Style
 
 ## Eigene oder lizenzierte Clips
 
-Demodaten und echte Partien nicht vermischen. Mindestens zehn verschiedene spielbare Songs bereitstellen. Weitere Aufnahmen dienen als Reserve bei Ladefehlern.
+Demodaten und eigene Partien bleiben getrennt. Für jede Musikauswahl, mit der ihr starten wollt, braucht ihr mindestens zehn verschiedene spielbare Songs. Weitere Aufnahmen im selben Songvorrat dienen als Reserve für Ersatzclips.
 
-Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare Optionen aus dem Katalog. Die Prüfung berücksichtigt alle Aliase. Ein „é“ und ein „e“ mit getrenntem Akzent gelten bei Auswahl und eigener Eingabe als gleich. Bei der Auswahl ignoriert die Prüfung zusätzlich Satzzeichen, Wortabstände und Zeichenbreite.
+Der [Demokatalog](./private/catalog.demo.json) enthält das Genre „Elektronik“ und die Playlists „Plattenclub“ und „Ausklang“. „Ausklang“ enthält absichtlich nur vier Songs. Im Playlist-Mix mit „Plattenclub“ ergeben beide Playlists zusammen zwölf verschiedene Songs.
+
+Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare Optionen aus den Aufnahmen der gewählten Musikauswahl. Die Prüfung berücksichtigt alle Aliase. Ein „é“ und ein „e“ mit getrenntem Akzent gelten bei Auswahl und eigener Eingabe als gleich. Bei der Auswahl ignoriert die Prüfung zusätzlich Satzzeichen, Wortabstände und Zeichenbreite.
 
 Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei verschiedene Nachbarjahre mit höchstens fünf Jahren Abstand. Keines der vier Jahre darf in der Zukunft liegen.
 
@@ -99,6 +124,8 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
        "artist": "Studio Beispiel",
        "releaseYear": 2024,
        "clipFile": "clip-001.mp3",
+       "genres": ["Indie-Pop", "Synthpop"],
+       "playlists": ["Indie-Abend", "2020er"],
        "titleAliases": ["Hinter den Fenstern (Original)"],
        "artistAliases": ["Beispielstudio"]
      }
@@ -106,6 +133,8 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
    ```
 
    Für `releaseYear` zählt die Erstveröffentlichung **der gehörten Aufnahme**. `titleAliases`, `artistAliases` und ein HTTPS-`youtubeUrl` sind optional. Der YouTube-Link ist nach der Auflösung sichtbar und wird nie als Audioquelle verwendet.
+
+   `genres` und `playlists` sind optionale JSON-Listen von Namen. Ein Song kann mehreren Genres und Playlists angehören. Fehlende oder leere Listen bedeuten, dass es für den Song keine entsprechende Zuordnung gibt. Bei „Mix aus allen“ sind auch solche Songs dabei. Das Spiel entfernt Leerraum am Rand, fasst aufeinanderfolgenden Leerraum innerhalb eines Namens zu einem Leerzeichen zusammen und normalisiert kanonisch gleichwertige Unicode-Schreibweisen. Namen mit unterschiedlicher Groß- und Kleinschreibung bleiben getrennt: „Elektronik“ und „elektronik“ gelten als zwei Genres.
 
    Für einen zweiten Ausschnitt derselben Aufnahme kopierst du den Eintrag, behältst die `id` (hier `song-001`) und änderst nur `clipFile`, etwa in `clip-002.mp3`.
 
@@ -119,7 +148,7 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
 
    Erwartet: `Clip geprüft: audio/mpeg` (für PCM-WAV: `audio/wav`). Bei einem Fehler Datei, Tags und Leserechte prüfen. Die tatsächlichen PHP-FPM-Rechte anschließend mit Spielstart und einer `200`-Antwort auf `api/clip.php` überprüfen.
 
-5. Die Zahl verschiedener spielbarer Songs für die Standardregeln prüfen. Für andere Regeln die Werte in `$rules` anpassen (`choice` für A/B/C/D, `text` für Eingabe, `off` für Aus):
+5. Die Zahl verschiedener spielbarer Songs für die Standardregeln und „Mix aus allen“ prüfen. Für andere Regeln die Werte in `$rules` anpassen (`choice` für A/B/C/D, `text` für Eingabe, `off` für Aus). Für eine andere Musikauswahl `$selection` mit den in der Lobby angezeigten Namen setzen:
 
    ```sh
    php -r '
@@ -127,8 +156,12 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
    require "private/Catalog.php";
    $catalog = new Catalog("private/catalog.json", "private/clips");
    $rules = ["title" => "choice", "artist" => "text", "year" => "off"];
+   $selection = ["mode" => "all"];
+   // Genre: ["mode" => "genre", "label" => "Indie-Pop"]
+   // Playlist: ["mode" => "playlist", "label" => "Indie-Abend"]
+   // Playlist-Mix: ["mode" => "playlistMix", "playlists" => ["Indie-Abend", "2020er"]]
    try {
-       echo count($catalog->prepare($rules)), " verschiedene spielbare Songs\n";
+       echo count($catalog->prepare($rules, $catalog->validateSelection($selection))), " verschiedene spielbare Songs\n";
    } catch (GameError $error) {
        fwrite(STDERR, $error->getMessage() . "\n");
        exit(1);
@@ -137,9 +170,9 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
 
 Die Katalogprüfung überspringt defekte Clips und Aufnahmen mit eingebettetem Titel, Interpreten oder Cover. Technische Angaben wie der Encoder bleiben zulässig. Im privaten PHP-Fehlerprotokoll stehen unter `[SongGuessr Katalog]` die Nummer des Eintrags, die vorhandene ID, der Dateiname und der Grund. Dort siehst du auch, welche Aufnahmen doppelt vorkommen oder keine vier eindeutigen Optionen bieten. Die Prüfung verändert keine Dateien. Entferne verräterische Tags in einer Kopie und ersetze damit den Clip im privaten Verzeichnis.
 
-Bleiben weniger als zehn spielbare Songs, sieht die Gruppe die Anzahl in der Lobby. Der Starttimer bleibt gesperrt. Der Host kann die Regeln ändern oder nach einer Korrektur „Katalog erneut prüfen“ wählen. Sobald die Prüfung gelingt, bestätigen alle erneut ihre Bereitschaft. Danach läuft der Starttimer wieder volle 15 Sekunden.
+Sind in der gewählten Musikauswahl weniger als zehn verschiedene spielbare Songs verfügbar, zeigt die Lobby deren Anzahl. Der Partiestart bleibt gesperrt. Der Host kann die Songauswahl oder die Antwortregeln ändern oder nach einer Katalogkorrektur „Katalog erneut prüfen“ wählen. Sobald die Prüfung gelingt, bestätigen alle erneut ihre Bereitschaft. Danach läuft der automatische Starttimer wieder 15 Sekunden; der Host kann ihn mit „Jetzt starten“ überspringen.
 
-**Ladefehler:** Beim Vorladen zuerst „Clip erneut laden“ oder „Ton aktivieren“ wählen. Fehlt die Datei auf dem Server oder scheitert auch der erneute Ladevorgang an einem Platz ohne erfolgreiches Spielfenster, kann der Host vor dem Countdown einmal pro Runde den Clip ersetzen. Fehlen nach 15 Sekunden noch Bestätigungen, darf der Host warten oder mit mindestens zwei spielbereiten Plätzen starten. Bei knappem Vorrat zeigt das Spiel die kürzere Rundenzahl. Es gibt keine externe Ersatzquelle.
+**Ladefehler:** Beim Vorladen zuerst „Clip erneut laden“ oder „Ton aktivieren“ wählen. Fehlt die Datei auf dem Server oder scheitert auch der erneute Ladevorgang an einem Platz ohne erfolgreiches Spielfenster, kann der Host vor dem Countdown einmal pro Runde den Clip ersetzen. Reguläre Clips und Ersatzclips kommen aus dem beim Start festgelegten Songvorrat. Fehlen nach 15 Sekunden noch Bestätigungen, darf der Host warten oder mit mindestens zwei spielbereiten Plätzen starten. Bei knappem Vorrat zeigt das Spiel die kürzere Rundenzahl. Es gibt keine externe Ersatzquelle.
 
 ## Tests
 
