@@ -288,6 +288,22 @@ try {
             'releaseYear' => 2000, 'clipFile' => $name($file), 'artistAliases' => $aliases];
     }
 
+    $original = [...$rows[7], 'title' => 'Café am See', 'artist' => 'Möwen-Funk'];
+    $recordings = [
+        ...array_slice($rows, 0, 7),
+        $original,
+        [...$original, 'clipFile' => $name('bare'), 'title' => 'Café am See (Refrain)'],
+        [...$original, 'id' => 'same-file', 'title' => 'Anderer Eintrag'],
+        [...$original, 'id' => 'live', 'clipFile' => $rows[10]['clipFile'],
+            'title' => "ＣＡＦＥ\u{0301} – AM SEE", 'artist' => "mo\u{0308}wen Ｆｕｎｋ", 'releaseYear' => '2000'],
+        [...$original, 'id' => 'cover', 'clipFile' => $rows[8]['clipFile'], 'artist' => 'Trio'],
+        [...$original, 'id' => 'remake', 'clipFile' => $rows[9]['clipFile'], 'releaseYear' => 2001],
+    ];
+    $write('catalog.json', json_encode($recordings, JSON_THROW_ON_ERROR));
+    $songs = array_column($catalog->prepare($text), 'song');
+    catalogCheck(count($songs) === 10 && array_diff(['cover', 'remake'], array_column($songs, 'id')) === [],
+        'Count the recording, its excerpts, repeated file and equivalent live version once, keeping other artists and years.');
+
     // The eleven different titles have only three mutually distinct sets of aliases.
     $variants = [];
     $aliases = ['MÖWEN Funk', "ｍｏ\u{0308}ｗｅｎ-funk", 'ガラス', 'ｶﾞﾗｽ', 'Abend'];
@@ -316,6 +332,15 @@ try {
     $songs = array_column($catalog->prepare($yearChoice), 'song');
     catalogCheck(count($songs) === 10 && !in_array('test-10', array_column($songs, 'id'), true),
         'A song with a future release year cannot supply a valid year choice.');
+
+    // Ten entries: eight playable recordings, another version of the first, and one without a year choice.
+    $short = [
+        ...array_slice($future, 0, 8),
+        [...$future[0], 'id' => 'live', 'clipFile' => $future[9]['clipFile']],
+        $future[10],
+    ];
+    $write('catalog.json', json_encode($short, JSON_THROW_ON_ERROR));
+    catalogReject(static fn () => $catalog->prepare($yearChoice), 'catalog_unavailable', '8 Songs');
 
     $watch = 'https://www.youtube.com/watch?v=aBcD_eF-1gH';
     $videoLinks = [
