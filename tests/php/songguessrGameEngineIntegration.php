@@ -591,7 +591,14 @@ try {
     gameTestCheck(($founder['founderId'] ?? null) === $founder['me'] && ($decision['founderId'] ?? null) === $founder['me']
         && $decision['hostId'] === $benId, 'Ben must remain acting host while Lena keeps the founder seat.');
 
+    gameTestStayOnline($game, $now, $lobbyCode, $now + 25_001, $carla);
+    $returnedDeputy = $game->status($ben, $lobbyCode)['state'];
+    gameTestCheck($returnedDeputy['hostId'] === $returnedDeputy['players'][2]['id'],
+        'Carla must take over at 25 seconds before Ben’s returning heartbeat can renew his host role.');
+    gameTestReject(fn() => $lobbyAction($ben, 'rules', ['rules' => $alternative]), 403, 'host_only');
+
     $handback = $lobbyAction($lena, 'rules', ['windowId' => 'first', 'rules' => $alternative]);
+    gameTestReject(fn() => $lobbyAction($carla, 'rules', ['rules' => $defaults]), 403, 'host_only');
     gameTestReject(fn() => $lobbyAction($ben, 'rules', ['rules' => $defaults, 'answerSeconds' => 30]), 403, 'host_only');
     gameTestReject(fn() => $lobbyAction($ben, 'removePlayer', [
         'playerId' => $absentGuest, 'confirmedOfflineAt' => $decision['serverTime'],

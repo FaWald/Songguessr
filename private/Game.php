@@ -141,24 +141,7 @@ final class Game
             $beforeRoom = $room;
             $now = $this->now();
             $action = $payload['action'] ?? null;
-            $players = [];
-            $me = null;
-            $windows = PlayerWindows::inRoom($this->db, $code);
-            foreach ($this->query(
-                'SELECT id, session_key, nickname, nickname_key, seat, has_consented, consent_reset_revision, score
-                 FROM sg_players WHERE room_code = ? ORDER BY seat',
-                [$code]
-            )->fetchAll(PDO::FETCH_ASSOC) as $player) {
-                $id = $player['id'];
-                $player['has_consented'] = (int) $player['has_consented'];
-                $player['consent_reset_revision'] = (int) $player['consent_reset_revision'];
-                $player['score'] = (int) $player['score'];
-                $player['windows'] = $windows[$id] ?? new PlayerWindows();
-                $players[$id] = $player;
-                if ($player['session_key'] === $sessionKey) {
-                    $me = $id;
-                }
-            }
+            [$players, $me] = $this->loadPlayers($code, $sessionKey);
             $beforePlayers = $players;
             if ($me === null && $action !== 'join') {
                 throw self::notMember();
@@ -168,10 +151,7 @@ final class Game
                 return [['state' => $this->state($room, $players, $me), 'guess' => 'closed'], false];
             }
 
-            // Settle timeouts and expiry before this heartbeat, join or action changes the seats.
-            if ($room['phase'] === 'lobby' && $room['lobby_ends_at'] !== null) {
-                $this->settleLobbyTimer($room, $players, $now);
-            }
+            $this->settleBeforeHeartbeat($room, $players, $now);
             if ($me === null) {
                 $this->expectPhase($room, 'lobby');
                 if (count($players) >= self::MAX_PLAYERS) {
@@ -188,13 +168,6 @@ final class Game
                 $players[$me] = $player;
                 uasort($players, static fn(array $a, array $b): int => $a['seat'] <=> $b['seat']);
                 self::cancelLobbyTimer($room, "{$player['nickname']} ist beigetreten.");
-            }
-
-            // Expiring a window can remove a seat or unblock its other windows before this heartbeat.
-            if ($beforeRoom['round_id'] !== null) {
-                foreach (PlayerWindows::timeouts($windows, $now) as $at) {
-                    self::trackEarlyFinish($room, $players, $at);
-                }
             }
 
             // Presence is time-derived. Repeated polls do not constitute a new revision.
@@ -232,24 +205,7 @@ final class Game
                     ? ($room['lobby_ends_at'] ?? $now + self::LOBBY_TIMER_MS) : null;
             }
             if ($room['phase'] === 'preload') {
-                $online = self::onlinePlayers($players, $now);
-                $ready = count(self::playableSeats($room, $online, $now));
-                $hostStart = $action === 'startCountdown';
-                if ($hostStart && $ready < 2) {
-                    throw new GameError(409, 'players_not_ready', 'Für den Countdown müssen mindestens zwei Personen spielbereit sein.');
-                }
-                if ($ready >= 2 && ($ready === count($online) || $hostStart)) {
-                    $room['phase'] = 'countdown';
-                    $room['start_at'] = $this->now() + self::START_DELAY_MS;
-                    ['answerSeconds' => $seconds] = Catalog::gameRules(
-                        self::decode($room['rules_json']), (int) $room['answer_seconds'],
-                    );
-                    if ($seconds !== null) {
-                        $round = self::decode($room['round_json']);
-                        $round['answerEndsAt'] = $room['start_at'] + $seconds * 1_000;
-                        $room['round_json'] = self::encode($round);
-                    }
-                }
+                $this->scheduleCountdown($room, $players, $now, $action === 'startCountdown');
             }
 
             self::trackEarlyFinish($room, $players, $now);
@@ -283,6 +239,67 @@ final class Game
         return $reply;
     }
 
+    private function loadPlayers(string $code, string $sessionKey): array
+    {
+        $windows = PlayerWindows::inRoom($this->db, $code);
+        $players = [];
+        $me = null;
+        foreach ($this->query(
+            'SELECT id, session_key, nickname, nickname_key, seat, has_consented, consent_reset_revision, score
+             FROM sg_players WHERE room_code = ? ORDER BY seat',
+            [$code]
+        )->fetchAll(PDO::FETCH_ASSOC) as $player) {
+            $id = $player['id'];
+            $player['has_consented'] = (int) $player['has_consented'];
+            $player['consent_reset_revision'] = (int) $player['consent_reset_revision'];
+            $player['score'] = (int) $player['score'];
+            $player['windows'] = $windows[$id] ?? new PlayerWindows();
+            $players[$id] = $player;
+            if ($player['session_key'] === $sessionKey) {
+                $me = $id;
+            }
+        }
+        return [$players, $me];
+    }
+
+    private function settleBeforeHeartbeat(array &$room, array $players, int $now): void
+    {
+        $handoverAt = $players[$room['host_id']]['windows']->lastSeenAt() + self::HOST_GRACE_MS;
+        if ($handoverAt <= $now) {
+            $this->electHost($room, $players, $handoverAt);
+        }
+        foreach (PlayerWindows::timeouts(array_column($players, 'windows', 'id'), $now) as $at) {
+            if ($room['phase'] === 'lobby') {
+                $this->settleLobbyTimer($room, $players, $at);
+            } elseif ($room['round_id'] !== null) {
+                self::trackEarlyFinish($room, $players, $at);
+            }
+        }
+        if ($room['phase'] === 'lobby' && $room['lobby_ends_at'] !== null) {
+            $this->settleLobbyTimer($room, $players, $now);
+        }
+    }
+
+    private function scheduleCountdown(array &$room, array $players, int $now, bool $hostStart): void
+    {
+        $online = self::onlinePlayers($players, $now);
+        $ready = count(self::playableSeats($room, $online, $now));
+        if ($hostStart && $ready < 2) {
+            throw new GameError(409, 'players_not_ready', 'Für den Countdown müssen mindestens zwei Personen spielbereit sein.');
+        }
+        if ($ready < 2 || (!$hostStart && $ready !== count($online))) {
+            return;
+        }
+        $room['phase'] = 'countdown';
+        $room['start_at'] = $this->now() + self::START_DELAY_MS;
+        ['answerSeconds' => $seconds] = Catalog::gameRules(self::decode($room['rules_json']), (int) $room['answer_seconds']);
+        if ($seconds !== null) {
+            $round = self::decode($room['round_json']);
+            $round['answerEndsAt'] = $room['start_at'] + $seconds * 1_000;
+            $room['round_json'] = self::encode($round);
+        }
+    }
+
     private static function cancelLobbyTimer(array &$room, string $reason): void
     {
         if ($room['lobby_ends_at'] !== null) {
@@ -308,6 +325,13 @@ final class Game
 
     private function settleLobbyTimer(array &$room, array $players, int $now): void
     {
+        // Losing an unready seat or a silent tab can start the timer between requests.
+        if ($room['lobby_ends_at'] === null) {
+            if ($room['catalog_error'] === null && self::canStart($players, $now)) {
+                $room['lobby_ends_at'] = $now + self::LOBBY_TIMER_MS;
+            }
+            return;
+        }
         $deadline = (int) $room['lobby_ends_at'];
         // Only timeouts can change readiness between requests. A later dropout cannot undo a valid start.
         if (!self::canStart($players, min($now, $deadline))) {

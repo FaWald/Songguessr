@@ -91,4 +91,16 @@ function gameTestLobbyTimer(PDO $db, Game $game, int &$now, array &$rooms): void
         gameTestCheck($late['phase'] === $expected && $late['lobbyEndsAt'] === null && !$late['players'][1]['online'],
             "A delayed first poll must check who was online at the deadline (Ben's last contact: $contact ms).");
     }
+
+    $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
+    $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben']);
+    $game->action(bin2hex(random_bytes(32)), ['action' => 'join', 'room' => $code, 'nickname' => 'Carla']);
+    $expectedStart = $now + 10_000 + 15_000;
+    $now += 8_000;
+    gameTestReady($game, $lena, $code);
+    gameTestReady($game, $ben, $code);
+    $now += 6_000;
+    $late = $game->status($lena, $code)['state'];
+    gameTestCheck($late['lobbyEndsAt'] === $expectedStart && !$late['players'][2]['online'],
+        'The 15 seconds must run from Carla’s timeout, even when nobody polls for another four seconds.');
 }
