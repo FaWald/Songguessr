@@ -144,3 +144,118 @@ Die Prüfvermerke beziehen sich auf die jeweiligen Korrekturstände und Wiederho
 ## Bilanz vor den Korrekturen
 
 **Standards: 17 Befunde** (6 dokumentierte Abweichungen und 11 Ermessenshinweise). **Schwerwiegendster Befund:** die fehlende serverseitige Prüfung der Fensterbereitschaft in Eingaberunden. · **Spec: 16 Befunde** (15 funktionale Abweichungen und ein unvollständiger Abnahmenachweis). **Schwerwiegendster Befund:** Die automatische Wiederholung eines frühen Tipps konnte einen neueren Treffer desselben Platzes überschreiben und den Rundensieger verändern.
+
+## Review des Feedback-Updates
+
+**Prüfbereich:** `7c8c667..47d9e76` (39 geänderte Dateien) für [das Feedback aus dem ersten Spieltest](spec.md#feedback-aus-dem-ersten-spieltest) und die Tickets 38–43.
+
+**Korrekturstand:** 10 Korrektur-Commits auf `feedback-7c8/treview` bis `16bc14d`, zusammengeführt als `b65bee6`. Die historischen Befunde, Dateizeilen und Prüfgrenzen beziehen sich auf `47d9e76` vor der Korrektur.
+
+**Dokumentierter Prüfstand der Nacharbeit:** Der Stand von `integration/spielregeln` bei `47d9e76` war im Review-Branch enthalten. `git diff --check integration/spielregeln..HEAD` war am Review-HEAD erfolgreich, Arbeitsbaum und Index waren sauber, `schema.sql` war ohne Diff. Für die Vorprüfungen wurden temporäre Kataloge, Datenbanken und Sitzungen verwendet.
+
+- **PHP (`16bc14d`):** PHP-Syntaxprüfung, Katalogtests und vollständige GameEngine-Integration bestanden. Der optionale Clip-Symlink-Test wurde mangels Windows-Berechtigung übersprungen.
+- **Unit (`16bc14d`):** Vitest, TypeScript und bytegenaue Prüfung der Democlips bestanden.
+- **Fokussierter Chromium-Lauf (`ed72145`):** Die ausgewählten Tests bestanden ohne Fehler oder Auslassungen innerhalb der Auswahl. Enthalten sind Startseite mit Tonstopp, Wiedereinstieg mit unverändertem Audioablauf, manueller und automatischer Start, Katalogmangel, Songauswahl, Eingabetipps und ihre konkurrierende Wertung sowie Zeitrunden-Bestätigung. `16bc14d` ändert gegenüber diesem Lauf ausschließlich zwei PHP-Testdateien; die Anwendung und alle Browsertests sind identisch.
+
+**Finale Paketprüfung:** Der vollständige ZIP-Lauf für das Feedback-Update war bei Aufnahme des Reviews noch nicht abgeschlossen. Die Endprüfung wird separat in [der Paketabnahme](abnahme.md) dokumentiert.
+
+### Standards
+
+#### Historische Befunde vor der Korrektur
+
+##### Dokumentierte Abweichungen · nach Schwere
+
+1. **Mittel – Eine verworfene A/B/C/D-Wahl kann Punkte und den Rundensieg ändern.**
+   - **Regel:** `.scratch/spielregeln/spec.md:348,352–354`: Die erste bestätigte Wahl „kann weder geändert noch zurückgenommen werden“; gewertet wird der letzte angenommene Tipp, und für den Rundensieg zählt der früheste durchgehend richtige Antwortstand. `docs/adr/0003-antwortstand-und-wertung-in-zeitrunden.md:11–14` präzisiert das für mehrere Spielfenster.
+   - **Beleg:** `private/TimedRound.php:39–59` setzt für eine später eingehende Wahl mit eigener Änderungskennung zwar `$answers[$category] = $confirmed`, ruft aber erneut `Catalog::evaluateTip(...)` auf und überschreibt `hit` und `correctCategories`. Die Tippfehlerprüfung liest dabei den aktuellen Katalog (`private/Catalog.php:423–449`); die Auflösung verwendet die überschriebenen Kategorien (`private/Game.php:653–662`). Der Test in `tests/php/roundPoints.php:120–138` deckt die Wiederholung **derselben** Kennung ab.
+   - **Auswirkung:** In einer PHP-Gegenprobe blieb der Tipp mit „Neonhfen“ und der zuerst bestätigten Jahreswahl unverändert. Als der Katalog bei der verspäteten Wahl aus dem zweiten Spielfenster vorübergehend nicht lesbar war, fiel die Wertung von zwei auf einen Punkt, und der gespeicherte Trefferzeitpunkt entfiel.
+
+2. **Niedrig – Der Freitextabgleich unterschreitet die dokumentierte Mindestlänge.**
+   - **Regel:** `README.md:22`: „Die Eingabe und die verglichene Katalogschreibweise müssen dafür jeweils mindestens fünf Buchstaben haben.“
+   - **Beleg:** `private/Catalog.php:385–388,391–396,407–426` führt das Casefolding vor dem Zählen aus. Dabei wird `ß` zu `ss`; die Prüfung zählt beide Zeichen getrennt.
+   - **Auswirkung:** Die PHP-Gegenprobe mit der Katalogschreibweise „Maße“ (vier Buchstaben) wertete „Massx“ bei eindeutiger Zuordnung als richtig. Damit erhalten kürzere Namen die Fehlertoleranz, die laut Anleitung erst ab fünf Buchstaben greift.
+
+3. **Niedrig – Der Wortmarken-Test setzt einen neuen Seitenaufbau voraus.**
+   - **Regel:** `.scratch/spielregeln/spec.md:240`: Ein Test prüft eine „sichtbare Wirkung, eine Antwort der öffentlichen Schnittstelle oder einen dauerhaft beobachtbaren Spielstand“ und „bleibt bei einer internen Umstrukturierung gültig“. Für den Ton verlangt Ticket 41, dass der laufende Clip im navigierenden Spielfenster endet (`.scratch/spielregeln/issues/41-logo-und-schriftzug-zur-startseite.md:10`).
+   - **Beleg:** `tests/e2e/home-link.spec.ts:31–36` wartet auf `domcontentloaded` und erwartet dann `audioTrace(page)` gleich `[]`. Die Audiospur beginnt in jedem neuen Dokument leer (`tests/e2e/web-audio.ts:30–38,78–85`).
+   - **Auswirkung:** Ein Wechsel zur Startseite im selben Dokument würde trotz richtiger URL, sichtbarer Startseite und gestopptem Clip am erwarteten Ladeereignis scheitern. Die leere Spur nach einem Dokumentwechsel belegt nur, dass im neuen Dokument kein Clip gestartet wurde.
+
+##### Fowler-Baseline · Ermessensurteile
+
+| Heuristik | Urteil |
+| --- | --- |
+| Mysterious Name | Kein eigenständiger Befund. Der Kommentar zu `myAnswerRevision` erklärt, warum eine bestätigte Wahl die Revision des Entwurfs nicht erhöht (`src/protocol.ts:70`). |
+| Duplicated Code | Möglicher Befund: `self::encode(… + ['songSelection' => …])` steht in beiden Schreibpfaden für `rules_json` (`private/Game.php:440,454`). Beide Stellen müssen dasselbe Speicherformat und den jeweils anderen Teil der Lobbyregeln erhalten. |
+| Feature Envy | Kein eigenständiger Befund. `publicReveal()` führt Spieler- und Rundendaten für die gemeinsame API-Antwort zusammen; diese Projektion braucht beide Quellen (`private/Game.php:828–845`). |
+| Data Clumps | Möglicher Befund: Der Client nimmt für `startGame()` einen ganzen `RoomState` entgegen, obwohl `code`, `lobbyEndsAt` und `revision` den Starttimer eindeutig bezeichnen (`src/songGuessrClient.ts:218–223`; `private/Game.php:377–381`). |
+| Primitive Obsession | Möglicher Befund: `choiceOnly?: true` und das allgemeine `answers: Answers` erlauben auf Typebene eine Wahl mit Freitext. Der Server muss diesen widersprüchlichen Fall gesondert abweisen (`src/songGuessrApi.ts:22–26`; `private/TimedRound.php:26–32`). |
+| Repeated Switches | Möglicher Befund: Die Zuordnung von `genre` und `playlist` zu `genres` und `playlists` steht sowohl in der Validierung als auch im Katalogfilter (`private/Catalog.php:81–106,358–366`). Die Zuordnungen müssen bei Änderungen übereinstimmen. |
+| Shotgun Surgery | Kein eigenständiger Befund. Automatischer Start und Host-Klick verwenden für Katalogprüfung und Vorladen gemeinsam `startGame()` (`private/Game.php:343–395`). |
+| Divergent Change | Möglicher Befund: `Catalog` wächst zugleich um die Auswahl des Songvorrats und um die Unicode-Tippfehlerprüfung, zwei Regeln mit unterschiedlichen Änderungsanlässen (`private/Catalog.php:52–119,400–466`). Die Leitlinie in `.scratch/spielregeln/spec.md:440–443` verlangt fachliche Unterscheidbarkeit und schreibt keinen Dateizuschnitt vor. |
+| Speculative Generality | Möglicher Befund: `TimedRound::save()` lässt den neuen Katalogparameter optional, obwohl der einzige produktive Aufruf ihn immer übergibt (`private/TimedRound.php:11–21`; `private/Game.php:566–569`). Der exakte Abgleich ohne Katalog wird separat für alte offene Runden benötigt (`private/Game.php:654–659`). |
+| Message Chains | Kein eigenständiger Befund. Die Navigation vom Radioelement über das Formular zur Optionsgruppe liegt bereits in `focusChoice()` (`src/App.tsx:784–794`). |
+| Middle Man | Kein eigenständiger Befund. `useSongGuessr` bindet die Aktionen an den jeweils aktiven Client (`src/useSongGuessr.ts:64–74`), und `Catalog::correct()` erhält die vorhandene Ja/Nein-Schnittstelle (`private/Catalog.php:170–174`). |
+| Refused Bequest | Kein Fall im Diff; die geänderten Klassen und Komponenten führen keine Unterklasse ein, die geerbtes Verhalten verwerfen müsste. |
+
+##### Prüfumfang und Grenzen
+
+Geprüft wurden die 39 geänderten Dateien zwischen `7c8c667` und `47d9e76` anhand von `git diff --merge-base 7c8c667` bei exakt diesem HEAD. Der Arbeitsbaum war sauber, einschließlich Staging und nicht ignorierter unversionierter Dateien. Maßstab waren die globale und die Repository-`AGENTS.md`, README, Glossar, ADR 0001–0004, `docs/agents/` und `.scratch/spielregeln/spec.md`. Die Spieltest-Ergänzung hat bei Widersprüchen Vorrang (`.scratch/spielregeln/spec.md:9,340`). Durch Werkzeuge erzwungene Regeln wurden nicht als Reviewbefunde wiederholt.
+
+`git diff --check`, TypeScript-Typprüfung und PHP-Syntaxprüfung der 12 geänderten PHP-Dateien waren erfolgreich. Zwei isolierte PHP-Gegenproben bestätigten die Bewertungsbefunde. Der Schema-Blob ist identisch zu `0f8aeb6`. Die vollständige Browser-, Datenbank- und Paketabnahme war nicht Teil dieses Reviews.
+
+#### Nacharbeit · dokumentierte Abweichungen
+
+| Befund | Entscheidung | Commit | Regressionstest |
+| --- | --- | --- | --- |
+| 1 · Verworfene Zweitwahl ändert Wertung | Zustellung bestätigen und Spielstand unverändert lassen, wenn keine neue Wahl angenommen wurde. Freitext-Änderungen und erste Wahlen werten weiter regulär. | `e437d00` | `gameTestDiscardedChoiceKeepsHit`: Neue Änderungs-ID eines zweiten Spielfensters nach einem konkurrierenden vollständigen Treffer und Katalogwechsel; beide behalten ihre zwei Punkte, der frühere Treffer gewinnt. Vor der Korrektur fehlgeschlagen, danach bestanden. |
+| 2 · Mindestlänge nach Casefold-Expansion | Für Tippfehler die Buchstaben beider Schreibweisen vor dem Casefold zählen. Exakter voller Unicode-Casefold bleibt auch für kurze Namen gültig. | `bb4ab96`, weiter abgesichert in `e1dcf6c` | `tests/php/catalog.php`: `Maße` gegen `Massx` in beide Richtungen, exaktes `MASSE` und gültiger Fünf-Buchstaben-Alias. Vor der Korrektur fehlgeschlagen, danach bestanden; auch zusammen mit Spec #3 bestanden. |
+| 3 · Home-E2E hängt vom Seitenaufbau ab | URL, sichtbare bedienbare Startseite und Stille prüfen. Der vorhandene Web-Audio-Testhelfer beobachtet im selben Dokument den beendeten Clip und bei Dokumentwechsel den zuvor laufenden nativen Audiokontext. Fokus, Tastatur, Touch, Klick, der weiterhin hörende andere Platz und der Wiedereinstieg mit Punktestand bleiben geprüft. | `665f0d7` | `tests/e2e/home-link.spec.ts`: Die alte Assertion scheitert beim kontrollierten Wechsel im selben Dokument; der neue Test besteht dort und mit der regulären Navigation samt Browser-Abfrage des alten Kontexts. |
+
+#### Nacharbeit · Fowler-Hinweise
+
+| Hinweis | Entscheidung | Commit | Test / Nachweis |
+| --- | --- | --- | --- |
+| Duplicated Code | Beide Schreibpfade für wirksame Lobbyregeländerungen verwenden dieselbe Serialisierung. Ein wirksamer Regelwechsel verwirft die Kennung des alten Timers. | `ed72145` | Vollständige PHP-Integration, u. a. `gameTestSongSelection` und Lobbyregeltests, bestanden. |
+| Data Clumps | Client-Aktion mit `LobbyStartTimer` auf Raum und konkrete Timer-Daten begrenzt; alte Raumrevision ist nur noch Kompatibilitätsangabe. | `a69dc33` | `songGuessrPlayback.test.ts`, neue Timer-Regression, bestanden. |
+| Primitive Obsession | Die Client-Anfrage unterscheidet eine Wahl von einem Entwurfs-Retry; nur letzterer trägt die erwartete Entwurfsrevision. Welche Kategorie Freitext ist, hängt von den aktuellen Raumregeln ab. Deshalb bleibt die direkte Prüfung dieser Kombination am Server. Ein neues Drahtformat mit separatem Optionsfeld würde hier dieselbe Serverprüfung weiterhin benötigen. | `ed72145` | Typprüfung und Wiederholungs-/Speichertests bestanden; `gameTestFirstTimedChoices` prüft weiterhin die Abweisung von Freitext in einer Wahlanfrage. |
+| Repeated Switches | Genre und einzelne Playlist verwenden dieselbe Zuordnung von Auswahlmodus zu Katalogfeld beim Listen, Validieren und Filtern. Der Playlist-Mix behält seine Mehrfachauswahl. | `ed72145` | `gameTestSongSelection`: gültige und ungültige Zuordnungen, einschließlich Array als Modus; bestanden. |
+| Divergent Change | Kein Dateisplit. Auswahl des Songvorrats und Tippfehlerwertung sind getrennte Methoden; der gemeinsame lokale Katalog liefert beiden die Schreibweisen. Die Nacharbeit hält die gemeinsame Eignungsprüfung für Clips und Wahloptionen an einer Stelle. | Kein eigener Umbau; `1b94d20`, `e1dcf6c` für die Fachbefunde | Getrennte Prüffälle für Songvorrat und Freitext in `tests/php/catalog.php` bestanden. |
+| Speculative Generality | `TimedRound::save()` verlangt den Katalog, den sein Aufrufer ohnehin liefert. Die gesonderte Auswertung alter offener Runden ohne Katalog bleibt nötig. | `ed72145` | Vollständige PHP-Integration inkl. `gameTestLegacyTimedAnswers` bestanden. |
+
+### Spec
+
+#### Historische Befunde vor der Korrektur
+
+**7 Befunde: 5 im Spielablauf, 2 in der Abnahme.** Am schwersten wiegt, dass die erneute Zustellung eines älteren Eingabetipps den neueren Tipp verdrängen und damit den Punktestand verändern kann.
+
+**Umfang:** `git diff 7c8c667 47d9e76` (39 geänderte Dateien) und `git log 7c8c667..47d9e76 --oneline` gegen „Feedback aus dem ersten Spieltest“ (`.scratch/spielregeln/spec.md:338–368`), die Tickets 38–43 und die weiter geltenden Regeln. Geprüft wurden Spielabläufe von Lobby und Revanche über Auswahl, Eingabe, Wiedereinstieg und Wertung bis zu Auflösung und Finale, außerdem Wortmarke, Songvorrat, Tippfehlertoleranz und die betroffenen Tests. **Grenzen:** Statische Prüfung von Quellcode und Testassertionen; keine Anwendung oder Tests ausgeführt.
+
+1. **Hoch · Ein wieder zugestellter Eingabetipp kann den neueren Tipp und dessen Punkte verdrängen (Ticket 40).** Die Spec verlangt „einen Punkt je richtiger aktiver Kategorie ihres letzten vom Server angenommenen Tipps“ (`.scratch/spielregeln/spec.md:352–354`). Der Browser vergibt eine `changeId` pro Abgabe (`src/songGuessrClient.ts:305–332`); der Server verwendet sie nur in Zeitrunden. In der offenen Eingaberunde ersetzt jede Zustellung den gespeicherten Tipp (`private/Game.php:548–582`). Trifft Ben zuerst zwei Kategorien, dann mit einem neueren Tipp nur eine, bringt ihm die erneute Zustellung des ersten Tipps mit derselben Kennung trotzdem zwei Punkte, sobald Lena vollständig trifft. Damit kann sich auch die Rangliste ändern. `tests/php/roundPoints.php:9–46` prüft aufeinanderfolgende Versuche; `tests/php/songguessrGameEngineIntegration.php:200–225` wiederholt erst nach dem Abschluss.
+
+2. **Mittel · Eine ignorierte Zweitwahl kann einen bestehenden Treffer entwerten (Tickets 39/40).** „Die erste vom Server bestätigte A/B/C/D-Auswahl […] kann weder geändert noch zurückgenommen werden“; für den Sieg zählt „der früheste durchgehend richtige Antwortstand, der bei Fristende noch gilt“ (`.scratch/spielregeln/spec.md:348,354`). `private/TimedRound.php:35–59` verwirft die neue Option, berechnet aber den unveränderten Freitext und den Trefferzeitpunkt erneut anhand des aktuell eingelesenen Katalogs (`private/Catalog.php:419–441`). War `Neonhfen` zusammen mit der Titelwahl vollständig richtig und wurde danach im Katalog ein kollidierender Alias hinzugefügt, kann eine verspätete Zweitwahl aus einem anderen Spielfenster den Interpretpunkt und den Rundensieg kosten, obwohl keine Antwort geändert wurde. `tests/php/roundPoints.php:120–138` prüft nach einer solchen Katalogänderung nur die Wiederholung derselben Kennung.
+
+3. **Mittel · Die Tippfehlertoleranz übersieht einen Buchstabenfehler und mögliche Mehrdeutigkeit bei `ß` (Ticket 43).** „In beiden Rundenarten zählen auch kleine eindeutige Buchstabenfehler. Mehrdeutige und deutlich falsche Antworten bleiben falsch“ (`.scratch/spielregeln/spec.md:368`). In `private/Catalog.php:385–429,456–511` wird `ß` zu `ss`, bevor das Programm die Buchstabenfehler zählt. Dadurch gilt `Straxen aus Samt` beim Demotitel „Straßen aus Samt“ (`private/catalog.demo.json:113–121`) nicht als einzelner ersetzter Buchstabe. Stünde zusätzlich „Strazen aus Samt“ im Katalog, würde dieselbe Eingabe für diesen Titel zählen, obwohl sie von beiden geschriebenen Titeln je einen Buchstaben abweicht. Das kann in beiden Rundenarten Punkte oder den Rundensieg verändern (`private/Game.php:566–583`, `private/TimedRound.php:51–59`).
+
+4. **Mittel · Die Songauswahl beschränkt zusätzlich die A/B/C/D-Antworttexte (Ticket 42).** Das Ticket sagt: „Reguläre Clips und Ersatzclips kommen aus dem gewählten Vorrat“ (`.scratch/spielregeln/issues/42-genres-und-playlists-auswaehlen.md:15–16`). Für die Antwortoptionen gilt: „Titel und Interpreten stammen aus dem Katalog“ (`.scratch/spielregeln/spec.md:159`). `private/Catalog.php:119–151,263–265` baut auch die falschen Antwortoptionen ausschließlich aus dem bereits gefilterten Songvorrat; `README.md:112` dokumentiert diese Zusatzbeschränkung. Eine Playlist mit zehn unterschiedlichen Aufnahmen derselben Band meldet deshalb bei Interpret als A/B/C/D null spielbare Songs, selbst wenn der lokale Katalog drei eindeutige Alternativen enthält und alle zehn Clips damit im Gesamtmix spielbar sind.
+
+5. **Mittel · Der Wiedereinstiegstest verlangt eine freigegebene, schon bestätigte Option (Ticket 39, Abnahme).** „Die erste vom Server bestätigte A/B/C/D-Auswahl […] kann weder geändert noch zurückgenommen werden. Das gilt auch […] beim Wiedereinstieg“ (`.scratch/spielregeln/spec.md:348`). Ben wählt die erste Titeloption und lädt neu. Nach der Tonfreigabe verlangt die wiederverwendete Prüfung `toBeEnabled()` für genau diese Option (`tests/e2e/multiplayer.spec.ts:857–865,875–911`), obwohl `src/App.tsx:849–875` sie weiterhin als ausgewählt und `aria-disabled` ausgibt. Der Test scheitert damit bei korrekter Sperre, bevor er Restzeit und Schleifenversatz prüft (AK-23, `.scratch/spielregeln/spec.md:288`).
+
+6. **Niedrig · „Jetzt starten“ kann bei unverändert startbereiter Lobby wirkungslos bleiben (Ticket 38).** Der Host darf starten, „sobald mindestens zwei verschiedene Personen online und alle Anwesenden bereit sind“ (`.scratch/spielregeln/issues/38-host-sofortstart.md:11–12`). `src/songGuessrClient.ts:218–223` und `private/Game.php:377–395` verlangen zusätzlich exakt dieselbe Raumrevision. Gibt der Host in einem zweiten Fenster einen bereits abwesenden Gastplatz frei, erhöht sich die Revision, obwohl Starttimer und Bereitschaft der übrigen Plätze unverändert bleiben (`private/Game.php:487–509,1048–1059,221–233`). Ein gleichzeitig aus dem ersten Fenster gesendeter Startklick kann deshalb kommentarlos in der Lobby enden. Der Host muss erneut klicken oder den Timer abwarten.
+
+7. **Niedrig · Die Browserabnahme misst beim Wechsel zur Startseite den Tonstopp der alten Seite nicht (Ticket 41, Abnahme).** „Ein laufender Clip endet im navigierenden Spielfenster“ (`.scratch/spielregeln/issues/41-logo-und-schriftzug-zur-startseite.md:10`). `tests/e2e/home-link.spec.ts:25–39` beobachtet zunächst die laufende Quelle, prüft nach der Navigation auf Dokumentebene (`src/App.tsx:1126–1129`) aber nur ein leeres Audioprotokoll im neuen Dokument. Die Messhilfe legt für jede neue Seite eine leere Liste an (`tests/e2e/web-audio.ts:30–38,78–94`). Die Assertion erkennt daher lediglich einen unerwünschten Tonstart auf der Startseite; wann die alte Quelle endet, wird nicht gemessen.
+
+#### Nacharbeit · bestätigte Befunde
+
+| Befund | Entscheidung | Commit | Regressionstest |
+| --- | --- | --- | --- |
+| 1 · Erneut zugestellter Eingabetipp verdrängt neueren | Bestätigte `changeId` unter derselben Rundensperre pro Runde, Platz und Spielfenster samt Fenster-Version deduplizieren. Aufrufe ohne Kennung bleiben möglich. Der Status bestätigt weiterhin nur in Zeitrunden einen ausstehenden Antwortstand. | `26657a6` | `gameTestInputRetries`: Ein älterer Tipp wird nochmals zugestellt, dieselbe Kennung bleibt auf einem anderen Platz und Fenster verwendbar, keine Punkte oder Hinweise vor der Auflösung. Der letzte Tipp zählt. Vor der Korrektur fehlgeschlagen, danach bestanden. |
+| 2 · Ignorierte Zweitwahl entwertet Treffer | Identische Korrektur wie Standards #1: keine Neuwertung ohne neue verbindliche Wahl. | `e437d00` | `gameTestDiscardedChoiceKeepsHit`: Vor der Korrektur fehlgeschlagen, danach bestanden. |
+| 3 · `ß` bei Edits und Kollisionen | Für die Ein-Edit-Prüfung und deren Mehrdeutigkeitsprüfung einfachen Unicode-Casefold nutzen; exakte Treffer und Aliase behalten den vollen Casefold. | `bb4ab96`, `e1dcf6c` | `tests/php/catalog.php`: `Straxen aus Samt` zählt für `Straßen aus Samt` allein und für keinen der beiden Titel mit konkurrierendem `Strazen aus Samt`. `STRASSEN AUS SAMT` bleibt exakt. Vor der Korrektur fehlgeschlagen, danach bestanden. |
+| 4 · Songvorrat beschränkt Falschantworten | Falschantworten aus allen gültigen Aufnahmen desselben lokalen Katalogs, Clips und Ersatz weiterhin ausschließlich aus dem gewählten Vorrat. Eignungs- und Duplikatprüfung gemeinsam; README aktualisiert. | `1b94d20` | `tests/php/catalog.php`: Eine Playlist mit zehn Aufnahmen derselben Band erhält ihre drei unterscheidbaren Alternativen von außerhalb; ungeeignete und doppelte Clips liefern keine Optionen. `gameTestSelectedParty` prüft weiterhin alle Clips und den Ersatz. Vor der Korrektur fehlgeschlagen, danach bestanden. |
+| 5 · Wiedereinstiegstest verlangt freie bestätigte Option | Bestätigte Option bleibt gewählt und alle Optionen dieser Kategorie gesperrt; übrige Kategorien bleiben wählbar. Prüfung der Restzeit, der wiederaufgenommenen Audioposition und des Stopps an der ursprünglichen Frist bleibt erhalten. | `be7c06e` | `tests/e2e/multiplayer.spec.ts`, „re-entry at 8.5 seconds“: Vor der Korrektur fehlgeschlagen, danach bestanden. |
+| 6 · Unabhängige Revision blockiert Hoststart | Der Klick gilt für den aktiven Starttimer. Rolle, Bereitschaft und Katalog werden weiterhin beim Start geprüft. Ein neuer Timer mit derselben Ablaufzeit hat eine andere Kennung. Ältere Clients können weiterhin für ihren aktuellen Timer starten. | `a69dc33`, `ed72145`, `16bc14d` | `gameTestLobbyStartAfterSeatRemoval` auch für eine zuvor gespeicherte Lobby, `gameTestLobbyStartReadiness`, Hostwechsel, Katalogmangel und paralleler Automatikstart; vor der Korrektur fehlgeschlagen, danach bestanden. Client-Timer-Test und Typprüfung bestanden. |
+| 7 · Tonstopp der alten Seite nicht gemessen | Identische Korrektur wie Standards #3: sichtbares Ziel und Ende des zuvor laufenden Clips ohne `domcontentloaded`. | `665f0d7` | `tests/e2e/home-link.spec.ts`: Vor der Korrektur beim Wechsel im selben Dokument fehlgeschlagen, danach sowohl im selben Dokument als auch bei regulärer Navigation bestanden. |
+
+### Bilanz des Feedback-Reviews vor den Korrekturen
+
+**Standards (historisch):** 3 dokumentierte Abweichungen (1 mittel, 2 niedrig) und 6 Fowler-Ermessenshinweise; schwerster Befund (mittel): Eine verworfene zweite Wahl kann bei unverändertem Tipp einen Punkt und den Rundensieg kosten. · **Spec (historisch):** 7 Befunde (1 hoch, 4 mittel, 2 niedrig); schwerster Befund (hoch): Ein erneut zugestellter älterer Eingabetipp kann den neueren Tipp verdrängen und den Punktestand verändern.
