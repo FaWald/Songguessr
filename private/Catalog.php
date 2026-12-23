@@ -346,19 +346,19 @@ final class Catalog
         }
         $host = strtolower($parts['host'] ?? '');
         $path = $parts['path'] ?? '';
-        if ($host === 'youtu.be' && preg_match('~\A/[A-Za-z0-9_-]{11}\z~', $path)) {
-            return 'https://youtu.be' . $path;
-        }
-        if (!in_array($host, ['youtube.com', 'www.youtube.com', 'm.youtube.com'], true)) {
+        if ($host === 'youtu.be') {
+            $videoId = substr($path, 1);
+        } elseif (!in_array($host, ['youtube.com', 'www.youtube.com', 'm.youtube.com'], true)) {
+            return null;
+        } elseif ($path === '/watch' && preg_match('/(?:\A|&)v=([^&]*)/', $parts['query'] ?? '', $match)) {
+            $videoId = $match[1];
+        } elseif (preg_match('~\A/(?:shorts|embed|live)/(.+)\z~', $path, $match)) {
+            $videoId = $match[1];
+        } else {
             return null;
         }
-        if ($path === '/watch' && preg_match('/(?:\A|&)v=([A-Za-z0-9_-]{11})(?:&|\z)/', $parts['query'] ?? '', $match)) {
-            return 'https://' . $host . '/watch?v=' . $match[1];
-        }
-        if (preg_match('~\A/(?:shorts|embed|live)/[A-Za-z0-9_-]{11}\z~', $path)) {
-            return 'https://' . $host . $path;
-        }
-        return null;
+        return preg_match('/\A[A-Za-z0-9_-]{11}\z/', $videoId)
+            ? 'https://www.youtube.com/watch?v=' . $videoId : null;
     }
 
     private static function wave($file, string $header, int $size): bool

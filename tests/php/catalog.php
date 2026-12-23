@@ -143,10 +143,22 @@ try {
         $rows[] = ['id' => "test-$i", 'title' => "Aufnahme $i", 'artist' => $artist,
             'releaseYear' => 2000, 'clipFile' => $name($file), 'artistAliases' => $aliases];
     }
-    $rows[0]['youtubeUrl'] = 'https://www.youtube.com/watch?other=1&v=aBcD_eF-1gH';
-    $rows[1]['youtubeUrl'] = 'https://www.youtube.com.example.invalid/watch?v=aBcD_eF-1gH';
-    $rows[2]['youtubeUrl'] = 'https://youtu.be/aBcD_eF-1gH?si=tracking';
-    $rows[3]['youtubeUrl'] = 'https://www.youtube.com/redirect?q=https://example.invalid/';
+    $watch = 'https://www.youtube.com/watch?v=aBcD_eF-1gH';
+    $videoLinks = [
+        ['https://www.youtube.com/watch?other=1&v=aBcD_eF-1gH', $watch],
+        ['https://www.youtube.com/embed/aBcD_eF-1gH?start=5', $watch],
+        ['https://youtu.be/aBcD_eF-1gH?si=tracking', $watch],
+        ['https://youtube.com/live/aBcD_eF-1gH#t=15', $watch],
+        ['https://m.youtube.com/shorts/aBcD_eF-1gH', $watch],
+        ['https://www.youtube.com.example.invalid/watch?v=aBcD_eF-1gH', null],
+        ['https://www.youtube.com/redirect?q=https://example.invalid/', null],
+        ['http://youtu.be/aBcD_eF-1gH', null],
+        ['https://www.youtube.com/embed/too-short', null],
+        [42, null],
+    ];
+    foreach ($videoLinks as $i => [$url]) {
+        $rows[$i]['youtubeUrl'] = $url;
+    }
     $write('catalog.json', json_encode($rows, JSON_THROW_ON_ERROR));
     // Use IDs to inspect several snapshots independent of the shuffled order.
     $boards = [];
@@ -157,10 +169,10 @@ try {
     $labels = array_column($boards['test-0']['options']['artist'], 'label');
     catalogCheck(count($labels) === 4 && !in_array('FAHRGAST', $labels, true) && !in_array('Brückenlicht', $labels, true),
         'Distractors must not overlap any other option through aliases or typography.');
-    catalogCheck($boards['test-0']['song']['youtubeUrl'] === 'https://www.youtube.com/watch?v=aBcD_eF-1gH'
-        && $boards['test-2']['song']['youtubeUrl'] === 'https://youtu.be/aBcD_eF-1gH'
-        && !isset($boards['test-1']['song']['youtubeUrl']) && !isset($boards['test-3']['song']['youtubeUrl']),
-        'Only allowlisted video links should be kept.');
+    foreach ($videoLinks as $i => [$url, $expected]) {
+        $song = $boards["test-$i"]['song'];
+        catalogCheck(($song['youtubeUrl'] ?? null) === $expected, "Unexpected reveal link for $url.");
+    }
 
     $rows[9]['clipFile'] = $name('truncated.wav');
     $write('catalog.json', json_encode($rows, JSON_THROW_ON_ERROR));
