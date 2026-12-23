@@ -332,6 +332,84 @@ test('a failed retry in Ben’s second tab blocks the countdown but his loaded t
   await firstSound([lena.page, ben.page, second].map(page => ({ page, clipIndex: 0 })), startAt);
 });
 
+test('Ben recovers before Lena’s click arrives, then Carla’s failed retry allows one replacement', async ({ site }) => {
+  const [lena, ben, carla] = await Promise.all([site.player(), site.player(), site.player()]);
+  const { code: room } = await enterRoom(lena, ben);
+  await carla.page.goto(roomURL(site.baseURL, room));
+  await carla.page.getByRole('textbox', { name: 'Spitzname' }).fill('Carla');
+  await clickAction(carla.page, 'Beitreten', 'join');
+  await clickAction(carla.page, 'Ton testen & bereit', 'ready');
+  await readyBoth(lena, ben);
+
+  const clip = '**/api/clip.php?*';
+  await ben.page.route(clip, route => route.abort(), { times: 2 });
+  let release!: () => void;
+  const loading = new Promise<void>(resolve => { release = resolve; });
+  await carla.page.route(clip, async route => {
+    await loading;
+    await route.abort();
+  }, { times: 2 });
+  // The first error reaches PHP, but its acknowledgement is lost. The browser resends the same result.
+  await ben.page.route('**/api/action.php', async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await response.dispose();
+    await route.abort();
+  }, { times: 1 });
+  const [resent, { state: initial }] = await Promise.all([
+    ben.page.waitForResponse('**/api/action.php'),
+    clickAction(lena.page, 'Spiel starten', 'start'),
+  ]);
+  const original = currentRound(initial);
+  const replace = button(lena.page, 'Clip ersetzen');
+  const seat = (name: string) => lena.page.getByRole('listitem').filter({ hasText: name });
+  try {
+    expect(resent.request().postDataJSON()).toMatchObject({ action: 'clipLoaded', ok: false, roundId: original.id });
+    await expect(seat('Ben')).toContainText('Clip-Fehler');
+    await expect(button(ben.page, 'Clip erneut laden')).toBeEnabled();
+    expect(currentRound(await lena.api.status(room)).canReplaceClip).toBe(false);
+    await expect(replace).toBeHidden();
+
+    await clickAction(ben.page, 'Clip erneut laden', 'clipLoaded');
+    await expect(replace).toBeEnabled();
+    await expect(button(ben.page, 'Clip ersetzen')).toBeHidden();
+    await lena.page.route('**/api/action.php', async route => {
+      await clickAction(ben.page, 'Clip erneut laden', 'clipLoaded');
+      await route.continue();
+    }, { times: 1 });
+    const [late] = await Promise.all([lena.page.waitForResponse('**/api/action.php'), replace.click()]);
+    expect(late.status()).toBe(409);
+    expect(await late.json()).toMatchObject({ error: { code: 'clip_not_replaceable' } });
+    await expect(seat('Ben')).toContainText('Clip geladen');
+    await expect(seat('Carla')).toContainText('Clip lädt');
+    await expect(replace).toBeHidden();
+    expect(await lena.api.status(room)).toMatchObject({
+      phase: 'preload', totalRounds: 10, round: { id: original.id, options: original.options, canReplaceClip: false },
+    });
+  } finally {
+    release();
+  }
+
+  await expect(seat('Carla')).toContainText('Clip-Fehler');
+  await clickAction(carla.page, 'Clip erneut laden', 'clipLoaded');
+  const [delivered, { state }] = await Promise.all([
+    lena.page.waitForResponse(/\/api\/clip\.php\?/),
+    clickAction(lena.page, 'Clip ersetzen', 'replace'),
+  ]);
+  expect((await songForClip(await delivered.body())).title, 'The rejected click must not consume the next song').toBe('Kreisellicht');
+  const next = currentRound(state);
+  expect(next.id).not.toBe(original.id);
+  expect(next.number).toBe(1);
+  expect(next.options).not.toEqual(original.options);
+  expect(state.players.map(player => player.clipStatus)).toEqual(['waiting', 'waiting', 'waiting']);
+  expect(scores(state)).toEqual({ Lena: 0, Ben: 0, Carla: 0 });
+  await duringCountdown(lena, ben, room);
+  for (const player of [lena, ben, carla]) {
+    expect(player.clipResponses.at(-1)?.searchParams.get('roundId')).toBe(next.id);
+    await expect(titles(player.page).getByRole('radio', { name: /Kreisellicht$/ })).toBeEnabled();
+  }
+});
+
 test('Lena can win after Ben drops out one second before the start, then needs him for the next countdown', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code, me } = await enterRoom(lena, ben);
