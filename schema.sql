@@ -2,6 +2,7 @@ CREATE TABLE IF NOT EXISTS sg_rooms (
     code CHAR(6) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     phase ENUM('lobby', 'preload', 'countdown', 'playing', 'reveal', 'finale') NOT NULL DEFAULT 'lobby',
     revision BIGINT UNSIGNED NOT NULL DEFAULT 1,
+    founder_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     host_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     rules_json TEXT NOT NULL,
     answer_seconds TINYINT UNSIGNED NOT NULL DEFAULT 15,
