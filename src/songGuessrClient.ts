@@ -461,9 +461,7 @@ export class SongGuessrClient {
       if (check && this.pendingGuess === pending && reply.value.pendingChangeAccepted
         && reply.value.state.round?.id === check.roundId) this.pendingGuess = null;
       this.accept(scope, reply, sequence);
-      if (this.clip?.report === 'retry' && (this.view.room?.phase === 'preload' || this.view.room?.round?.answerEndsAt != null)) {
-        void this.reportClip(this.clip);
-      }
+      if (this.clip?.report === 'retry') void this.reportClip(this.clip);
     } catch (error) {
       failed = true;
       this.requestFailed(scope, sequence, error, false, true);
@@ -614,15 +612,15 @@ export class SongGuessrClient {
     const clip = this.clip;
     const audioEnabled = this.audio.enabled;
     const suspended = this.view.audioEnabled && !audioEnabled;
-    // Another window may have changed the saved answer while this one was silent.
+    // A live rejoin needs fresh state: another window may have edited or the round may be over.
     const timed = round?.answerEndsAt != null;
-    const timedRoundStarted = timed && (room?.phase === 'playing' || (serverNow !== null && serverNow >= round.startAt));
+    const started = round && (room?.phase === 'playing' || (serverNow !== null && serverNow >= round.startAt));
     const restored = !this.view.audioEnabled && audioEnabled && !this.playbackIssue
-      && (timedRoundStarted || clip?.scope.resumeAfterSequence !== undefined);
+      && (started || clip?.scope.resumeAfterSequence !== undefined);
     if (clip && (suspended || restored)) {
       // Requests sent before or during the interruption cannot authorize a restart.
       clip.scope.resumeAfterSequence = this.sequence;
-      if (restored && timedRoundStarted) this.queuePoll(clip.scope, 0);
+      if (restored && started) this.queuePoll(clip.scope, 0);
     }
 
     if (!round || answerSecondsLeft === 0 || !audioEnabled) {
@@ -631,7 +629,7 @@ export class SongGuessrClient {
       // A scheduled timed loop can finish offline. Starting a new source still needs fresh state.
       if (round.answerEndsAt === null) this.audio.stop();
     } else if (serverNow !== null && clip?.roundId === round.id && clip.result && !this.playbackIssue
-      && (!timedRoundStarted || clip.report === 'done')) {
+      && (!started || clip.report === 'done')) {
       try {
         this.audio.play(round.id, clip.result, round.startAt, serverNow);
       } catch {
@@ -656,7 +654,7 @@ export class SongGuessrClient {
     }
 
     const consented = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.consented);
-    const reportIssue = (room?.phase === 'preload' || timedRoundStarted) && (clip?.report === 'retry' || clip?.report === 'failed');
+    const reportIssue = clip?.report === 'retry' || clip?.report === 'failed';
     const pending = timed ? this.pendingGuess : null;
     let answerStatus: SongGuessrView['answerStatus'] = timed && room?.round?.myAnswers ? 'saved' : null;
     if (pending) {

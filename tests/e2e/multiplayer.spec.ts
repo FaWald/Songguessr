@@ -645,6 +645,25 @@ async function holdNext(page: Page, endpoint: 'action' | 'status', trigger?: () 
   return pending;
 }
 
+test('an input rejoin recovers a lost clip report and revokes the sole player’s early finish', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  await preloadInputRound(lena, ben);
+  await expect(artist(ben.page)).toBeEditable();
+  const lost = await holdNext(ben.page, 'action', () => ben.page.reload());
+  expect(lost.request().postDataJSON()).toMatchObject({ action: 'clipLoaded', ok: true });
+  await lost.abort('internetdisconnected');
+  expect(currentRound(await lena.api.status(code)).earlyFinishAt).not.toBeNull();
+  await button(ben.page, 'Ton aktivieren').click();
+  await expect(artist(ben.page)).toBeEditable();
+  await expect.poll(async () => currentRound(await lena.api.status(code)).earlyFinishAt, { timeout: 2_000 }).toBeNull();
+  await advanceRoomTime(code, 60_000, [lena.api, ben.api]);
+  expect(currentRound(await lena.api.status(code)).earlyFinishAt).toBeNull();
+  await expect(button(lena.page, 'Partie vorzeitig beenden')).toBeHidden();
+  await artist(ben.page).fill('Neonhafen');
+  expect((await submitTip(ben.page)).guess).toBe('won');
+});
+
 test('a corrected entry can win while the previous wrong answer is still in flight', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   await enterRoom(lena, ben);

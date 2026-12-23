@@ -284,13 +284,38 @@ describe('multiplayer playback', () => {
   });
 
   it('joins 8.5 seconds into a round at the current loop offset with only a slow sample', async () => {
-    serveSlowRound(EPOCH - 7_300);
+    serveSlowRound(EPOCH - 6_100);
     const game = makeClient();
     game.client.followInvite(ROOM);
     await tick(1_200);
     expect(await game.client.enableAudio()).toBe(true);
-    expect(game.context.sources[0].start).toHaveBeenCalledExactlyOnceWith(0, 0.5);
+    expect(game.context.sources).toHaveLength(0);
+    // The next poll starts on the following timer tick; both confirmations take another 1,200 ms.
+    await tick(1_201);
+    expect(game.context.sources[0].start).toHaveBeenCalledExactlyOnceWith(expect.closeTo(1.2, 2), expect.closeTo(0.5, 2));
     expect(game.view.canGuess).toBe(true);
+  });
+
+  it('redelivers a lost clip confirmation after rejoining a live input round', async () => {
+    let lost = true;
+    const calls = serve(({ url, body }) => {
+      if (body.action === 'clipLoaded' && lost) {
+        lost = false;
+        throw new TypeError('Lost clip report');
+      }
+      if (url === 'api/status.php' || body.action === 'clipLoaded') return reply(state('playing', 6, EPOCH));
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    expect(game.view.audioIssue).toContain('Clip-Bereitschaft');
+    await game.client.enableAudio();
+    await tick(800);
+    const reports = calls.filter(call => call.body.action === 'clipLoaded').map(call => call.body);
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toEqual(reports[0]);
+    expect(game.context.decodeAudioData).toHaveBeenCalledOnce();
+    expect(game.view).toMatchObject({ audioIssue: null, canGuess: true, connectionIssue: false });
   });
 
   it('keeps a solved round silent when Ben restores audio before the first status after reconnecting', async () => {
@@ -310,6 +335,7 @@ describe('multiplayer playback', () => {
     game.client.followInvite(ROOM);
     await tick();
     await game.client.enableAudio();
+    await tick(); // Confirm the live round for the freshly enabled window.
     expect(game.view.canGuess).toBe(true);
 
     status = () => Promise.reject(new TypeError('Offline'));
@@ -360,6 +386,7 @@ describe('multiplayer playback', () => {
     expect(request.init).toMatchObject({ method: 'GET', credentials: 'same-origin', cache: 'no-store' });
 
     expect(await game.client.enableAudio()).toBe(true);
+    await tick();
     const [first] = game.context.sources;
     expect(first.start).toHaveBeenCalledExactlyOnceWith(0, 0.5);
     expect(game.view.canGuess).toBe(true);
@@ -390,6 +417,32 @@ describe('multiplayer playback', () => {
     expect(game.view).toMatchObject({ canGuess: true, room: { me: 'p1', players: [{ id: 'p1', score: 3 }] } });
     expect(game.context.sources[1].start).toHaveBeenCalledExactlyOnceWith(0.05, 0.75);
     expect(calls.filter(call => call.url.startsWith('api/clip.php'))).toHaveLength(1);
+  });
+
+  it('keeps a first live input rejoin silent if another player solves the round during decoding', async () => {
+    const startAt = EPOCH - 1_000;
+    const decoding = deferred<AudioBuffer>();
+    const release = deferred<void>();
+    let solved = false;
+    serve(({ url, body }) => {
+      if (url !== 'api/status.php' && body.action !== 'clipLoaded') return;
+      return solved ? release.promise.then(() => reply(state('reveal', 9, startAt))) : reply(state('playing', 8, startAt));
+    });
+    const game = makeClient();
+    game.context.decodeAudioData.mockReturnValueOnce(decoding.promise);
+    game.client.followInvite(ROOM);
+    await tick();
+    await game.client.enableAudio();
+    await tick();
+    solved = true;
+    decoding.resolve(buffer);
+    await tick(400);
+    expect(game.context.sources).toHaveLength(0);
+    expect(game.view.canGuess).toBe(false);
+    release.resolve();
+    await tick();
+    expect(game.view.room?.phase).toBe('reveal');
+    expect(game.context.sources).toHaveLength(0);
   });
 
   it.each(['before', 'after'])('invalidates a pending decode that finishes %s the reveal on return', async when => {
