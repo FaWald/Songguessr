@@ -6,6 +6,7 @@ export type AnswerSeconds = typeof ANSWER_SECONDS[number];
 export type Answers = Partial<Record<Category, string>>;
 export type ClipStatus = 'waiting' | 'ready' | 'error';
 export type Phase = 'lobby' | 'preload' | 'countdown' | 'playing' | 'reveal' | 'finale';
+export type EarlyFinishTarget = 'lobby' | 'finale';
 
 export interface Player {
   id: string;
@@ -48,6 +49,8 @@ export interface Round {
   answerEndsAt: number | null;
   advanceAt: number | null;
   earlyFinishAt: number | null; // Earliest voluntary finish for this seat in the current round.
+  earlyFinishTarget: EarlyFinishTarget | null;
+  earlyFinishAsHost: boolean; // True when acting for a room with no playable seats.
   myAnswers: Answers | null;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;
