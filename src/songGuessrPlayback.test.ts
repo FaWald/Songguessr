@@ -57,7 +57,7 @@ function deferred<T>() {
 function state(phase: Phase, revision: number, startAt: number | null = null): RoomState {
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', founderId: 'p1', hostId: 'p1',
-    rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null,
+    rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null, lobbyEndsAt: null,
     players: [{
       id: 'p1', nickname: 'Ada', consented: false, audioEnabled: false, ready: false,
       online: true, onlineWindows: 1, score: 0, clipStatus: 'waiting',
@@ -493,22 +493,25 @@ describe('multiplayer playback', () => {
 
   it('only marks the player ready after producing a test tone, and retries failed clips individually', async () => {
     let room = state('lobby', 1);
+    room.players.push({ ...room.players[0], id: 'p2', nickname: 'Ben', consented: true, audioEnabled: true, ready: true });
     const game = makeClient();
     const calls = serve(call => {
-      if (call.url === 'api/status.php') return reply(room);
+      if (call.url === 'api/status.php') {
+        if (room.lobbyEndsAt !== null && serverNow() >= room.lobbyEndsAt) {
+          room = { ...state('preload', 3), players: room.players };
+        }
+        return reply({ ...room, serverTime: serverNow() });
+      }
       if (call.body.action === 'ready') {
         expect(game.context.tones[0].start).toHaveBeenCalled();
-        room = { ...state('lobby', 2), players: [{ ...room.players[0], consented: true, audioEnabled: true, ready: true }] };
-        return reply(room);
-      }
-      if (call.body.action === 'start') {
-        room = state('preload', 3);
+        room = { ...room, revision: 2, lobbyEndsAt: serverNow() + 15_000,
+          players: [{ ...room.players[0], consented: true, audioEnabled: true, ready: true }, room.players[1]] };
         return reply(room);
       }
       if (call.body.action === 'clipLoaded') {
         room = {
           ...state('preload', room.revision + 1),
-          players: [{ ...room.players[0], clipStatus: call.body.ok ? 'ready' : 'error' }],
+          players: [{ ...room.players[0], clipStatus: call.body.ok ? 'ready' : 'error' }, room.players[1]],
         };
         return reply(room);
       }
@@ -521,10 +524,14 @@ describe('multiplayer playback', () => {
     expect(calls.some(call => call.body.action === 'ready')).toBe(false);
     await game.client.toggleReady();
     expect(game.view.room?.players[0].ready).toBe(true);
+    expect(game.view).toMatchObject({ lobbySecondsLeft: 15, countdownSeconds: null, canGuess: false });
+    await tick(14_999);
+    expect(game.view).toMatchObject({ lobbySecondsLeft: 1, room: { phase: 'lobby' } });
+    expect(calls.some(call => call.url.startsWith('api/clip.php'))).toBe(false);
 
     game.context.decodeAudioData.mockRejectedValueOnce(new Error('Invalid audio'));
-    await game.client.start();
-    await tick();
+    await tick(1_500);
+    expect(game.view).toMatchObject({ lobbySecondsLeft: null, room: { phase: 'preload' } });
     expect(game.view.audioIssue).toContain('Clip');
     expect(game.view.room?.players[0].clipStatus).toBe('error');
     await game.client.retryClip();
@@ -756,7 +763,7 @@ describe('room and session lifecycle', () => {
     expect(initialSongGuessrView(inviteFromSearch('?raum=%20abc123%20'))).toEqual({
       inviteCode: ROOM, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
       audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
-      answerSecondsLeft: null, pendingAnswers: null, advanceSeconds: null,
+      lobbySecondsLeft: null, answerSecondsLeft: null, pendingAnswers: null, advanceSeconds: null,
       guessFeedback: null, busy: false, guessing: false,
     });
   });

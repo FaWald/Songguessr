@@ -6,6 +6,8 @@ CREATE TABLE IF NOT EXISTS sg_rooms (
     host_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     rules_json TEXT NOT NULL,
     answer_seconds TINYINT UNSIGNED NOT NULL DEFAULT 15,
+    lobby_ends_at BIGINT UNSIGNED NULL,
+    catalog_error VARCHAR(255) NULL,
     pool_json LONGTEXT NULL,
     round_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
     round_number TINYINT UNSIGNED NOT NULL DEFAULT 0,

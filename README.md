@@ -4,6 +4,8 @@ Deutschsprachiges Musikquiz für **2–6 Personen** in einem privaten Raum. Ihr 
 
 Meldet sich 25 Sekunden lang kein Spielfenster des Hosts, übernimmt die erste verbundene Person in Sitzreihenfolge. Der Platz des Raumgründers bleibt geschützt. Bei seiner Rückkehr ist er sofort wieder Host. In der Lobby, auch vor der Revanche, kann der Host den Platz eines Offline-Gasts freigeben. Während der Partie bleiben alle Plätze für den Wiedereinstieg erhalten.
 
+Sobald mindestens zwei Personen online und alle Anwesenden bereit sind, läuft der gemeinsame Starttimer. Nach 15 Sekunden lädt die Gruppe automatisch den ersten Clip. Mit „Nicht mehr bereit“ kannst du den Start vorher abbrechen. Der Timer gilt auch vor der Revanche. Zwischen den Runden geht es direkt zum Vorladen.
+
 Auch bei langsamer Verbindung schätzt der Browser die Serverzeit und plant die Wiedergabe für den angekündigten Rundenstart. Wer später einsteigt, hört den Clip ab der aktuellen Stelle der Schleife.
 
 ## Lokal entwickeln
@@ -130,7 +132,12 @@ $phpArgs = '-n', '-d', 'extension_dir=C:\php\ext', '-d', 'extension=pdo_mysql', 
 & 'C:\php\php.exe' @phpArgs tests/php/songguessrGameEngineIntegration.php
 ```
 
-Für die Browser-Tests eine **separate lokale Testsite** einrichten: `npm run package:ispconfig` ausführen, das ZIP in ein leeres Verzeichnis entpacken und `tests/e2e/config.e2e.php` aus dem Projekt dort als `private/config.php` ablegen. Die drei obigen Umgebungsvariablen für eine entbehrliche Testdatenbank mit importiertem Schema setzen. Im entpackten Verzeichnis `php -S 127.0.0.1:8080 -t web` starten. Diese Testkonfiguration behält die Reihenfolge des Demokatalogs mit „Nachtbus“ an erster Stelle bei. Serverzeit und Web Audio laufen dabei in Echtzeit.
+Für die Browser-Tests eine **separate lokale Testsite** einrichten: `npm run package:ispconfig` ausführen, das ZIP in ein leeres Verzeichnis entpacken und `tests/e2e/config.e2e.php` aus dem Projekt dort als `private/config.php` ablegen. Die drei obigen Umgebungsvariablen für eine entbehrliche Testdatenbank mit importiertem Schema setzen. Im entpackten Verzeichnis `php -S 127.0.0.1:8080 -t web` starten. Diese Testkonfiguration behält die Reihenfolge des Demokatalogs mit „Nachtbus“ an erster Stelle bei. Nur sie wertet den Zeitversatz der Browser-Tests aus. Web Audio läuft in Echtzeit.
+
+**Testhilfen für die erste Runde:**
+
+- PHP (`tests/php/lobbyTimer.php`): `gameTestFirstPreload($game, $now, $code, [$lena, $ben])` bestätigt beide Plätze und liefert den Stand beim Vorladen. Bei bereits laufendem Starttimer unterstützt `gameTestLobbyExpiry($game, $now, $lobby, $windows)` auch mehrere Fenster als `[Identität, Fensterkennung, Version]`. Beide Hilfen stellen `$now` auf den Ablaufzeitpunkt. `gameTestSimultaneous` sendet ohne `action` parallele Statusabrufe.
+- Playwright (`tests/e2e/game-fixture.ts`): Nach `enterRoom(lena, ben)` und der Regelwahl bestätigt `readyAndPreload(lena, ben, modes)` beide Plätze und liefert Runde 1. `modes` enthält die drei sichtbaren Formatnamen und entfällt bei Standardregeln. Für bereits bestätigte API-Clients gibt es `firstPreload(room, [lena.api, ben.api])`. Beide Wege rücken die Testuhren zweimal um 7,5 Sekunden vor und halten beide Plätze mit Statusabrufen online. Für volle 15 Sekunden in Echtzeit `readyBoth(lena, ben)` und dann `waitForFirstPreload(lena.page)` verwenden.
 
 Für Vite kann `SONGGUESSR_E2E_URL=http://127.0.0.1:5173/` gesetzt werden. Für den Paralleltest unter Windows kann eine zweite lokale PHP-Serverinstanz mit demselben `web/`, derselben Konfiguration, Datenbank und demselben `session.save_path` als `SONGGUESSR_E2E_RACE_URL` eingerichtet werden (gleicher Host, anderer Port). Unter Linux kann stattdessen der lokale PHP-Entwicklungsserver mit `PHP_CLI_SERVER_WORKERS=4` laufen. Auf einer produktiven Datenbank werden diese Tests nicht ausgeführt.
 

@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function gameTestChoiceCountdown(Game $game, array &$rooms, string $lena, string $ben, array $rules, int $seconds): array
+function gameTestChoiceCountdown(Game $game, int &$now, array &$rooms, string $lena, string $ben, array $rules, int $seconds): array
 {
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
@@ -9,9 +9,7 @@ function gameTestChoiceCountdown(Game $game, array &$rooms, string $lena, string
         $game->action($who, ['action' => $action, 'room' => $code] + $data);
     $act($ben, 'join', ['nickname' => 'Ben']);
     $act($lena, 'rules', ['rules' => $rules, 'answerSeconds' => $seconds]);
-    gameTestReady($game, $lena, $code);
-    gameTestReady($game, $ben, $code);
-    $preload = $act($lena, 'start')['state'];
+    $preload = gameTestFirstPreload($game, $now, $code, [$lena, $ben]);
     $loaded = ['roundId' => $preload['round']['id'], 'ok' => true];
     $act($lena, 'clipLoaded', $loaded);
     return $act($ben, 'clipLoaded', $loaded)['state'];
@@ -21,7 +19,7 @@ function gameTestEarlyGuesses(Game $game, int &$now, array &$rooms, string $lena
 {
     foreach (['choice', 'text'] as $mode) {
         $rules = ['title' => 'off', 'artist' => 'off', 'year' => $mode];
-        $start = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $rules, 15);
+        $start = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
         $round = $start['round'];
         $timed = $mode === 'choice';
         $answer = $timed ? array_column($round['options']->year, 'id', 'label')['2014'] : '2014';
@@ -58,7 +56,7 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
     gameTestEarlyGuesses($game, $now, $rooms, $lena, $ben);
     $year = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
     foreach ([10, 15, 20, 30, 45, 60] as $seconds) {
-        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $year, $seconds);
+        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $year, $seconds);
         $deadline = $round['startAt'] + $seconds * 1_000;
         gameTestCheck($round['answerEndsAt'] === $deadline
             && $game->status($lena, $code)['state']['round']['answerEndsAt'] === $deadline,
@@ -85,7 +83,7 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
 
     foreach ([1 => $year, 2 => ['title' => 'choice', 'artist' => 'choice', 'year' => 'off'],
         3 => ['title' => 'choice', 'artist' => 'choice', 'year' => 'choice']] as $points => $rules) {
-        $state = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $rules, 15);
+        $state = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
         ['code' => $code, 'round' => $round] = $state;
         $change = static fn(string $who, array $answers): array => $game->action($who,
             ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);

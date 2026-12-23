@@ -550,7 +550,8 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 
 .action-group { display: grid; justify-items: start; gap: .37rem; }
 .action-group--start { justify-items: end; text-align: end; }
-.ready-actions > .help { align-self: center; }
+.lobby-timer { color: var(--accent-light); font-size: 1.45rem; font-variant-numeric: tabular-nums; }
+.ready-actions > .help { align-self: center; max-width: 36ch; }
 
 .side-panel { padding: 1.12rem; }
 .side-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }

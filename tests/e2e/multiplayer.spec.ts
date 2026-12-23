@@ -1,7 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
-import { currentRound, expect, roomURL, scores, songForClip, songForRound, test } from './game-fixture';
+import {
+  clickAction, currentRound, enterRoom, expect, lobbyTimer, readyAndPreload, readyBoth,
+  roomURL, scores, songForClip, songForRound, test, waitForFirstPreload,
+} from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, audioTrace, firstSound, stopped, suspendAudio } from './web-audio';
 
@@ -12,47 +15,6 @@ const titles = (page: Page) => tip(page).getByRole('group', { name: 'Songtitel' 
 const artist = (page: Page) => tip(page).getByRole('textbox', { name: 'Interpret / Band' });
 const year = (page: Page) => tip(page).getByRole('textbox', { name: 'Erscheinungsjahr' });
 const wrongTip = (page: Page) => page.getByText('Noch nicht richtig.', { exact: true });
-
-async function clickAction(page: Page, name: string, action: string) {
-  const [response] = await Promise.all([
-    page.waitForResponse(response => {
-      const request = response.request();
-      return request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/api/action.php')
-        && request.postDataJSON()?.action === action;
-    }, { timeout: 10_000 }),
-    button(page, name).click(),
-  ]);
-  expect(response.ok(), `${action}: ${response.status()}`).toBe(true);
-  return await response.json() as RoomResponse;
-}
-
-async function enterRoom(lena: PlayerBrowser, ben: PlayerBrowser) {
-  await lena.page.goto(lena.api.baseURL);
-  await lena.page.getByRole('textbox', { name: 'Spitzname' }).fill('Lena');
-  const { state: created } = await clickAction(lena.page, 'Raum erstellen', 'create');
-  expect(created.hostId).toBe(created.me);
-  const invite = lena.page.getByRole('textbox', { name: 'Einladungslink' });
-  await expect(invite).toHaveValue(roomURL(lena.api.baseURL, created.code));
-  await expect(button(lena.page, 'Spiel starten')).toBeDisabled();
-
-  await ben.page.goto(await invite.inputValue());
-  await expect(ben.page.getByRole('textbox', { name: /^Raumcode/ })).toHaveValue(created.code);
-  await ben.page.getByRole('textbox', { name: 'Spitzname' }).fill('Ben');
-  const { state: joined } = await clickAction(ben.page, 'Beitreten', 'join');
-  expect(joined.code).toBe(created.code);
-  expect(joined.me).not.toBe(created.me);
-  expect(joined.players.map(player => player.nickname)).toEqual(['Lena', 'Ben']);
-  return joined;
-}
-
-async function readyBoth(lena: PlayerBrowser, ben: PlayerBrowser, modes = ['A/B/C/D', 'Eingabe', 'Aus']) {
-  await expect(ben.page.getByRole('definition')).toHaveText(modes);
-  const replies = await Promise.all([lena, ben].map(({ page }) =>
-    clickAction(page, 'Ton testen & bereit', 'ready')));
-  for (const { state } of replies) {
-    expect(state.players.find(player => player.id === state.me)?.ready).toBe(true);
-  }
-}
 
 async function duringCountdown(lena: PlayerBrowser, ben: PlayerBrowser, room: string) {
   await Promise.all([lena.page, ben.page].map(async page => {
@@ -278,12 +240,39 @@ test('Ben consents once, needs audio in both tabs and stays unready after closin
   await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
 });
 
+test('both browsers see one real 15-second lobby timer and automatically preload the same first round', async ({ site }) => {
+  const players = await Promise.all([site.player(), site.player()]);
+  const [lena, ben] = players;
+  const { code } = await enterRoom(lena, ben);
+  const { state: waiting } = await clickAction(lena.page, 'Ton testen & bereit', 'ready');
+  expect(waiting.lobbyEndsAt).toBeNull();
+  for (const { page } of players) await expect(lobbyTimer(page)).toHaveCount(0);
+
+  const before = Date.now();
+  const { state: ready } = await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  expect(ready.lobbyEndsAt).toBeGreaterThanOrEqual(waiting.serverTime + 15_000);
+  await Promise.all(players.map(async ({ page, api }) => {
+    expect(await api.status(code)).toMatchObject({ phase: 'lobby', lobbyEndsAt: ready.lobbyEndsAt, round: null });
+    await expect(button(page, 'Spiel starten')).toHaveCount(0);
+    await expect(button(page, 'Nicht mehr bereit')).toBeEnabled();
+  }));
+  const timers = players.map(({ page }) => lobbyTimer(page));
+  await expect.poll(() => Promise.all(timers.map(timer => timer.textContent())), { intervals: [150] })
+    .toEqual(['Spielstart in 12 s', 'Spielstart in 12 s']);
+  for (const player of players) expect(player.clipRequests).toHaveLength(0);
+  const [first, second] = await Promise.all(players.map(({ page }) => waitForFirstPreload(page)));
+  expect(Date.now() - before).toBeGreaterThanOrEqual(15_000);
+  expect(first.serverTime).toBeGreaterThanOrEqual(ready.lobbyEndsAt!);
+  expect(second.serverTime).toBeGreaterThanOrEqual(ready.lobbyEndsAt!);
+  expect(currentRound(second)).toEqual(currentRound(first));
+  for (const { page } of players) await expect(lobbyTimer(page)).toHaveCount(0);
+});
+
 test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);
   await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
-  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const state = await readyAndPreload(lena, ben, ['Aus', 'Eingabe', 'Aus']);
   const song = await songForRound(lena.api, state);
   const target = await duringCountdown(lena, ben, code);
 
@@ -346,7 +335,7 @@ test('a slow browser schedules the common start and keeps its loop when response
   try {
     const { code } = await enterRoom(lena, ben);
     await readyBoth(lena, ben);
-    await clickAction(lena.page, 'Spiel starten', 'start');
+    await waitForFirstPreload(lena.page);
     const startAt = await duringCountdown(lena, ben, code);
     await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], startAt);
     const slow = await roundTrips();
@@ -370,8 +359,7 @@ test('Both browsers keep the same A/B/C/D options through a loop and re-entry', 
     await choice.click();
     await expect(choice).toBeChecked();
   }
-  await readyBoth(lena, ben, ['A/B/C/D', 'A/B/C/D', 'A/B/C/D']);
-  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const state = await readyAndPreload(lena, ben, ['A/B/C/D', 'A/B/C/D', 'A/B/C/D']);
   const { options } = currentRound(state);
   await duringCountdown(lena, ben, code);
 
@@ -474,11 +462,10 @@ test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers 
     const start = await test.step('Both browsers receive Nachtbus as the first clip', async () => {
       const lobby = await enterRoom(lena, ben);
       expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
-      await readyBoth(lena, ben);
-      const [hostClip, guestClip, { state }] = await Promise.all([
+      const [hostClip, guestClip, state] = await Promise.all([
         lena.page.waitForResponse(/\/api\/clip\.php\?/),
         ben.page.waitForResponse(/\/api\/clip\.php\?/),
-        clickAction(lena.page, 'Spiel starten', 'start'),
+        readyAndPreload(lena, ben),
       ]);
       expect(currentRound(state).number).toBe(1);
       const [song, guestSong] = await Promise.all([hostClip, guestClip].map(async response => {
@@ -579,8 +566,7 @@ test('Ben can read a missed reveal while guessing the next song without replayin
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code: room, hostId } = await enterRoom(lena, ben);
   await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
-  const { state: first } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const first = await readyAndPreload(lena, ben, ['Aus', 'Eingabe', 'Aus']);
   const { id: roundId } = currentRound(first);
   await expect(artist(ben.page)).toBeEditable();
   await ben.page.context().setOffline(true);
@@ -649,8 +635,7 @@ test('Pure year mode keeps the same audio and editable year after multiple incor
     await expect(lena.page.getByText('Mindestens eine Kategorie muss aktiv bleiben.', { exact: true })).toBeVisible();
     await expect(rule('Erscheinungsjahr', 'Eingabe')).toBeChecked();
 
-    await readyBoth(lena, ben, ['Aus', 'Aus', 'Eingabe']);
-    const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+    const state = await readyAndPreload(lena, ben, ['Aus', 'Aus', 'Eingabe']);
     expect(state.rules).toEqual({ title: 'off', artist: 'off', year: 'text' });
     const song = await songForRound(ben.api, state);
     const scheduled = await duringCountdown(lena, ben, lobby.code);
@@ -698,8 +683,7 @@ test('Only a complete title, artist and year in a single input guess win three p
       await input.click();
       await expect(input).toBeChecked();
     }
-    await readyBoth(lena, ben, ['Eingabe', 'Eingabe', 'Eingabe']);
-    const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+    const state = await readyAndPreload(lena, ben, ['Eingabe', 'Eingabe', 'Eingabe']);
     expect(state.rules).toEqual({ title: 'text', artist: 'text', year: 'text' });
     const song = await songForRound(ben.api, state);
     expect(song).toMatchObject({ title: 'Nachtbus', artist: 'Neonhafen', releaseYear: 2014 });
@@ -739,8 +723,7 @@ test('Ben restores audio while reconnecting without replaying the round Lena sol
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code: room, me } = await enterRoom(lena, ben);
   await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
-  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const state = await readyAndPreload(lena, ben, ['Aus', 'Eingabe', 'Aus']);
   const song = await songForRound(lena.api, state);
   await ben.page.waitForResponse(async response => response.url().endsWith('/api/status.php')
     && response.ok() && (await response.json()).state.phase === 'playing');
