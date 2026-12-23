@@ -6,6 +6,7 @@ $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEP
 require_once $private . 'GameError.php';
 require_once $private . 'Catalog.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
+require_once __DIR__ . '/catalogFixture.php';
 
 function catalogCheck(bool $ok, string $message): void
 {
@@ -131,11 +132,30 @@ foreach ($choices as $round) {
     catalogCheck($clip !== null && $clip['mime'] === 'audio/wav' && is_file($clip['path']), 'Demo clip did not resolve.');
 }
 
+withCatalogFixture(static function (array $config, string $log, Closure $setSize) use ($mixed, $text): void {
+    $catalog = new Catalog($config['catalogFile'], $config['clipDir']);
+    $songs = array_column($catalog->prepare($mixed), 'song');
+    catalogCheck(count($songs) === 37 && !array_intersect(['private-1', 'private-2', 'private-3'], array_column($songs, 'id')),
+        'With title choices only 37 of 40 songs qualify.');
+    $lines = file($log);
+    foreach ([1 => 'INAM', 2 => 'IART', 3 => 'Songtitel'] as $i => $reason) {
+        catalogCheck((bool) array_filter($lines, static fn ($line) => str_contains($line, "private-$i")
+            && str_contains($line, "clip-$i.wav") && str_contains($line, $reason)),
+            "The operator must be able to identify the rejected recording, file and reason: $reason.");
+    }
+    $songs = array_column($catalog->prepare($text), 'song');
+    catalogCheck(count($songs) === 38 && in_array('private-3', array_column($songs, 'id'), true),
+        'Text input must make the song without a distinct title selection playable.');
+    $setSize(12);
+    catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', '9 Songs');
+    $setSize(13);
+    catalogCheck(count($catalog->prepare($mixed)) === 10, 'One more playable song should satisfy the minimum.');
+});
+
 $prefix = 'catalog-fixture-' . bin2hex(random_bytes(6)) . '-';
 $name = static fn (string $leaf): string => $prefix . $leaf;
 $path = static fn (string $leaf): string => __DIR__ . DIRECTORY_SEPARATOR . $name($leaf);
 $catalog = new Catalog($path('catalog.json'), __DIR__);
-catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
 $fixtures = [];
 $previousLog = ini_set('error_log', $path('operator.log'));
 try {
@@ -144,10 +164,15 @@ try {
         $fixtures[$file] = true;
         catalogCheck(file_put_contents($file, $bytes) === strlen($bytes), "Could not write fixture $file.");
     };
+    $write('operator.log', '');
+    catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
     $write('catalog.json', '{"songs":');
     catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
     $write('catalog.json', '{"songs":' . file_get_contents($private . 'catalog.demo.json') . '}');
     catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON-Liste');
+    $diagnostics = file_get_contents($path('operator.log'));
+    catalogCheck(str_contains($diagnostics, $name('catalog.json')) && str_contains($diagnostics, 'JSON-Liste'),
+        'A malformed catalog must identify the file and required format in the private log.');
 
     $pcm = "WAVEfmt " . pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16) . 'data';
     $wav = 'RIFF' . pack('V', 40) . $pcm . pack('Vv2', 4, 0, 1024);
@@ -303,6 +328,12 @@ try {
     $songs = array_column($catalog->prepare($text), 'song');
     catalogCheck(count($songs) === 10 && array_diff(['cover', 'remake'], array_column($songs, 'id')) === [],
         'Count the recording, its excerpts, repeated file and equivalent live version once, keeping other artists and years.');
+    $log = file($path('operator.log'));
+    foreach (array_slice($recordings, 8, 3) as $duplicate) {
+        catalogCheck((bool) array_filter($log, static fn ($line) => str_contains($line, $duplicate['id'])
+            && str_contains($line, $duplicate['clipFile']) && str_contains($line, 'Eintrag 8')),
+            'The operator needs to know which entry already counts for a repeated recording.');
+    }
 
     // The eleven different titles have only three mutually distinct sets of aliases.
     $variants = [];

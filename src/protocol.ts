@@ -52,6 +52,7 @@ export interface Round {
   earlyFinishTarget: EarlyFinishTarget | null;
   earlyFinishAsHost: boolean; // True when acting for a room with no playable seats.
   myAnswers: Answers | null;
+  savedInAnotherWindow?: boolean;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;
   reveal: Reveal | null;
@@ -68,6 +69,7 @@ export interface RoomState {
   rules: Rules;
   answerSeconds: AnswerSeconds | null; // Text-only rounds have no time limit.
   lobbyEndsAt: number | null; // Server time for the first preload, separate from the round countdown.
+  catalogBlocked: boolean;
   players: Player[];
   round: Round | null;
   previousReveal: PreviousReveal | null;

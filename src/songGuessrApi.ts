@@ -8,6 +8,7 @@ export type WindowAudio = { audioEnabled: boolean; audioSequence: number };
 
 export type MemberAction =
   | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
+  | { action: 'retryCatalog' }
   | ({ action: 'ready'; ready: boolean; revision: number } & WindowAudio)
   | ({ action: 'audio' } & WindowAudio)
   | { action: 'removePlayer'; playerId: string; confirmedOfflineAt: number }
@@ -16,7 +17,7 @@ export type MemberAction =
   | ({ action: 'startCountdown'; roundId: string } & WindowAudio)
   | ({ action: 'finishEarly'; roundId: string; earlyFinishAt: number; earlyFinishTarget: EarlyFinishTarget } & WindowAudio)
   | { action: 'replace' | 'advance'; roundId: string }
-  | { action: 'guess'; roundId: string; answers: Answers; changeId?: string };
+  | ({ action: 'guess'; roundId: string; answers: Answers; changeId?: string } & Partial<WindowAudio>);
 
 export type Action =
   | { action: 'create'; nickname: string }

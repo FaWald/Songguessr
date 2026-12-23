@@ -178,15 +178,25 @@ final class PlayerWindows
         return $this->allAudioEnabled($now) && $this->clipProgress($roundId, $now)['status'] === 'ready';
     }
 
+    public function currentWindowReady(string $roundId): bool
+    {
+        return self::canPlayClip($this->byId[$this->current], $roundId);
+    }
+
     // Once the start is scheduled, a second silent window cannot prevent play in a working one.
     public function hasPlayableWindow(string $roundId, int $now): bool
     {
         foreach ($this->online($now) as $window) {
-            if ($window['audio_enabled'] && $window['clip_round_id'] === $roundId && $window['clip_failures'] === 0) {
+            if (self::canPlayClip($window, $roundId)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static function canPlayClip(array $window, string $roundId): bool
+    {
+        return $window['audio_enabled'] && $window['clip_round_id'] === $roundId && $window['clip_failures'] === 0;
     }
 
     private function online(int $now): array

@@ -42,7 +42,7 @@ final class Game
         if ($action === 'create') {
             return $this->create(self::sessionKey($identity), $payload);
         }
-        if (!in_array($action, ['join', 'rules', 'ready', 'audio', 'removePlayer', 'clipLoaded',
+        if (!in_array($action, ['join', 'rules', 'retryCatalog', 'ready', 'audio', 'removePlayer', 'clipLoaded',
             'startCountdown', 'replace', 'guess', 'advance', 'finishEarly', 'rematch'], true)) {
             throw new GameError(400, 'invalid_action', 'Unbekannte Spielaktion.');
         }
@@ -261,7 +261,7 @@ final class Game
             } elseif ($cleanupDue) {
                 $this->query('UPDATE sg_rooms SET active_at = ? WHERE code = ?', [$now, $code]);
             }
-            $reply = ['state' => $this->state($room, $players, $me)];
+            $reply = ['state' => $this->state($room, $players, $me, $payload['windowId'] ?? '')];
             if ($guess !== null) {
                 $reply['guess'] = $guess;
             }
@@ -282,18 +282,28 @@ final class Game
         if (!self::canStart($players, $deadline)) {
             return;
         }
+        $pool = $this->checkCatalog($room);
+        if ($pool !== null) {
+            $this->preload($room, $pool, 1, $deadline);
+            self::trackEarlyFinish($room, $players, $deadline);
+        }
+    }
+
+    private function checkCatalog(array &$room): ?array
+    {
         try {
             $pool = $this->catalog->prepare(self::decode($room['rules_json']));
+            $room['catalog_error'] = null;
+            return $pool;
         } catch (GameError $error) {
             if ($error->errorCode !== 'catalog_unavailable') {
                 throw $error;
             }
-            // Commit the failure with the expired timer so polling cannot retry it.
-            $room['catalog_error'] = $error->getMessage();
-            return;
+            // Persist only the player-facing shortage. Polling must not retry the check.
+            $room['catalog_error'] = $error->playerMessage
+                . ' Der Host kann die Regeln ändern oder den Katalog nach einer Korrektur erneut prüfen.';
+            return null;
         }
-        $this->preload($room, $pool, 1, $deadline);
-        self::trackEarlyFinish($room, $players, $deadline);
     }
 
     private function applyAction(array &$room, array &$players, string $me, array $payload, int $now): ?string
@@ -309,14 +319,24 @@ final class Game
                 if ($settings === Catalog::gameRules(self::decode($room['rules_json']), (int) $room['answer_seconds'])) {
                     break;
                 }
-                foreach ($players as &$player) {
-                    self::resetConsent($player, $room);
-                }
-                unset($player);
+                self::resetAllConsent($players, $room);
                 $room['rules_json'] = self::encode($settings['rules']);
-                $room['catalog_error'] = null;
                 // Remember the host's previous duration while text-only rules are active.
                 $room['answer_seconds'] = $settings['answerSeconds'] ?? $room['answer_seconds'];
+                if ($room['catalog_error'] !== null) {
+                    $this->checkCatalog($room);
+                }
+                break;
+
+            case 'retryCatalog':
+                $this->expectHost($room, $me);
+                $this->expectPhase($room, 'lobby');
+                if ($room['catalog_error'] === null) {
+                    throw new GameError(409, 'catalog_not_blocked', 'Der Spielstart ist nicht gesperrt.');
+                }
+                if ($this->checkCatalog($room) !== null) {
+                    self::resetAllConsent($players, $room);
+                }
                 break;
 
             case 'ready':
@@ -398,8 +418,11 @@ final class Game
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
                 if (isset($round['answerEndsAt'])) {
+                    if (!$players[$me]['windows']->currentWindowReady($room['round_id'])) {
+                        throw new GameError(409, 'window_not_ready', 'Zum Mitraten brauchst du in diesem Spielfenster Ton und den aktuellen Clip.');
+                    }
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
-                        self::timedChangeKey($payload));
+                        self::timedChangeKey($payload), $payload['windowId'] ?? '');
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }
@@ -606,7 +629,7 @@ final class Game
         return $reveal;
     }
 
-    private function state(array $room, array $players, string $me): array
+    private function state(array $room, array $players, string $me, ?string $windowId = null): array
     {
         $now = $this->now();
         $rules = self::decode($room['rules_json']);
@@ -637,6 +660,9 @@ final class Game
                 'options' => (object) $options,
                 'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
             ];
+            if ($windowId !== null && ($snapshot['responses'][$me]['windowId'] ?? $windowId) !== $windowId) {
+                $round['savedInAnotherWindow'] = true;
+            }
             if ($room['phase'] === 'preload') {
                 $round['preloadDecisionAt'] = self::preloadDecisionAt($snapshot);
             }
@@ -652,6 +678,7 @@ final class Game
             'code' => $room['code'], 'phase' => $room['phase'], 'revision' => (int) $room['revision'],
             'serverTime' => $now, 'me' => $me, 'founderId' => $room['founder_id'], 'hostId' => $room['host_id'],
             'lobbyEndsAt' => $room['lobby_ends_at'] === null ? null : (int) $room['lobby_ends_at'],
+            'catalogBlocked' => $room['catalog_error'] !== null,
             ...Catalog::gameRules($rules, (int) $room['answer_seconds']),
             'players' => array_values(array_map(static fn(array $player): array => [
                 'id' => $player['id'], 'nickname' => $player['nickname'],
@@ -680,6 +707,13 @@ final class Game
                 $room['host_id'] = $player['id']; // Seat order breaks ties.
                 return;
             }
+        }
+    }
+
+    private static function resetAllConsent(array &$players, array $room): void
+    {
+        foreach ($players as &$player) {
+            self::resetConsent($player, $room);
         }
     }
 

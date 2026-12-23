@@ -41,7 +41,7 @@ final class Http
             if ($error->status >= 500) {
                 self::logException($error);
             }
-            self::sendError($error->status, $error->errorCode, $error->getMessage());
+            self::sendError($error->status, $error->errorCode, $error->playerMessage);
         } catch (Throwable $error) {
             self::logException($error);
             self::sendError(500, 'internal_error', 'Ein interner Serverfehler ist aufgetreten.');
