@@ -61,11 +61,12 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
     players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, onlineWindows: 1, score: 0, clipStatus: 'waiting' }],
     round: phase === 'lobby' || phase === 'finale' ? null : {
       id: ROUND, number: 1, startAt, options: {},
+      advanceAt: phase === 'reveal' ? serverNow() + 5_000 : null,
       reveal: phase === 'reveal'
         ? { winnerId: 'p1', winnerNickname: 'Ada', points: 2, title: 'Title', artist: 'Artist', releaseYear: 2001 }
         : null,
     },
-    totalRounds: 10, notice: null,
+    previousReveal: null, totalRounds: 10, notice: null,
   };
 }
 
@@ -446,7 +447,7 @@ describe('room and session lifecycle', () => {
     expect(initialSongGuessrView(inviteFromSearch('?raum=%20abc123%20'))).toEqual({
       inviteCode: ROOM, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
       audioIssue: null, audioEnabled: false, volume: 0.75, canGuess: false, countdownSeconds: null,
-      guessFeedback: null, busy: false, guessing: false,
+      advanceSeconds: null, guessFeedback: null, busy: false, guessing: false,
     });
   });
 
