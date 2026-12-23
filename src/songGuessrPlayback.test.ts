@@ -57,7 +57,7 @@ function deferred<T>() {
 function state(phase: Phase, revision: number, startAt: number | null = null): RoomState {
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', hostId: 'p1',
-    rules: { title: 'choice', artist: 'text', year: 'off' },
+    rules: { title: 'choice', artist: 'text', year: 'off' }, answerSeconds: 15,
     players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, score: 0, clipStatus: 'waiting' }],
     round: phase === 'lobby' ? null : {
       id: ROUND, number: 1, startAt, options: {},
