@@ -1147,12 +1147,15 @@ for (const [benBand, verdict, feedback] of [
       }));
     });
 
-    const lateEdit = { action: 'guess', room, roundId: round.id, changeId: 'late', answers: { title: nachtbus.id, artist: 'Neonhafen' } } as const;
-    const result = await test.step('A late edit and reload preserve the 2:0 result without replaying Nachtbus', async () => {
+    const { result, lateEdit } = await test.step('A late edit and reload preserve the 2:0 result without replaying Nachtbus', async () => {
       await atSecond(ben.page, 13);
-      const edit = await holdNext(ben.page, 'action', () => artist(ben.page).fill(lateEdit.answers.artist));
+      const edit = await holdNext(ben.page, 'action', () => artist(ben.page).fill('Neonhafen'));
+      const lateEdit = edit.request().postDataJSON();
       try {
-        expect(edit.request().postDataJSON()).toMatchObject(lateEdit);
+        expect(lateEdit).toMatchObject({
+          action: 'guess', room, roundId: round.id, changeId: expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/),
+          answers: { title: nachtbus.id, artist: 'Neonhafen' },
+        });
         await expect(tip(ben.page).getByRole('status')).toContainText('ausstehend');
         await expect(tip(ben.page)).toContainText(`Zuletzt bestätigt: Nachtbus · ${benBand}`);
         await Promise.all([lena, ben].map(({ page }) => expect(page.getByRole('region', { name: 'Treffer!' })).toBeVisible()));
@@ -1202,7 +1205,7 @@ for (const [benBand, verdict, feedback] of [
       expectSameTimedResult(guestAfter, late.state);
       expect(await audioTrace(ben.page)).toEqual([]);
       for (const player of [lena, ben]) expectLocalClips(player, room, [round.id]);
-      return host;
+      return { result: host, lateEdit };
     });
 
     await test.step('Both browsers schedule the second common start', async () => {
