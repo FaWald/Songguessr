@@ -78,8 +78,10 @@ function gameTestLobbyReadiness(Game $game, int &$now, array &$rooms): void
     $running = $game->action($ben, ['revision' => $lobby['revision'], 'audioSequence' => 4] + $confirmed)['state'];
     $now += 1_000;
     $silent = $game->status($ben, $code, 'background', 1, false, 6)['state'];
-    gameTestCheck($running['lobbyEndsAt'] !== null && $silent['lobbyEndsAt'] === null,
-        'Losing audio in one window must cancel the lobby timer.');
+    gameTestCheck($running['lobbyEndsAt'] !== null && $silent['lobbyEndsAt'] === null && $silent['players'][1]['consented']
+        && str_contains($silent['notice'] ?? '', 'Bei Ben war der Ton nicht aktiv')
+        && $game->status($lena, $code)['state']['notice'] === $silent['notice'],
+        'Losing audio in one window must explain the cancelled timer to both seats and keep consent.');
     $lobby = $game->status($ben, $code, 'background', 1, true, 7)['state'];
     $preload = gameTestLobbyExpiry($game, $now, $lobby, [$lena, [$ben, 'main', 2], [$ben, 'background', 1]]);
     $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $preload['round']['id'], 'ok' => true];
