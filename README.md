@@ -6,7 +6,7 @@ In der Lobby, auch vor der Revanche, kann der Host den Platz einer als „Offlin
 
 ## Lokal entwickeln
 
-Voraussetzungen: Node.js 22.12+ (oder 20.19+), PHP 8.3+ mit `PDO`, `pdo_mysql`, `mbstring`, `session` und eine laufende MariaDB/MySQL-Instanz. `php -m` listet die aktiven PHP-Erweiterungen.
+Voraussetzungen: Node.js 22.12+ (oder 20.19+), PHP 8.3+ mit `PDO`, `pdo_mysql`, `mbstring`, `intl`, `session` und eine laufende MariaDB/MySQL-Instanz. `php -m` listet die aktiven Erweiterungen der PHP-Kommandozeile. `intl` liefert die Unicode-Normalisierung für Katalogprüfung und Antwortvergleich.
 
 1. Eine leere `utf8mb4`-Datenbank und einen dedizierten Benutzer anlegen. [`schema.sql`](./schema.sql) in diese Datenbank importieren, z. B. mit phpMyAdmin oder `mariadb -u BENUTZER -p DATENBANK < schema.sql` in einer Bash-Shell.
 2. [`private/config.example.php`](./private/config.example.php) nach `private/config.php` kopieren. DSN, Benutzer und Passwort eintragen. Nur für den lokalen PHP-Entwicklungsserver `allowInsecureLocal` auf `true` setzen. Der Demokatalog ist bereits ausgewählt.
@@ -26,7 +26,7 @@ Vite leitet lokal die relativen `api/*.php`-Aufrufe an PHP weiter. Node.js und d
 
 Lokal mit `npm run package:ispconfig` bauen. Das Ergebnis ist `release/songguessr-ispconfig.zip`: fertiges Frontend und PHP-Endpunkte in `web/`, privater PHP-Code, Beispielkonfiguration und Democlips in `private/`, dazu `schema.sql` und diese Anleitung.
 
-1. **Website:** In ISPConfig eine Website für die gewünschte Domain anlegen oder auswählen. PHP-FPM mit PHP **8.3 oder neuer** sowie `pdo_mysql` und `mbstring` aktivieren. Ein gültiges TLS-Zertifikat (z. B. Let's Encrypt) und die Weiterleitung von HTTP auf HTTPS einrichten. Die Website benötigt keine individuellen Rewrite-Regeln, WebSocket-Dienste oder Hintergrundprozesse.
+1. **Website:** In ISPConfig eine Website für die gewünschte Domain anlegen oder auswählen. PHP-FPM mit PHP **8.3 oder neuer** aktivieren. Für die gewählte PHP-FPM-Version müssen `PDO`, `pdo_mysql`, `mbstring`, `intl` und `session` verfügbar sein. Fehlende Erweiterungen vom Hoster aktivieren lassen. Ein gültiges TLS-Zertifikat (z. B. Let's Encrypt) und die Weiterleitung von HTTP auf HTTPS einrichten. Die Website benötigt keine individuellen Rewrite-Regeln, WebSocket-Dienste oder Hintergrundprozesse.
 2. **Optionaler Passwortschutz für Freunde:** Wenn nur eingeladene Personen die Website öffnen sollen, in ISPConfig einen geschützten Ordner (je nach Version z. B. „Protected Folders“) für den **gesamten Dokumentstamm** dieser Site einrichten und dafür Benutzerkonten anlegen. Nicht nur die Startseite schützen: Auch `/api/` muss geschützt sein. Vor dem Laden der Website fragt der Browser dann mit seinem normalen Anmeldedialog nach Benutzername und Passwort. Das ist ein zusätzlicher Website-Zugang, getrennt vom Spitznamen und Raumcode im Spiel. Wenn ISPConfig mehrere Benutzer unterstützt, für Freunde am besten getrennte Zugänge anlegen. Basic-Auth-Zugangsdaten ausschließlich über HTTPS verwenden. Danach in einem privaten Browserfenster prüfen, dass sowohl die Startseite als auch `https://quiz.example.org/api/session.php` nach Zugangsdaten fragen. Falls ISPConfig den gesamten Dokumentstamm nicht schützen lässt, den Hoster um Zugangsschutz für die gesamte Website einschließlich `/api/` bitten.
 3. **Datenbank:** In ISPConfig einen separaten Datenbankbenutzer und eine `utf8mb4`-Datenbank für die Site einrichten. `schema.sql` in genau diese Datenbank importieren. Der Laufzeitbenutzer benötigt `SELECT`, `INSERT`, `UPDATE` und `DELETE` auf den Tabellen; für den einmaligen Import ist zusätzlich `CREATE` nötig. Den ISPConfig-Datenbanknamen und -Benutzernamen einschließlich eventueller Präfixe übernehmen.
 4. **Upload:** Die Inhalte von `web/` in den öffentlichen **Dokumentstamm** der Site hochladen. Die Inhalte von `private/` in das **gleichnamige Geschwisterverzeichnis außerhalb des Webroots** legen. Beispiel:
@@ -52,7 +52,11 @@ Der Produktionsbuild enthält eine Content Security Policy (CSP): Skripte, Style
 
 ## Eigene oder lizenzierte Clips
 
-Demodaten und echte Partien nicht vermischen. Mindestens zehn unterschiedliche, lesbare Clips bereitstellen; weitere sind als Ersatz bei Ladefehlern sinnvoll. Für jede aktive A/B/C/D-Kategorie müssen je genutztem Song vier eindeutige Optionen aus dem Katalog möglich sein.
+Demodaten und echte Partien nicht vermischen. Mindestens zehn unterschiedliche, lesbare Clips bereitstellen; weitere sind als Ersatz bei Ladefehlern sinnvoll.
+
+Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare Optionen aus dem Katalog. Die Prüfung berücksichtigt alle Aliase. Ein „é“ und ein „e“ mit getrenntem Akzent gelten bei Auswahl und eigener Eingabe als gleich. Bei der Auswahl ignoriert die Prüfung zusätzlich Satzzeichen, Wortabstände und Zeichenbreite.
+
+Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei verschiedene Nachbarjahre mit höchstens fünf Jahren Abstand. Keines der vier Jahre darf in der Zukunft liegen.
 
 1. Beispielsweise einen eigenen, für die Veröffentlichung freigegebenen Clip als `private/clips/clip-001.mp3` ablegen. WAV (PCM) ist ebenfalls geeignet. Keine Titel-, Cover- oder Künstler-Metadaten einbetten. Dateinamen und IDs sind neutral und `clipFile` ist nur der Dateiname, kein Pfad und keine URL.
 2. [`private/catalog.example.json`](./private/catalog.example.json) als Vorlage für `private/catalog.json` nutzen. Die Datei enthält direkt die JSON-Liste der Songs (UTF-8 ohne BOM):
@@ -95,6 +99,14 @@ npm run test:e2e
 ```
 
 Der PHP-Integrationstest `php tests/php/songguessrGameEngineIntegration.php` benötigt eine entbehrliche Datenbank mit importiertem Schema. Dafür `SONGGUESSR_TEST_DSN`, `SONGGUESSR_TEST_DB_USER` und `SONGGUESSR_TEST_DB_PASSWORD` als Umgebungsvariablen setzen. Der Test sendet unter anderem richtige Tipps aus zwei unabhängigen PHP-Prozessen an dieselbe Runde.
+
+Unter Windows verwenden die beiden Prozesse dieselbe `php.ini` wie der Integrationstest. Dort `pdo_mysql`, `mbstring` und `intl` aktivieren. Ohne `php.ini` die Erweiterungen beim Start der Tests und der lokalen PHP-Server angeben. Der Integrationstest lädt sie dann auch für die beiden Prozesse aus dem angegebenen Verzeichnis. Beispiel für `C:\php`:
+
+```powershell
+$phpArgs = '-n', '-d', 'extension_dir=C:\php\ext', '-d', 'extension=pdo_mysql', '-d', 'extension=mbstring', '-d', 'extension=intl'
+& 'C:\php\php.exe' @phpArgs tests/php/catalog.php
+& 'C:\php\php.exe' @phpArgs tests/php/songguessrGameEngineIntegration.php
+```
 
 Die Browser-Tests benötigen eine **laufende lokale Testsite** mit Demokatalog und einer entbehrlichen Testdatenbank. Standardmäßig erwarten sie das ausgepackte `web/` unter `http://127.0.0.1:8080/`; für Vite kann `SONGGUESSR_E2E_URL=http://127.0.0.1:5173/` gesetzt werden. Für den Paralleltest unter Windows kann eine zweite lokale PHP-Serverinstanz mit demselben `web/`, derselben Konfiguration, Datenbank und demselben `session.save_path` als `SONGGUESSR_E2E_RACE_URL` eingerichtet werden (gleicher Host, anderer Port). Unter Linux kann stattdessen der lokale PHP-Entwicklungsserver mit `PHP_CLI_SERVER_WORKERS=4` laufen. Auf einer produktiven Datenbank werden diese Tests nicht ausgeführt.
 
