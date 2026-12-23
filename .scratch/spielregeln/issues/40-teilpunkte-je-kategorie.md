@@ -2,14 +2,20 @@
 
 **What to build:** Eine Person erhält auch dann Punkte für richtige Antworten zu Songtitel, Interpret oder Erscheinungsjahr, wenn ihr Tipp insgesamt nur teilweise richtig ist.
 
-**Blocked by:** Entscheidung zur genauen Punktevergabe und zu Eingaberunden.
+**Blocked by:** Keine.
 
-**Status:** needs-info
+**Status:** ready-for-agent
 
-**Bezug:** [Spielregeln](../spec.md), Abschnitt 7, und [ADR 0003](../../../docs/adr/0003-antwortstand-und-wertung-in-zeitrunden.md): Bisher erhält nur die Person mit dem frühesten vollständigen Treffer Punkte. Teiltreffer sollen jetzt ebenfalls zählen.
+**Bezug:** [Spielregeln – Ergänzung zu Ticket 40](../spec.md#ticket-40-teilpunkte-je-kategorie).
 
-**Offene Entscheidungen:** Gibt es einen Punkt je richtige Kategorie für alle Personen, auch wenn jemand einen vollständigen Treffer erzielt? Bleibt der früheste vollständige Treffer für einen Rundensieg relevant? Sollen Teilpunkte auch in reinen Eingaberunden gelten und, falls ja, welcher Versuch zählt bei mehreren Abgaben?
+**Verbindliche Arbeitsannahmen für diese Umsetzung:**
 
-- [ ] Bei zwei aktiven Kategorien gibt eine richtige Antwort Teilpunkte; bei drei aktiven Kategorien werden eine oder zwei richtige Antworten gemäß der vereinbarten Regel gewertet.
-- [ ] Falsche, fehlende und ausgeschaltete Antworten geben für ihre Kategorie keine Punkte. Tests decken auch vollständige Treffer und Tipps ohne richtige Antwort ab.
-- [ ] Der Server vergibt die Punkte pro Runde genau einmal. Auflösung, Zwischenstand und Finale stimmen überein; vor der Auflösung gibt es keine Hinweise auf einzelne richtige Kategorien.
+- Bei regulärer Auflösung erhält jede Person einen Punkt je richtiger aktiver Kategorie ihres letzten vom Server angenommenen Tipps, auch bei einem vollständigen Treffer einer anderen Person. Der früheste vollständige Treffer entscheidet weiterhin den Rundensieg. Dafür gibt es keinen Bonus.
+- Eine Zeitrunde läuft bis zum Ablauf der vollen Antwortzeit. Eine reine Eingaberunde endet mit dem ersten vollständig richtigen, angenommenen Tipp und wertet dann den letzten vom Server angenommenen Tipp jedes Platzes. Frühere Versuche zählen nicht mit.
+- Bis zur Auflösung gibt es keine Teilhinweise oder Teilpunkte. Abgebrochene Durchgänge bleiben ungewertet und bereits bestätigte alte Spielstände unverändert.
+
+**Abnahme:**
+
+- [ ] Eine oder zwei richtige aktive Kategorien ergeben entsprechend einen oder zwei Punkte, auch wenn eine andere Person vollständig trifft. Falsche, fehlende und ausgeschaltete Antworten geben keine Punkte. Vollständige Treffer bringen je einen Punkt pro aktiver Kategorie ohne Bonus.
+- [ ] Eine Zeitrunde kann ohne Rundensieger mit Teilpunkten enden. Bei einer regulär aufgelösten Eingaberunde zählt für jede Person nur der zuletzt angenommene Tipp, auch wenn ein früherer Versuch mehr richtige Antworten enthielt.
+- [ ] Der Server vergibt die Punkte pro regulär aufgelöster Runde genau einmal. Auflösung, Zwischenstand und Finale stimmen überein. Vor der Auflösung gibt es keine Teilhinweise. Ein abgebrochener Durchgang bringt keine Punkte; ein alter bestätigter Spielstand bleibt unverändert.
