@@ -226,6 +226,18 @@ export async function songForRound(api: GameApi, state: RoomState) {
 export const scores = (state: RoomState) =>
   Object.fromEntries(state.players.map(({ nickname, score }) => [nickname, score]));
 
+export function expectSameTimedResult(actual: RoomState, expected: RoomState) {
+  // Reload resets audio, so the option to finish early can change for either player.
+  const result = (state: RoomState) => {
+    const { earlyFinishAt, earlyFinishAsHost, earlyFinishTarget, ...scoredRound } = currentRound(state);
+    return scoredRound;
+  };
+  expect(actual.me).toBe(expected.me);
+  expect(actual.phase).toBe('reveal');
+  expect(result(actual)).toEqual(result(expected));
+  expect(scores(actual)).toEqual(scores(expected));
+}
+
 export interface PlayerBrowser {
   page: Page;
   api: GameApi;

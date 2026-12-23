@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Locator } from '@playwright/test';
 import type { Answers, RoomResponse, RoomState, Rules } from '../../src/protocol';
-import { currentRound, enterRoom, expect, readyAndPreload, scores, songForRound, test } from './game-fixture';
+import { currentRound, enterRoom, expect, expectSameTimedResult, readyAndPreload, scores, songForRound, test } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, firstSound, stopped } from './web-audio';
 
@@ -43,9 +43,7 @@ async function reloadResult({ page, api }: PlayerBrowser, expected: RoomState) {
   await page.reload();
   const panel = page.getByRole('region', { name: winner ? 'Treffer!' : 'Kein Treffer' });
   await expect(panel).toContainText(winner ? `${winner} gewinnt die Runde.` : '0 Punkte');
-  const actual = await api.status(expected.code);
-  expect(currentRound(actual)).toEqual(result);
-  expect(scores(actual)).toEqual(scores(expected));
+  expectSameTimedResult(await api.status(expected.code), expected);
 }
 
 test('two browsers retain one timed award after a replay, concurrent hits and a late deletion', async ({ site }) => {
