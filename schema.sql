@@ -30,12 +30,21 @@ CREATE TABLE IF NOT EXISTS sg_players (
     is_ready TINYINT UNSIGNED NOT NULL DEFAULT 0,
     score SMALLINT UNSIGNED NOT NULL DEFAULT 0,
     clip_status ENUM('waiting', 'ready', 'error') NOT NULL DEFAULT 'waiting',
-    last_seen_at BIGINT UNSIGNED NOT NULL,
     PRIMARY KEY (room_code, id),
     UNIQUE KEY sg_players_session (room_code, session_key),
     UNIQUE KEY sg_players_nickname (room_code, nickname_key),
     UNIQUE KEY sg_players_seat (room_code, seat),
     CONSTRAINT sg_players_room FOREIGN KEY (room_code) REFERENCES sg_rooms (code) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS sg_windows (
+    room_code CHAR(6) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    player_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    window_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    window_version INT UNSIGNED NOT NULL,
+    last_seen_at BIGINT UNSIGNED NOT NULL,
+    PRIMARY KEY (room_code, player_id, window_id),
+    CONSTRAINT sg_windows_player FOREIGN KEY (room_code, player_id) REFERENCES sg_players (room_code, id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS sg_maintenance (

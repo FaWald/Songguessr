@@ -81,15 +81,35 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
       const accepted = entries.find(entry => entry.guess === 'won')!;
       const winnerId = accepted.state.me;
       const winnerScore = winnerId === created.me ? { Lena: 1, Ben: 0 } : { Lena: 0, Ben: 1 };
-      for (const state of [...entries.map(entry => entry.state), await lena.api.status(room), await ben.api.status(room)]) {
+      const winner = winnerId === created.me ? lena.api : guestRaceApi;
+      const retries = await Promise.all([winner.action(correct), winner.action(correct)]);
+      expect(retries.map(entry => entry.guess)).toEqual(['closed', 'closed']);
+      const replies = [...entries, ...retries].map(entry => entry.state);
+      for (const state of [...replies, await lena.api.status(room), await ben.api.status(room)]) {
         expect(state.phase).toBe('reveal');
         expect(currentRound(state)).toMatchObject({ id: first.roundId, reveal: { winnerId, points: 1 } });
+        expect(currentRound(state).reveal).toEqual(currentRound(accepted.state).reveal);
         expect(scores(state)).toEqual(winnerScore);
       }
       return accepted.state;
     });
 
     const scoreboard = scores(firstReveal);
+    await test.step('Both players reload the same one-point result', async () => {
+      const winner = scoreboard.Lena === 1 ? 'Lena' : 'Ben';
+      await Promise.all([lena, ben].map(async ({ page, api }) => {
+        await page.goto(roomURL(site.baseURL, room));
+        const reveal = page.getByRole('region', { name: 'Treffer!' });
+        await expect(reveal).toContainText(`${winner} gewinnt die Runde.`);
+        await page.reload();
+        await expect(reveal).toContainText(`${winner} gewinnt die Runde.`);
+        await expect(reveal).toContainText('+1 Punkt');
+        expect(scores(await api.status(room))).toEqual(scoreboard);
+        // The API clients handle the following preloads without browser audio.
+        await page.goto('about:blank');
+      }));
+    });
+
     const next = await advanceAfterReveal(lena.api, firstReveal);
     let active = await enterPlaying(lena.api, ben.api, next.state);
     await test.step('An old round ID cannot score even with a correct answer for the new round', async () => {
