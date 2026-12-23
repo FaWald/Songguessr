@@ -11,7 +11,7 @@ export type MemberAction =
   | { action: 'rematch' }
   | ({ action: 'clipLoaded'; roundId: string; ok: boolean } & WindowAudio)
   | { action: 'replace' | 'advance'; roundId: string }
-  | { action: 'guess'; roundId: string; answers: Answers };
+  | { action: 'guess'; roundId: string; answers: Answers; changeId?: string };
 
 export type Action =
   | { action: 'create'; nickname: string }
