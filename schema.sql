@@ -48,7 +48,7 @@ CREATE TABLE IF NOT EXISTS sg_windows (
     audio_enabled TINYINT UNSIGNED NOT NULL DEFAULT 0,
     audio_sequence INT UNSIGNED NOT NULL DEFAULT 0,
     clip_round_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
-    clip_loaded TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    clip_failures TINYINT UNSIGNED NOT NULL DEFAULT 0,
     clip_sequence INT UNSIGNED NOT NULL DEFAULT 0,
     last_seen_at BIGINT UNSIGNED NOT NULL,
     PRIMARY KEY (room_code, player_id, window_id),

@@ -1,6 +1,9 @@
 import type { Answers, AnswerSeconds, RoomResponse, Rules, SessionResponse } from './protocol';
 
-/** Ordered within a windowVersion. clipLoaded.ok describes decoding independently of output. */
+/**
+ * Ordered within a windowVersion. clipLoaded.ok describes decoding independently of output.
+ * Reuse the same audioSequence when redelivering a result; a new load gets a new sequence.
+ */
 export type WindowAudio = { audioEnabled: boolean; audioSequence: number };
 
 export type MemberAction =
