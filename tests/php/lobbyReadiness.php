@@ -75,12 +75,13 @@ function gameTestLobbyReadiness(Game $game, int &$now, array &$rooms): void
     gameTestCheck(!$seen['consented'] && !$seen['ready'], 'An old confirmation must not undo withdrawal from another window.');
 
     $lobby = gameTestReady($game, $lena, $code);
-    $game->action($ben, ['revision' => $lobby['revision'], 'audioSequence' => 4] + $confirmed);
-    $game->status($ben, $code, 'background', 1, false, 6);
-    $start = ['action' => 'start', 'room' => $code];
-    gameTestReject(fn() => $game->action($lena, $start), 409, 'players_not_ready');
-    $game->status($ben, $code, 'background', 1, true, 7);
-    $preload = $game->action($lena, $start)['state'];
+    $running = $game->action($ben, ['revision' => $lobby['revision'], 'audioSequence' => 4] + $confirmed)['state'];
+    $now += 1_000;
+    $silent = $game->status($ben, $code, 'background', 1, false, 6)['state'];
+    gameTestCheck($running['lobbyEndsAt'] !== null && $silent['lobbyEndsAt'] === null,
+        'Losing audio in one window must cancel the lobby timer.');
+    $lobby = $game->status($ben, $code, 'background', 1, true, 7)['state'];
+    $preload = gameTestLobbyExpiry($game, $now, $lobby, [$lena, [$ben, 'main', 2], [$ben, 'background', 1]]);
     $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $preload['round']['id'], 'ok' => true];
     $game->action($lena, $loaded + ['audioEnabled' => true, 'audioSequence' => 2]);
     $game->action($ben, $loaded + ['windowId' => 'background', 'audioEnabled' => false, 'audioSequence' => 8]);

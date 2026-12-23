@@ -10,7 +10,7 @@ function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $l
         ['Neon Hafen', 'Neonhafen', 'Ben', [0, 2]],
         ["  NEONHAFEN\t", '  Neon   HAFEN ', 'Ben', [0, 2]],
     ] as [$edit, $final, $winner, $scores]) {
-        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $rules, 15);
+        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $deadline = $round['startAt'] + 15_000;
         gameTestCheck($round['answerEndsAt'] === $deadline, 'Title choice and artist input must share a 15-second deadline.');
@@ -48,7 +48,7 @@ function gameTestMixedFormats(Game $game, int &$now, array &$rooms, string $lena
         if ($text === false || $choice === false) {
             continue;
         }
-        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $rules, 10);
+        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
         $save = static fn(string $who, array $answers): array => $game->action($who,
             ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
         $correct = array_intersect_key($song, array_diff($rules, ['off']));

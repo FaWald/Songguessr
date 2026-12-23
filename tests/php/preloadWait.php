@@ -4,7 +4,7 @@ declare(strict_types=1);
 function gameTestPreloadWait(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $carla = bin2hex(random_bytes(32));
-    ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $rooms, $lena, $ben, $carla);
+    ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $now, $rooms, $lena, $ben, $carla);
     $started = $now;
     $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'ok' => true];
     $now += 8_000;
@@ -36,7 +36,7 @@ function gameTestPreloadWait(Game $game, int &$now, array &$rooms, string $lena,
         'At exactly 15 seconds the host can schedule the same clip with Lena and Ben.');
     gameTestReject(fn() => $game->action($lena, $start), 409, 'invalid_phase');
 
-    ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $rooms, $lena, $ben, $carla);
+    ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $now, $rooms, $lena, $ben, $carla);
     $now += 8_000;
     $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'ok' => true];
     $game->action($lena, $loaded);
@@ -60,4 +60,16 @@ function gameTestPreloadWait(Game $game, int &$now, array &$rooms, string $lena,
     $allReady = $game->action($carla, $loaded)['state'];
     gameTestCheck($allReady['phase'] === 'countdown' && $allReady['round']['startAt'] - $now >= 3_000,
         'When Carla eventually confirms the clip, the regular countdown needs no host action.');
+
+    $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
+    $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben']);
+    gameTestReady($game, $lena, $code);
+    $lobby = gameTestReady($game, $ben, $code);
+    $now += 8_000;
+    $game->status($lena, $code);
+    $game->status($ben, $code);
+    $now += 8_000;
+    $late = $game->status($lena, $code)['state'];
+    gameTestCheck($late['round']['preloadDecisionAt'] === $lobby['lobbyEndsAt'] + 15_000,
+        'A first poll one second after lobby expiry cannot extend the initial preload wait.');
 }

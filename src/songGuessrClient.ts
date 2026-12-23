@@ -22,6 +22,7 @@ export interface SongGuessrView {
   windowClipStatus: ClipStatus;
   volume: number;
   canGuess: boolean;
+  lobbySecondsLeft: number | null;
   countdownSeconds: number | null;
   answerSecondsLeft: number | null;
   pendingAnswers: Answers | null;
@@ -36,7 +37,7 @@ export function initialSongGuessrView(inviteCode = ''): SongGuessrView {
   return {
     inviteCode, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
     audioIssue: null, audioEnabled: false, windowClipStatus: 'waiting', volume: 0.75, canGuess: false, countdownSeconds: null,
-    answerSecondsLeft: null, pendingAnswers: null, answerStatus: null, advanceSeconds: null,
+    lobbySecondsLeft: null, answerSecondsLeft: null, pendingAnswers: null, answerStatus: null, advanceSeconds: null,
     guessFeedback: null, busy: false, guessing: false,
   };
 }
@@ -88,6 +89,7 @@ type Clip = {
   result: AudioBuffer | false | null;
   issue: string | null;
   report: 'none' | 'pending' | 'done' | 'retry' | 'failed';
+  reportAudio?: WindowAudio;
 };
 
 const messageOf = (error: unknown) =>
@@ -200,10 +202,6 @@ export class SongGuessrClient {
 
   removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void> {
     return this.memberCommand('lobby', () => ({ action: 'removePlayer', playerId, confirmedOfflineAt }));
-  }
-
-  start(): Promise<void> {
-    return this.memberCommand('lobby', () => ({ action: 'start' }));
   }
 
   startCountdown(): Promise<void> {
@@ -598,10 +596,13 @@ export class SongGuessrClient {
     }
 
     const audioDelay = round && this.audio.msUntilPlaying(round.id);
+    const lobbyDelay = room?.lobbyEndsAt != null
+      ? room.lobbyEndsAt - Math.max(room.serverTime, serverNow ?? room.serverTime) : null;
     // Count from the confirmed server time so an optimistic clock estimate cannot unlock the button early.
     const advanceDelay = room?.round?.advanceAt != null && receivedAt !== undefined
       ? room.round.advanceAt - room.serverTime - Math.max(0, now - receivedAt) : null;
-    const remaining = advanceDelay ?? audioDelay ?? (round && serverNow !== null ? Math.max(0, round.startAt - serverNow) : null);
+    const remaining = lobbyDelay ?? advanceDelay ?? audioDelay
+      ?? (round && serverNow !== null ? Math.max(0, round.startAt - serverNow) : null);
     const seconds = remaining === null ? null : countdownSeconds(remaining);
     if (seconds && remaining !== null) {
       this.playbackTimer = setTimeout(() => this.updatePlayback(), Math.max(8, remaining - (seconds - 1) * 1_000));
@@ -626,6 +627,7 @@ export class SongGuessrClient {
         ?? (reportIssue ? 'Die Clip-Bereitschaft konnte nicht bestätigt werden. Versuche es erneut.' : null)
         ?? (!audioEnabled && (clip || consented || this.showAudioHint) ? this.audio.issue : null),
       canGuess: audioDelay === 0,
+      lobbySecondsLeft: lobbyDelay === null ? null : seconds,
       countdownSeconds: round && (room?.phase === 'countdown' || (seconds ?? 0) > 0) ? seconds : null,
       answerSecondsLeft,
       pendingAnswers: pending?.answers ?? null,
@@ -665,11 +667,13 @@ export class SongGuessrClient {
   private async reportClip(clip: Clip): Promise<void> {
     if (this.clip !== clip || clip.result === null || clip.report === 'pending') return;
     clip.report = 'pending';
+    // Redelivery keeps the original sequence. Only loading the clip again creates a new result.
+    clip.reportAudio ??= this.windowAudio();
     const scope = clip.scope;
     const sequence = ++this.sequence;
     try {
       const reply = await this.api.action(
-        { action: 'clipLoaded', room: scope.code, roundId: clip.roundId, ok: clip.result !== false, ...this.windowAudio() },
+        { action: 'clipLoaded', room: scope.code, roundId: clip.roundId, ok: clip.result !== false, ...clip.reportAudio },
         clip.abort.signal,
       );
       if (this.clip !== clip) return;
