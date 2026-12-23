@@ -13,6 +13,7 @@ return array_replace(require __DIR__ . '/config.example.php', [
     'dbUser' => getenv('SONGGUESSR_TEST_DB_USER'),
     'dbPassword' => getenv('SONGGUESSR_TEST_DB_PASSWORD'),
     'allowInsecureLocal' => true,
-    'orderSongs' => static fn(array $pool): array => $pool,
+    'orderSongs' => static fn(array $pool): array => ($_COOKIE['SongGuessrTestPool'] ?? '') === 'ten'
+        ? array_slice($pool, 0, 10) : $pool,
     'clock' => $offset === 0 ? null : static fn(): int => (int) floor(microtime(true) * 1_000) + $offset,
 ]);

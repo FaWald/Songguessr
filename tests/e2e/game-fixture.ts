@@ -149,7 +149,7 @@ export const lobbyTimer = (page: Page) => page.getByRole('timer', { name: 'Sekun
 
 const clockOffsets = new WeakMap<BrowserContext, number>();
 
-async function advanceClock(context: BrowserContext, ms: number) {
+export async function advanceClock(context: BrowserContext, ms: number) {
   const offset = (clockOffsets.get(context) ?? 0) + ms;
   clockOffsets.set(context, offset);
   // Shift monotonic samples with the fixture server, keeping the native audio clock and timers running.

@@ -371,9 +371,9 @@ final class Game
                 $this->expectRound($room, $payload);
                 $this->expectPhase($room, 'preload');
                 $round = self::decode($room['round_json']);
-                if (!$this->canReplaceClip($players, $room['round_id'], $round, $now)) {
-                    throw new GameError(409, 'clip_not_replaceable', ($round['isReplacement'] ?? false)
-                        ? 'Ihr habt den Clip in dieser Runde schon ersetzt.' : 'Für diesen Clip ist kein Ersatz nötig.');
+                $error = $this->replacementError($players, $room['round_id'], $round, $now);
+                if ($error !== null) {
+                    throw new GameError(409, 'clip_not_replaceable', $error);
                 }
                 $this->preload($room, $this->pool($room['code']), (int) $room['round_number'], $now, isReplacement: true);
                 break;
@@ -446,25 +446,38 @@ final class Game
 
     private function preload(array &$room, array $pool, int $number, int $startedAt, bool $isReplacement = false): void
     {
-        foreach ($pool as $index => $round) {
-            if ($this->catalog->clip($round['song']['clipFile']) === null) {
-                continue;
+        // The initial catalog check is fresh. Later, check enough clips for the planned rounds and a possible last-round swap.
+        if ($number > 1 || $isReplacement) {
+            $needed = max(2, self::TOTAL_ROUNDS - $number + 1);
+            foreach ($pool as $index => $candidate) {
+                if ($this->catalog->clip($candidate['song']['clipFile']) === null) {
+                    unset($pool[$index]);
+                } elseif (--$needed === 0) {
+                    break;
+                }
             }
-            $remaining = array_slice($pool, $index + 1);
-            $totalRounds = min(self::TOTAL_ROUNDS, $number + count($remaining));
-            $round['totalRounds'] = $totalRounds;
-            $round['isReplacement'] = $isReplacement;
-            $round['preloadStartedAt'] = $startedAt;
-            $this->query('UPDATE sg_rooms SET pool_json = ? WHERE code = ?', [
-                self::encode($remaining), $room['code'],
-            ]);
-            $this->clearRound($room, 'preload', self::shortenedNotice($totalRounds));
+        }
+        $round = array_shift($pool);
+        $totalRounds = min(self::TOTAL_ROUNDS, $number + count($pool));
+        $notice = self::shortenedNotice($totalRounds);
+        if ($round !== null) {
+            $this->clearRound($room, 'preload', $notice);
             $room['round_number'] = $number;
             $room['round_id'] = self::opaqueId();
-            $room['round_json'] = self::encode($round);
+            $round['isReplacement'] = $isReplacement;
+            $round['preloadStartedAt'] = $startedAt;
+        } elseif ($isReplacement) {
+            // The last spare vanished during preload. Keep the current clip, confirmations and wait time.
+            $round = self::decode($room['round_json']);
+            $room['notice'] = $notice ?? 'Es ist kein Ersatzclip mehr verfügbar.';
+        } else {
+            $this->finish($room, 'finale', $number - 1);
             return;
         }
-        $this->finish($room, 'finale', $number - 1);
+        $round['totalRounds'] = $totalRounds;
+        $round['hasSpareClip'] = $pool !== [];
+        $this->query('UPDATE sg_rooms SET pool_json = ? WHERE code = ?', [self::encode($pool), $room['code']]);
+        $room['round_json'] = self::encode($round);
     }
 
     private function pool(string $code): array
@@ -554,9 +567,10 @@ final class Game
             ];
             if ($room['phase'] === 'preload') {
                 $round['preloadDecisionAt'] = self::preloadDecisionAt($snapshot);
+                $round['isReplacement'] = $snapshot['isReplacement'] ?? false;
             }
             if ($room['phase'] === 'preload' && $me === $room['host_id']) {
-                $round['canReplaceClip'] = $this->canReplaceClip($players, $room['round_id'], $snapshot, $now);
+                $round['canReplaceClip'] = $this->replacementError($players, $room['round_id'], $snapshot, $now) === null;
             }
             if ($round['reveal'] !== null && $round['answerEndsAt'] !== null) {
                 $round['myFeedback'] = TimedRound::feedback($snapshot, $rules, $me, $room['winner_id']);
@@ -621,17 +635,20 @@ final class Game
         return count($online) >= 2;
     }
 
-    private function canReplaceClip(array $players, string $roundId, array $snapshot, int $now): bool
+    private function replacementError(array $players, string $roundId, array $snapshot, int $now): ?string
     {
         if ($snapshot['isReplacement'] ?? false) {
-            return false;
+            return 'Ihr habt den Clip in dieser Runde schon ersetzt.';
+        }
+        if (!($snapshot['hasSpareClip'] ?? true)) {
+            return 'Es ist kein Ersatzclip mehr verfügbar.';
         }
         foreach ($players as $player) {
             if ($player['windows']->clipProgress($roundId, $now)['allowsReplacement']) {
-                return true;
+                return null;
             }
         }
-        return !$this->catalog->hasClipFile($snapshot['song']['clipFile']);
+        return $this->catalog->hasClipFile($snapshot['song']['clipFile']) ? 'Für diesen Clip ist kein Ersatz nötig.' : null;
     }
 
     private static function isOnline(array $player, int $now): bool

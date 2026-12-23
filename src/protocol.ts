@@ -43,6 +43,7 @@ export interface Round {
   id: string;
   number: number;
   preloadDecisionAt?: number;
+  isReplacement?: boolean;
   startAt: number | null;
   canReplaceClip?: boolean;
   answerEndsAt: number | null;
