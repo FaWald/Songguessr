@@ -58,7 +58,7 @@ function gameTestInput(array $snapshot): array
     ];
 }
 
-function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
+function gameTestSimultaneous(PDO $db, array $identities, array $payload, int $now): array
 {
     $command = [PHP_BINARY];
     if (($ini = php_ini_loaded_file()) !== false) {
@@ -76,8 +76,9 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
         $lock = $db->prepare('SELECT code FROM sg_rooms WHERE code = ? FOR UPDATE');
         $lock->execute([$payload['room']]);
         $lock->closeCursor();
+        $encoded = base64_encode(json_encode($payload, JSON_THROW_ON_ERROR));
         foreach ($identities as $identity) {
-            $proc = proc_open([...$command, __FILE__, '--guess-worker', $identity, base64_encode(json_encode($payload, JSON_THROW_ON_ERROR))],
+            $proc = proc_open([...$command, __FILE__, '--guess-worker', $identity, $encoded, (string) $now],
                 [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
             gameTestCheck(is_resource($proc), 'Could not start concurrent PHP worker.');
             $workers[] = [$proc, $pipes];
@@ -93,7 +94,9 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
         $db->commit();
         foreach ($workers as [, $pipes]) {
             $result = json_decode(stream_get_contents($pipes[1]), true);
-            gameTestCheck(isset($result['guess']), 'Concurrent guess failed: ' . stream_get_contents($pipes[2]));
+            gameTestCheck(in_array($result['guess'] ?? null, ['won', 'closed'], true),
+                'Concurrent guess failed: ' . stream_get_contents($pipes[2]));
+            gameTestCheck($result['state']['serverTime'] === $now, 'Concurrent guess used a different server time.');
             $results[] = $result;
         }
     } finally {
@@ -112,9 +115,9 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
     return $results;
 }
 
-function gameTestInputRace(PDO $db, Game $game, array $identities, array $payload): void
+function gameTestInputRace(PDO $db, Game $game, array $identities, array $payload, int $now): void
 {
-    $entries = gameTestSimultaneous($db, $identities, $payload);
+    $entries = gameTestSimultaneous($db, $identities, $payload, $now);
     $outcomes = array_column($entries, 'guess');
     sort($outcomes);
     gameTestCheck($outcomes === ['closed', 'won'], 'Exactly one concurrent correct guess must win.');
@@ -123,7 +126,7 @@ function gameTestInputRace(PDO $db, Game $game, array $identities, array $payloa
     $won = $entries[$winner]['state'];
     $identity = $identities[$winner];
     $retry = $game->action($identity, $payload);
-    $doubleClick = gameTestSimultaneous($db, [$identity, $identity], $payload);
+    $doubleClick = gameTestSimultaneous($db, [$identity, $identity], $payload, $now);
     gameTestCheck(array_column([$retry, ...$doubleClick], 'guess') === ['closed', 'closed', 'closed'],
         'A repeated winning guess or double click reopened the round.');
 
@@ -141,9 +144,16 @@ function gameTestInputRace(PDO $db, Game $game, array $identities, array $payloa
 }
 
 $db = gameTestDb();
-$game = new Game($db, require $private . 'config.example.php');
+$now = 1_767_225_600_000; // 2026-01-01 UTC, in milliseconds.
+$game = new Game(
+    $db,
+    require $private . 'config.example.php',
+    orderSongs: static fn(array $pool): array => $pool,
+    clock: static function () use (&$now): int { return $now; },
+);
 if (($argv[1] ?? null) === '--guess-worker') {
     $payload = json_decode(base64_decode($argv[3]), true, 512, JSON_THROW_ON_ERROR);
+    $now = (int) $argv[4];
     fwrite(STDOUT, "ready\n");
     if (trim((string) fgets(STDIN)) !== 'go') {
         exit(1);
@@ -248,8 +258,6 @@ try {
     $late = $act($ben, 'guess', ['roundId' => $broken, 'answers' => gameTestInput($brokenSong)]);
     gameTestCheck($late['guess'] === 'closed' && $late['state']['revision'] === $preload['revision'], 'A stale tip mutated the replacement.');
 
-    // Move the deadline back only in this test room to exercise ticks without waiting for ten real countdowns.
-    $setStart = $db->prepare('UPDATE sg_rooms SET start_at = ? WHERE code = ?');
     $seen = [$brokenSong['song']['id'] => true];
     for ($number = 1; $number <= 10; $number++) {
         $roundId = $preload['round']['id'];
@@ -261,31 +269,44 @@ try {
         $countdown = $act($ben, 'clipLoaded', ['roundId' => $roundId, 'ok' => true])['state'];
         gameTestCheck($countdown['phase'] === 'countdown' && $countdown['round']['startAt'] - $countdown['serverTime'] >= 3000,
             'Countdown was not scheduled sufficiently far ahead.');
+        $startAt = $countdown['round']['startAt'];
+        $now = $startAt - 1;
         gameTestCheck($act($ben, 'guess', $tip)['guess'] === 'closed', 'A pre-start guess was accepted.');
-        $setStart->execute([$countdown['serverTime'] - 120_000, $code]);
         if ($number === 1) {
-            gameTestCheck($countdown['rules'] === ['title' => 'text', 'artist' => 'text', 'year' => 'text'],
+            gameTestCheck($countdown['rules'] === ['title' => 'text', 'artist' => 'text', 'year' => 'text'] && $countdown['answerSeconds'] === null,
                 'The immediate-win race requires a pure input round with all three categories.');
             $answers = $tip['answers'];
-            $playing = $game->status($lena, $code)['state'];
+            $incomplete = ['roundId' => $roundId, 'answers' => ['title' => $answers['title']]];
             foreach ([
-                ['title' => $answers['title']],
+                -1 => ['closed', 'countdown'],
+                 0 => ['wrong', 'playing'],
+                 1 => ['wrong', 'playing'],
+            ] as $offset => [$guess, $phase]) {
+                $now = $startAt + $offset;
+                $wrong = $act($ben, 'guess', $incomplete);
+                gameTestCheck($wrong['state']['serverTime'] === $now && $wrong['state']['round']['startAt'] === $startAt
+                    && $wrong['guess'] === $guess && $wrong['state']['phase'] === $phase
+                    && array_sum(array_column($wrong['state']['players'], 'score')) === 0,
+                    "Unexpected response to the same incomplete guess at {$offset} ms relative to round start.");
+            }
+            foreach ([
                 ['artist' => $answers['artist'], 'year' => $answers['year']],
                 [...$answers, 'year' => substr($answers['year'], -2)],
                 [...$answers, 'year' => (string) ((int) $answers['year'] - 1)],
                 [...$answers, 'artist' => 'Andere Band'],
             ] as $partial) {
-                $wrong = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => $partial]);
-                gameTestCheck($wrong['guess'] === 'wrong' && $wrong['state']['phase'] === 'playing'
-                    && $wrong['state']['revision'] === $playing['revision'] && $wrong['state']['round']['reveal'] === null
-                    && array_column($wrong['state']['players'], 'score') === [0, 0],
+                $attempt = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => $partial]);
+                gameTestCheck($attempt['guess'] === 'wrong' && $attempt['state']['phase'] === 'playing'
+                    && $attempt['state']['revision'] === $wrong['state']['revision'] && $attempt['state']['round']['reveal'] === null
+                    && array_column($attempt['state']['players'], 'score') === [0, 0],
                     'Only a single complete guess may reveal the song or score points.');
             }
             $hostView = $game->status($lena, $code);
             gameTestCheck(!isset($hostView['guess']) && !str_contains(json_encode($hostView, JSON_THROW_ON_ERROR), 'Andere Band'),
                 'An incorrect guess or its feedback leaked to the other player.');
-            gameTestInputRace($db, $game, [$lena, $ben], ['action' => 'guess', 'room' => $code] + $tip);
+            gameTestInputRace($db, $game, [$lena, $ben], ['action' => 'guess', 'room' => $code] + $tip, $now);
         } else {
+            $now = $startAt;
             gameTestCheck($act($lena, 'guess', $tip)['guess'] === 'won', 'Correct input guess rejected.');
         }
         $reveal = $game->status($ben, $code)['state'];
@@ -312,12 +333,10 @@ try {
     $roundId = $preload['round']['id'];
     $waiting = $act($lena, 'clipLoaded', ['roundId' => $roundId, 'ok' => true])['state'];
     gameTestCheck($waiting['phase'] === 'preload', 'Counted an online waiting player as ready.');
-    $agePlayer = $db->prepare('UPDATE sg_players SET last_seen_at = ? WHERE room_code = ? AND id = ?');
-    $agePlayer->execute([$waiting['serverTime'] - 11_000, $code, $joined['me']]);
+    $now += 11_000;
     $countdown = $game->status($lena, $code)['state'];
     gameTestCheck($countdown['phase'] === 'countdown' && !$countdown['players'][1]['online'], 'An offline player blocked preload.');
-    $setStart->execute([$countdown['serverTime'] - 120_000, $code]);
-    $agePlayer->execute([$countdown['serverTime'] - 26_000, $code, $created['me']]);
+    $now += 26_000;
     $playing = $game->status($ben, $code)['state'];
     gameTestCheck($playing['hostId'] === $joined['me'] && $playing['phase'] === 'playing', 'Host role did not transfer to the online player.');
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
@@ -327,12 +346,15 @@ try {
         $attempt = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['year' => (string) $wrongYear]]);
         $open = $attempt['state'];
         gameTestCheck($attempt['guess'] === 'wrong' && $open['phase'] === 'playing' && $open['round']['id'] === $roundId
-            && $open['serverTime'] - $open['round']['startAt'] >= 120_000 && array_column($open['players'], 'score') === [0, 0],
-            'Year-only guesses must remain open and unscored after two minutes and repeated wrong years.');
+            && $open['answerSeconds'] === null && array_column($open['players'], 'score') === [0, 0],
+            'Year-only guesses must remain open and unscored after repeated wrong years.');
     }
+    $now = $countdown['round']['startAt'] + 120_000;
     $won = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['year' => (string) $year]]);
     gameTestCheck($won['guess'] === 'won' && $won['state']['phase'] === 'reveal' && $won['state']['round']['reveal']['points'] === 1
-        && array_column($won['state']['players'], 'score') === [0, 1], 'Year-only correct guess did not award one point.');
+        && array_column($won['state']['players'], 'score') === [0, 1]
+        && $won['state']['serverTime'] - $won['state']['round']['startAt'] === 120_000,
+        'Year-only correct guess after two minutes did not award one point.');
     gameTestReject(fn() => $act($lena, 'advance', ['roundId' => $roundId]), 403, 'host_only');
 
     $next = $act($ben, 'advance', ['roundId' => $roundId])['state'];
@@ -348,7 +370,7 @@ try {
     $shortId = $short['round']['id'];
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $shortId, 'ok' => true])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The remaining clip could not be played.');
-    $setStart->execute([$countdown['serverTime'] - 120_000, $code]);
+    $now = $countdown['round']['startAt'];
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
     $last = $act($ben, 'guess', ['roundId' => $shortId, 'answers' => ['year' => (string) $year]]);
     gameTestCheck($last['guess'] === 'won' && $last['state']['totalRounds'] === 2, 'The last playable clip did not score normally.');
@@ -368,7 +390,7 @@ try {
         $fullAction(bin2hex(random_bytes(32)), 'join', ['nickname' => $nickname]);
     }
     gameTestReject(fn() => $fullAction($lena, 'removePlayer', ['playerId' => $benSeat]), 409, 'player_online');
-    $agePlayer->execute([$full['serverTime'] - 11_000, $fullCode, $benSeat]);
+    $now += 11_000;
     $before = $game->status($lena, $fullCode)['state'];
     $replacement = bin2hex(random_bytes(32));
     gameTestReject(fn() => $fullAction($replacement, 'join', ['nickname' => 'Ben']), 409, 'room_full');

@@ -134,13 +134,17 @@ export function currentRound(state: RoomState) {
   return state.round;
 }
 
+export async function songForClip(bytes: Buffer) {
+  const song = (await demoClips()).get(sha256(bytes));
+  if (!song) throw new Error('Current clip did not match the project’s private demo fixture');
+  return song;
+}
+
 export async function songForRound(api: GameApi, state: RoomState) {
   const response = await api.clip(state.code, currentRound(state).id);
   try {
     await assertOk(response);
-    const song = (await demoClips()).get(sha256(await response.body()));
-    if (!song) throw new Error('Current clip did not match the project’s private demo fixture');
-    return song;
+    return songForClip(await response.body());
   } finally {
     await response.dispose();
   }
@@ -159,7 +163,6 @@ export interface PlayerBrowser {
 interface Site {
   baseURL: string;
   player(): Promise<PlayerBrowser>;
-  holdClips(room: string): { discard(roundId: string): void; release(): void };
 }
 
 export const test = playwrightTest.extend<{ site: Site }>({
@@ -169,7 +172,6 @@ export const test = playwrightTest.extend<{ site: Site }>({
     const clipPath = clipURL(baseURL, '', '').pathname;
     const contexts: BrowserContext[] = [];
     const unexpected: string[] = [];
-    const holds = new Map<string, { released: Promise<void>; discarded: Set<string> }>();
 
     try {
       await use({
@@ -193,30 +195,12 @@ export const test = playwrightTest.extend<{ site: Site }>({
               await route.abort('blockedbyclient');
               return;
             }
-            if (isClip) {
-              const hold = holds.get(url.searchParams.get('room') ?? '');
-              if (hold) {
-                await hold.released;
-                if (hold.discarded.has(url.searchParams.get('roundId') ?? '')) {
-                  await route.abort().catch(() => {}); // A later real round may already have canceled it.
-                  return;
-                }
-              }
-              clipRequests.push(url);
-            }
+            if (isClip) clipRequests.push(url);
             await route.continue();
           });
           await installAudioProbe(context);
           const api = await GameApi.connect(context, baseURL);
           return { page: await context.newPage(), api, clipRequests, clipResponses };
-        },
-        holdClips(room) {
-          // Hold only browser loads; member API requests still read the real PHP clip.
-          let release!: () => void;
-          const discarded = new Set<string>();
-          const released = new Promise<void>(resolve => { release = resolve; });
-          holds.set(room, { released, discarded });
-          return { discard: id => { discarded.add(id); }, release };
         },
       });
     } finally {

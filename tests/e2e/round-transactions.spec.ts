@@ -31,6 +31,8 @@ async function expectNotMember(request: Promise<APIResponse>) {
 
 test('Concurrent correct tips award one winner; stale and cross-room tips do not mutate play; rematch resets scores',
   async ({ site }, info) => {
+    // 15 s lobby + 10 × (3.5 s countdown + 5 s reveal) + 10 s finale, plus 70 s for loads, polls and actions.
+    info.setTimeout(180_000);
     const [lena, ben, cora] = await Promise.all([site.player(), site.player(), site.player()]);
     const { state: created } = await lena.api.action({ action: 'create', nickname: 'Lena' });
     const room = created.code;

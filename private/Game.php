@@ -21,9 +21,13 @@ final class Game
 
     private readonly Catalog $catalog;
 
-    public function __construct(private readonly PDO $db, array $config)
-    {
-        $this->catalog = new Catalog($config['catalogFile'], $config['clipDir']);
+    public function __construct(
+        private readonly PDO $db,
+        array $config,
+        ?Closure $orderSongs = null,
+        private readonly ?Closure $clock = null,
+    ) {
+        $this->catalog = new Catalog($config['catalogFile'], $config['clipDir'], $orderSongs);
     }
 
     public function action(string $identity, array $payload): array
@@ -72,7 +76,7 @@ final class Game
     private function create(string $sessionKey, string $nickname): array
     {
         for ($attempt = 0; $attempt < 8; $attempt++) {
-            $now = self::now();
+            $now = $this->now();
             $host = self::newPlayer($sessionKey, $nickname, 0, $now);
             $room = [
                 'code' => self::newCode(), 'phase' => 'lobby', 'revision' => 1,
@@ -116,7 +120,7 @@ final class Game
                 throw self::roomNotFound();
             }
             $beforeRoom = $room;
-            $now = self::now();
+            $now = $this->now();
             $action = $payload['action'] ?? null;
             $players = [];
             $me = null;
@@ -174,7 +178,7 @@ final class Game
                 $online = self::onlinePlayers($players, $now);
                 if ($online !== [] && array_diff(array_column($online, 'clip_status'), ['ready']) === []) {
                     $room['phase'] = 'countdown';
-                    $room['start_at'] = self::now() + self::START_DELAY_MS;
+                    $room['start_at'] = $this->now() + self::START_DELAY_MS;
                 }
             }
 
@@ -369,7 +373,7 @@ final class Game
 
     private function state(array $room, array $players, string $me): array
     {
-        $now = self::now();
+        $now = $this->now();
         $rules = self::decode($room['rules_json']);
         $round = null;
         $totalRounds = $room['phase'] === 'finale' ? (int) $room['round_number'] : self::TOTAL_ROUNDS;
@@ -498,7 +502,7 @@ final class Game
 
     private function collectExpiredRooms(): void
     {
-        $now = self::now();
+        $now = $this->now();
         try {
             $next = $this->query('SELECT next_cleanup_at FROM sg_maintenance WHERE id = 1')->fetchColumn();
             if ($next === false || (int) $next > $now) {
@@ -657,9 +661,9 @@ final class Game
         return bin2hex(random_bytes(16));
     }
 
-    private static function now(): int
+    private function now(): int
     {
-        return (int) floor(microtime(true) * 1000);
+        return $this->clock === null ? (int) floor(microtime(true) * 1000) : ($this->clock)();
     }
 
     private static function encode(array $value): string

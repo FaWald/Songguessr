@@ -2,7 +2,7 @@
 
 Deutschsprachiges Musikquiz für **2–6 Personen** in einem privaten Raum. Ihr bleibt in eurem eigenen Videoanruf. Alle hören den gleichen Clip in einer Schleife; der erste vollständig richtige Tipp gewinnt die Runde. Der mitgelieferte **Demokatalog** enthält eigens erzeugte Melodien mit fiktiven Titel-, Künstler- und Jahresangaben.
 
-In der Lobby, auch vor der Revanche, kann der Host den Platz einer als „Offline“ angezeigten Person freigeben. Während der Partie bleiben alle Plätze für den Wiedereinstieg erhalten. Bei einer sehr langsamen Verbindung ohne verlässliche Zeitmessung wartet der betroffene Browser auf den bestätigten Rundenstart und steigt dann an der geschätzten Stelle in der Schleife ein.
+In der Lobby, auch vor der Revanche, kann der Host den Platz einer als „Offline“ angezeigten Person freigeben. Während der Partie bleiben alle Plätze für den Wiedereinstieg erhalten. Auch bei langsamer Verbindung schätzt der Browser die Serverzeit und plant die Wiedergabe für den angekündigten Rundenstart. Wer später einsteigt, hört den Clip ab der aktuellen Stelle der Schleife.
 
 ## Lokal entwickeln
 
@@ -108,6 +108,8 @@ $phpArgs = '-n', '-d', 'extension_dir=C:\php\ext', '-d', 'extension=pdo_mysql', 
 & 'C:\php\php.exe' @phpArgs tests/php/songguessrGameEngineIntegration.php
 ```
 
-Die Browser-Tests benötigen eine **laufende lokale Testsite** mit Demokatalog und einer entbehrlichen Testdatenbank. Standardmäßig erwarten sie das ausgepackte `web/` unter `http://127.0.0.1:8080/`; für Vite kann `SONGGUESSR_E2E_URL=http://127.0.0.1:5173/` gesetzt werden. Für den Paralleltest unter Windows kann eine zweite lokale PHP-Serverinstanz mit demselben `web/`, derselben Konfiguration, Datenbank und demselben `session.save_path` als `SONGGUESSR_E2E_RACE_URL` eingerichtet werden (gleicher Host, anderer Port). Unter Linux kann stattdessen der lokale PHP-Entwicklungsserver mit `PHP_CLI_SERVER_WORKERS=4` laufen. Auf einer produktiven Datenbank werden diese Tests nicht ausgeführt.
+Für die Browser-Tests eine **separate lokale Testsite** einrichten: `npm run package:ispconfig` ausführen, das ZIP in ein leeres Verzeichnis entpacken und `tests/e2e/config.e2e.php` aus dem Projekt dort als `private/config.php` ablegen. Die drei obigen Umgebungsvariablen für eine entbehrliche Testdatenbank mit importiertem Schema setzen. Im entpackten Verzeichnis `php -S 127.0.0.1:8080 -t web` starten. Diese Testkonfiguration behält die Reihenfolge des Demokatalogs mit „Nachtbus“ an erster Stelle bei. Serverzeit und Web Audio laufen dabei in Echtzeit.
+
+Für Vite kann `SONGGUESSR_E2E_URL=http://127.0.0.1:5173/` gesetzt werden. Für den Paralleltest unter Windows kann eine zweite lokale PHP-Serverinstanz mit demselben `web/`, derselben Konfiguration, Datenbank und demselben `session.save_path` als `SONGGUESSR_E2E_RACE_URL` eingerichtet werden (gleicher Host, anderer Port). Unter Linux kann stattdessen der lokale PHP-Entwicklungsserver mit `PHP_CLI_SERVER_WORKERS=4` laufen. Auf einer produktiven Datenbank werden diese Tests nicht ausgeführt.
 
 Lokale Tests prüfen nicht die tatsächliche ISPConfig-Konfiguration, TLS, PHP-FPM-Rechte oder die Audioausgabe auf realen Mobilgeräten. Dafür die Abnahme auf der Domain separat durchführen.
