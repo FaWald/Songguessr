@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Answers, Phase, RoomResponse, RoomState } from './protocol';
+import type { Answers, AnswerSeconds, Phase, RoomResponse, RoomState } from './protocol';
 import { initialSongGuessrView, inviteFromSearch, SongGuessrClient } from './songGuessrClient';
 import type { SongGuessrView } from './songGuessrClient';
 
@@ -75,6 +75,16 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
   };
 }
 
+function yearSelection(room: RoomState, saved: Answers | null = null, seconds: AnswerSeconds = 15) {
+  const round = room.round!;
+  room.rules = { title: 'off', artist: 'off', year: 'choice' };
+  room.answerSeconds = seconds;
+  round.answerEndsAt = round.startAt! + seconds * 1_000;
+  round.options.year = ['2014', '2015', '2016', '2017'].map((label, index) => ({ id: `y${index}`, label }));
+  round.myAnswers = saved;
+  return room;
+}
+
 function reply(room: RoomState, guess?: RoomResponse['guess']) {
   return Response.json({ state: room, guess });
 }
@@ -138,11 +148,7 @@ describe('multiplayer playback', () => {
     const startAt = EPOCH + 3_500;
     const current = () => {
       const room = serverNow() < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt);
-      room.rules = { title: 'off', artist: 'off', year: 'choice' };
-      room.answerSeconds = seconds;
-      room.round!.answerEndsAt = startAt + seconds * 1_000;
-      room.round!.options.year = ['2014', '2015', '2016', '2017'].map((label, index) => ({ id: `y${index}`, label }));
-      return reply(room);
+      return reply(yearSelection(room, null, seconds));
     };
     const stalled = deferred<Response>();
     let hold = false;
@@ -624,13 +630,7 @@ describe('multiplayer playback', () => {
 
 describe('personal answers in a timed round', () => {
   function playing(revision: number, year: string, startAt = EPOCH) {
-    const room = state('playing', revision, startAt);
-    room.rules = { title: 'off', artist: 'off', year: 'choice' };
-    room.answerSeconds = 15;
-    room.round!.answerEndsAt = startAt + 15_000;
-    room.round!.options.year = ['2014', '2015', '2016', '2017'].map((label, index) => ({ id: `y${index}`, label }));
-    room.round!.myAnswers = { year };
-    return room;
+    return yearSelection(state('playing', revision, startAt), { year });
   }
 
   async function startRound(
@@ -912,20 +912,14 @@ describe('guesses when local audio starts 200 ms early', () => {
   const inputRound = () => serverNow() < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt);
 
   function selection(saved: Answers | null = null) {
-    const room = inputRound();
-    room.rules = { title: 'off', artist: 'off', year: 'choice' };
-    room.answerSeconds = 15;
-    room.round!.answerEndsAt = startAt + 15_000;
-    room.round!.options.year = ['2014', '2015', '2016', '2017'].map((label, index) => ({ id: `y${index}`, label }));
-    room.round!.myAnswers = saved;
-    return room;
+    return yearSelection(inputRound(), saved);
   }
 
   async function listen(read: () => RoomState | Promise<RoomState>, submit: (answers: Answers) => Response | Promise<Response>) {
     const attempts: { at: number; roundId: unknown; answers: Answers }[] = [];
     const calls = serve(({ url, body }) => {
       // A 400 ms outbound trip and instant return put the midpoint estimate 200 ms ahead.
-      if (url === 'api/status.php' || body.action === 'clipLoaded') {
+      if (url === 'api/status.php' || body.action === 'clipLoaded' || body.action === 'audio') {
         return new Promise<Response>(resolve => setTimeout(async () => resolve(reply(await read())), 400));
       }
       if (body.action === 'guess') {
@@ -965,6 +959,39 @@ describe('guesses when local audio starts 200 ms early', () => {
     expect(new Set(ids).size).toBe(3);
   });
 
+  async function interruptedStart(mode: string, loseRejection: boolean) {
+    const timed = mode === 'timed';
+    const answer = timed ? { year: 'y0' } : { title: 'Title', artist: 'Wrong' };
+    let saved: Answers | null = null;
+    const read = () => {
+      if (!timed) return inputRound();
+      return saved ? { ...selection(saved), revision: 7 } : selection();
+    };
+    const round = await listen(read, answers => {
+      if (serverNow() < startAt) {
+        if (loseRejection) throw new TypeError('Lost countdown reply');
+        return reply(read(), 'closed');
+      }
+      saved = answers;
+      return reply(read(), timed ? 'saved' : 'wrong');
+    });
+    return { ...round, timed, answer };
+  }
+
+  it.each(['input', 'timed'])('recovers the early %s guess when the countdown rejection is lost', async mode => {
+    const { game, attempts, calls, timed, answer } = await interruptedStart(mode, true);
+    await game.client.guess(answer);
+    expect(game.view.connectionIssue).toBe(true);
+    if (timed) expect(game.view).toMatchObject({ pendingAnswers: answer, answerStatus: 'interrupted' });
+    await tick(1_500);
+    expect(attempts).toMatchObject([{ at: -200, answers: answer }, { answers: answer }]);
+    expect(attempts[1].at).toBeGreaterThanOrEqual(0);
+    const edits = calls.filter(call => call.body.action === 'guess').map(call => call.body);
+    expect(edits[1]).toMatchObject({ changeId: edits[0].changeId, onlyIfUnanswered: true, audioEnabled: true });
+    expect(game.view).toMatchObject({ connectionIssue: false, pendingAnswers: null, guessing: false,
+      answerStatus: timed ? 'saved' : null, guessFeedback: timed ? null : 'Noch nicht richtig.' });
+  });
+
   it('keeps a timed choice visible and resends it once at the official start during a slow poll', async () => {
     let saved: Answers | null = null;
     const { game, attempts } = await listen(() => selection(saved), answers => {
@@ -988,6 +1015,25 @@ describe('guesses when local audio starts 200 ms early', () => {
     ]);
     expect(game.view.pendingAnswers).toBeNull();
     expect(game.context.sources).toHaveLength(1);
+  });
+
+  it.each(['input', 'timed'])('keeps a queued %s guess through suspension at the official start', async mode => {
+    const { game, attempts, calls, timed, answer } = await interruptedStart(mode, false);
+    void game.client.guess(answer);
+    await tick(100);
+    game.context.setState('suspended');
+    await tick(500);
+    expect(attempts).toHaveLength(1);
+    expect(game.view.canGuess).toBe(false);
+    if (timed) expect(game.view.pendingAnswers).toEqual(answer);
+    await game.client.enableAudio();
+    await tick(1_500);
+    expect(attempts).toMatchObject([{ at: -200, answers: answer }, { answers: answer }]);
+    const edits = calls.filter(call => call.body.action === 'guess').map(call => call.body);
+    expect(edits[1]).toMatchObject({ changeId: edits[0].changeId, audioEnabled: true, onlyIfUnanswered: true });
+    expect(edits[1].audioSequence).toBeGreaterThan(edits[0].audioSequence as number);
+    expect(game.view).toMatchObject({ pendingAnswers: null, canGuess: true,
+      answerStatus: timed ? 'saved' : null, guessFeedback: timed ? null : 'Noch nicht richtig.' });
   });
 
   it.each([

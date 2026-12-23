@@ -747,6 +747,30 @@ test('reloading during a countdown still allows the first edit while a silent po
   await expect(titles(ben.page).getByRole('radio', { name: /Nachtbus$/ })).toBeChecked();
 });
 
+test('the first edit after countdown reload survives overtaking its clip report', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  await readyAndPreload(lena, ben);
+  await duringCountdown(lena, ben, code);
+  const { page } = ben;
+  await page.route('**/api/action.php', route => route.continue());
+  const clip = await holdNext(page, 'action', () => page.reload());
+  expect(clip.request().postDataJSON()).toMatchObject({ action: 'clipLoaded', ok: true });
+  try {
+    await button(page, 'Ton aktivieren').click();
+    await page.waitForResponse(async reply => reply.url().endsWith('/api/status.php')
+      && (await reply.json()).state.phase === 'playing');
+    const [early] = await Promise.all([page.waitForResponse('**/api/action.php'), pickNachtbus(page)]);
+    expect(await early.json()).toMatchObject({ error: { code: 'window_not_ready' } });
+    await expect(tip(page).getByRole('status')).toContainText('ausstehend');
+  } finally {
+    await clip.continue();
+  }
+  await expect(tip(page).getByRole('status')).toHaveText('Gesichert', { timeout: 1_000 });
+  const current = currentRound(await ben.api.status(code));
+  expect(current.myAnswers).toEqual({ title: current.options.title!.find(item => item.label === 'Nachtbus')!.id });
+});
+
 test('Ben can still edit while his second tab waits for audio and a fresh timed answer', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code, me } = await enterRoom(lena, ben);
