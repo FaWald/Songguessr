@@ -43,7 +43,7 @@ function gameTestClipRecovery(Game $game, int &$now, array &$rooms, string $lena
 function gameTestReplacementRace(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $first] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
+    ['code' => $code, 'round' => $first] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
     gameTestReject(fn() => $game->action($lena, ['action' => 'replace', 'room' => $code, 'roundId' => $first['id']]),
         409, 'invalid_phase');
     $now = $first['startAt'];

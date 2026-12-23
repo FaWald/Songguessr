@@ -523,7 +523,7 @@ final class Game
                     throw new GameError(409, 'early_finish_unavailable', 'Du kannst die Partie gerade nicht vorzeitig beenden.');
                 }
                 // A host who recovers audio can still decide, but the destination may have changed.
-                if (array_key_exists('earlyFinishTarget', $payload) && $payload['earlyFinishTarget'] !== $finish['target']) {
+                if (($payload['earlyFinishTarget'] ?? null) !== $finish['target']) {
                     throw new GameError(409, 'early_finish_unavailable', 'Die Spielsituation hat sich geändert. Bitte entscheide erneut.');
                 }
                 if ($room['phase'] === 'reveal') {
@@ -531,10 +531,7 @@ final class Game
                 }
                 $this->finish($room, $finish['target'], $finish['completed']);
                 if ($room['phase'] === 'lobby') {
-                    foreach ($players as &$player) {
-                        self::resetConsent($player, $room);
-                    }
-                    unset($player);
+                    self::resetAllConsent($players, $room);
                 } else {
                     $room['notice'] = 'Die Partie wurde vorzeitig beendet. Der bisherige Punktestand zählt.';
                 }

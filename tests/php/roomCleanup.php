@@ -33,7 +33,7 @@ function gameTestRoomWithHistory(Game $game, int &$now, array &$rooms, string $a
     $lena = bin2hex(random_bytes(32));
     $ben = bin2hex(random_bytes(32));
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $first] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+    ['code' => $code, 'round' => $first] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
     $now = $first['startAt'];
     $title = array_column($first['options']->title, 'id', 'label')['Nachtbus'];
     $game->action($benWins ? $ben : $lena, ['action' => 'guess', 'room' => $code, 'roundId' => $first['id'],

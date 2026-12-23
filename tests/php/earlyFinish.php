@@ -36,7 +36,8 @@ function gameTestBlockedStart(Game $game, int &$now, array &$rooms, string $lena
     $deadline = $now + 60_000;
     $now += 5_000;
     $roundId = gameTestBlockedReplacement($game, $preload, $lena, $ben);
-    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $roundId, 'earlyFinishAt' => $deadline];
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $roundId,
+        'earlyFinishAt' => $deadline, 'earlyFinishTarget' => 'lobby'];
     gameTestStayOnline($game, $now, $code, $deadline - 1, $lena, $ben);
     gameTestReject(fn() => $game->action($lena, $finish), 409, 'early_finish_unavailable');
     $now++;
@@ -47,6 +48,9 @@ function gameTestBlockedStart(Game $game, int &$now, array &$rooms, string $lena
         && $host['round']['earlyFinishAt'] === $now && $guest['round']['earlyFinishAt'] === null,
         'After 60 seconds with no playable seat only the host may end the wait, even after a failed replacement.');
     gameTestReject(fn() => $game->action($ben, $finish), 409, 'early_finish_unavailable');
+    $missingTarget = $finish;
+    unset($missingTarget['earlyFinishTarget']);
+    gameTestReject(fn() => $game->action($lena, $missingTarget), 409, 'early_finish_unavailable');
     $lobby = $game->action($lena, $finish)['state'];
     gameTestCheck($lobby['phase'] === 'lobby' && $lobby['round'] === null && $lobby['lobbyEndsAt'] === null
         && $lobby['code'] === $code && $lobby['rules'] === $preload['rules'] && $lobby['previousReveal'] === null
@@ -65,7 +69,7 @@ function gameTestBlockedAfterReveal(Game $game, int &$now, array &$rooms, string
 {
     $rules = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
     foreach ([0, 1] as $points) {
-        ['code' => $code, 'round' => $first] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+        ['code' => $code, 'round' => $first] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
         $now = $first['startAt'];
         if ($points === 1) {
             $year = array_column($first['options']->year, 'id', 'label')['2014'];
@@ -80,7 +84,8 @@ function gameTestBlockedAfterReveal(Game $game, int &$now, array &$rooms, string
         $host = $game->status($lena, $code)['state'];
         gameTestCheck(($host['round']['earlyFinishTarget'] ?? null) === 'finale' && $host['round']['earlyFinishAt'] === $now,
             'A completed round must offer the host a finale even without a hit.');
-        $finale = $game->action($lena, ['action' => 'finishEarly', 'room' => $code, 'roundId' => $roundId, 'earlyFinishAt' => $now])['state'];
+        $finale = $game->action($lena, ['action' => 'finishEarly', 'room' => $code, 'roundId' => $roundId,
+            'earlyFinishAt' => $now, 'earlyFinishTarget' => 'finale'])['state'];
         foreach ([$finale, $game->status($ben, $code)['state']] as $state) {
             gameTestCheck($state['phase'] === 'finale' && $state['totalRounds'] === 1 && $state['round'] === null
                 && $state['previousReveal'] === ['roundId' => $first['id'], 'roundNumber' => 1] + $reveal['reveal']
@@ -94,7 +99,7 @@ function gameTestBlockedAfterReveal(Game $game, int &$now, array &$rooms, string
 function gameTestEarlyFinishHandover(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $input = ['title' => 'off', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($lena, $code, audioEnabled: false, audioSequence: 2);
     $game->status($ben, $code, audioEnabled: false, audioSequence: 2);
@@ -103,7 +108,8 @@ function gameTestEarlyFinishHandover(Game $game, int &$now, array &$rooms, strin
     gameTestCheck($acting['hostId'] === $acting['me'] && $acting['round']['earlyFinishAt'] === $now
         && $acting['round']['earlyFinishTarget'] === 'lobby',
         'The acting host can end an unscored first input round when nobody has audio.');
-    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'], 'earlyFinishAt' => $now];
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'],
+        'earlyFinishAt' => $now, 'earlyFinishTarget' => 'lobby'];
     $returned = $game->status($lena, $code)['state'];
     gameTestCheck($returned['hostId'] === $returned['me'] && $returned['round']['earlyFinishAt'] === $now,
         'The founder immediately regains the choice without restarting the wait.');
@@ -112,7 +118,8 @@ function gameTestEarlyFinishHandover(Game $game, int &$now, array &$rooms, strin
     $alone = $game->status($lena, $code, audioEnabled: true, audioSequence: 3)['state'];
     gameTestCheck($alone['round']['earlyFinishTarget'] === 'finale', 'A sole playable host can now choose the finale.');
     // A confirmation sent while Lena was still silent must not open a different destination.
-    gameTestReject(fn() => $game->action($lena, $finish + ['earlyFinishTarget' => 'lobby']), 409, 'early_finish_unavailable');
+    gameTestReject(fn() => $game->action($lena, $finish), 409, 'early_finish_unavailable');
+    $finish['earlyFinishTarget'] = 'finale';
     $game->status($lena, $code, audioEnabled: false, audioSequence: 4);
     $guest = $game->status($ben, $code, audioEnabled: true, audioSequence: 3)['state'];
     gameTestCheck($guest['round']['earlyFinishAt'] === $now && $guest['round']['earlyFinishTarget'] === 'finale'
@@ -129,10 +136,11 @@ function gameTestEarlyFinishHandover(Game $game, int &$now, array &$rooms, strin
 function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $input = ['title' => 'off', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'] + 1_000;
     $game->status($lena, $code, audioEnabled: false, audioSequence: 2);
-    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'], 'earlyFinishAt' => $now + 60_000];
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'],
+        'earlyFinishAt' => $now + 60_000, 'earlyFinishTarget' => 'finale'];
     gameTestStayOnline($game, $now, $code, $now + 59_999, $lena, $ben);
     $host = $game->status($lena, $code)['state'];
     $guest = $game->status($ben, $code)['state'];
@@ -158,11 +166,12 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
         'Both players must see the same finale, unchanged by a double click or late hit.');
     gameTestRematch($game, $now, $finale, $lena, $ben);
 
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($ben, $code);
     $offlineAt = $now + 10_000;
-    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'], 'earlyFinishAt' => $offlineAt + 60_000];
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'],
+        'earlyFinishAt' => $offlineAt + 60_000, 'earlyFinishTarget' => 'finale'];
     // Lena polls at 9 and 18 seconds. Ben's ten-second timeout falls between those contacts.
     gameTestStayOnline($game, $now, $code, $offlineAt + 59_999, $lena);
     $alone = $game->status($lena, $code)['state'];
@@ -181,11 +190,12 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     $finish['earlyFinishAt'] = $now;
     gameTestCheck($game->action($lena, $finish)['state']['phase'] === 'finale', 'Only a fresh decision may end this game.');
 
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($lena, $code, audioEnabled: false, audioSequence: 2);
     gameTestStayOnline($game, $now, $code, $now + 60_000, $lena, $ben);
-    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'], 'earlyFinishAt' => $now];
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'],
+        'earlyFinishAt' => $now, 'earlyFinishTarget' => 'finale'];
     $hit = $game->action($ben, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
         'answers' => ['artist' => 'Neonhafen']]);
     $won = $hit['state'];
@@ -206,10 +216,11 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     }
 
     $timed = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $timed, 60);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $timed, 60);
     $now = $round['startAt'] - 1_000;
     $game->status($ben, $code, audioEnabled: false, audioSequence: 2);
-    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'], 'earlyFinishAt' => $now + 60_000];
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'],
+        'earlyFinishAt' => $now + 60_000, 'earlyFinishTarget' => 'finale'];
     gameTestReject(fn() => $game->action($lena, $finish), 409, 'early_finish_unavailable');
     $now = $round['startAt'];
     $game->action($lena, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
@@ -231,7 +242,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     gameTestCheck($finale['phase'] === 'finale' && $finale['previousReveal']['points'] === 1
         && array_column($finale['players'], 'score') === [1, 0], 'The saved answer must score exactly once.');
 
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($ben, $code, audioEnabled: false, audioSequence: 2);
     $deadline = $now + 60_000;
@@ -251,7 +262,8 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
         && $alone['round']['earlyFinishAt'] === $deadline && $alone['players'][0]['clipStatus'] === 'waiting',
         'The clock continues across scoring and preload even when Ben takes over as the sole playable seat.');
     $now = $deadline;
-    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $next['round']['id'], 'earlyFinishAt' => $deadline];
+    $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $next['round']['id'],
+        'earlyFinishAt' => $deadline, 'earlyFinishTarget' => 'finale'];
     gameTestReject(fn() => $game->action($lena, $finish), 409, 'early_finish_unavailable');
     $replies = gameTestSimultaneous($db, [$ben, $ben], $finish, $now);
     gameTestCheck(count(array_column($replies, 'state')) === 1 && array_column($replies, 'error') === ['stale_round'],
@@ -260,7 +272,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     gameTestCheck($finale['phase'] === 'finale' && $finale['totalRounds'] === 1 && $finale['previousReveal'] === $next['previousReveal']
         && array_column($finale['players'], 'score') === [1, 0], 'Discarding the preload must preserve the first round.');
 
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($ben, $code, 'extra', 1, false, 1);
     gameTestCheck(!isset($game->status($lena, $code)['state']['round']['earlyFinishAt']),

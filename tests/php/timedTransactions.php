@@ -4,7 +4,7 @@ declare(strict_types=1);
 function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
     $tip = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id']];
     $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
     $hit = $tip + ['changeId' => 'first-hit', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']];
@@ -60,7 +60,7 @@ function gameTestTimedTies(PDO $db, Game $game, int &$now, array &$rooms, string
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
     foreach ([[$lena, $ben], [$ben, $lena], null] as $order) {
-        $start = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+        $start = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
         ['code' => $code, 'round' => $round] = $start;
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $hit = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
@@ -129,7 +129,7 @@ function gameTestStaleTip(Game $game, string $who, array $tip, array $before): v
 function gameTestTimedAdvance(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $year = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $year, 10);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $year, 10);
     $now = $round['startAt'];
     $tip = ['roundId' => $round['id'], 'changeId' => 'year',
         'answers' => ['year' => array_column($round['options']->year, 'id', 'label')['2014']]];
