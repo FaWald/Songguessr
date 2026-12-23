@@ -164,6 +164,17 @@ async function advanceClock(context: BrowserContext, ms: number) {
   ]);
 }
 
+/** Advance both sides of a long wait. Only connected windows send heartbeats between steps. */
+export async function advanceRoomTime(room: string, ms: number, connected: GameApi[], offline: GameApi[] = []) {
+  const contexts = [...new Set([...connected, ...offline].map(api => api.context))];
+  while (ms > 0) {
+    const step = Math.min(ms, 7_500);
+    await Promise.all(contexts.map(context => advanceClock(context, step)));
+    await Promise.all(connected.map(api => api.status(room)));
+    ms -= step;
+  }
+}
+
 /** After consent, advance each browser once per step and keep every window connected. */
 export async function firstPreload(room: string, windows: GameApi[]) {
   const contexts = [...new Set(windows.map(api => api.context))];
