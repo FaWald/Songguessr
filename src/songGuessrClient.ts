@@ -69,6 +69,7 @@ type PendingGuess = {
   earlyEntry: boolean;
   sequence: number;
   failure?: SaveFailure;
+  sawOtherSave?: boolean;
 };
 type Scope = {
   code: string;
@@ -208,6 +209,11 @@ export class SongGuessrClient {
     return this.memberCommand('lobby', () => ({ action: 'removePlayer', playerId, confirmedOfflineAt }));
   }
 
+  startCountdown(): Promise<void> {
+    return this.memberCommand('preload', room => room.round
+      ? { action: 'startCountdown', roundId: room.round.id, ...this.windowAudio() } : null);
+  }
+
   replaceClip(): Promise<void> {
     return this.memberCommand('preload', room => room.round ? { action: 'replace', roundId: room.round.id } : null);
   }
@@ -215,6 +221,13 @@ export class SongGuessrClient {
   advance(): Promise<void> {
     if (this.view.advanceSeconds !== 0) return Promise.resolve();
     return this.memberCommand('reveal', room => room.round ? { action: 'advance', roundId: room.round.id } : null);
+  }
+
+  finishEarly(): Promise<void> {
+    const { room } = this.view;
+    if (room?.round?.earlyFinishAt == null || room.serverTime < room.round.earlyFinishAt) return Promise.resolve();
+    const { id: roundId, earlyFinishAt } = room.round;
+    return this.memberCommand(room.phase, () => ({ action: 'finishEarly', roundId, earlyFinishAt, ...this.windowAudio() }));
   }
 
   rematch(): Promise<void> {
@@ -266,10 +279,10 @@ export class SongGuessrClient {
     const ticket: PendingGuess = { roundId: round.id, answers, earlyEntry, sequence: ++this.sequence };
     this.pendingGuess = ticket;
     this.updatePlayback({ error: null, guessFeedback: null });
-    // A retry gets a new request sequence but still represents the same edit in this window.
-    const changeId = round.answerEndsAt === null ? undefined : String(ticket.sequence);
+    // The first edit may overtake a poll sent before audio was enabled. Keep its ID across retries.
+    const edit = round.answerEndsAt === null ? {} : { changeId: String(ticket.sequence), ...this.windowAudio() };
     const submit = () => this.api.action(
-      { action: 'guess', room: scope.code, roundId: round.id, answers, changeId }, scope.abort.signal);
+      { action: 'guess', room: scope.code, roundId: round.id, answers, ...edit }, scope.abort.signal);
     try {
       let reply = await submit();
       const { state, guess } = reply.value;
@@ -295,7 +308,10 @@ export class SongGuessrClient {
       }
     } catch (error) {
       if (this.scope === scope && this.pendingGuess === ticket && playbackRound(this.view.room)) {
-        if (round.answerEndsAt !== null) ticket.failure = isRequestConnectionIssue(error) ? 'interrupted' : 'rejected';
+        if (round.answerEndsAt !== null) {
+          ticket.failure = isRequestConnectionIssue(error) ? 'interrupted' : 'rejected';
+          if (ticket.failure === 'interrupted' && ticket.sawOtherSave) this.pendingGuess = null;
+        }
         this.requestFailed(scope, ticket.sequence, error, round.answerEndsAt === null);
       }
     } finally {
@@ -431,7 +447,9 @@ export class SongGuessrClient {
       const reply = await this.api.status(scope.code, this.windowAudio(), scope.abort.signal);
       if (this.scope !== scope) return;
       this.accept(scope, reply, sequence);
-      if (this.view.room?.phase === 'preload' && this.clip?.report === 'retry') void this.reportClip(this.clip);
+      if (this.clip?.report === 'retry' && (this.view.room?.phase === 'preload' || this.view.room?.round?.answerEndsAt != null)) {
+        void this.reportClip(this.clip);
+      }
     } catch (error) {
       failed = true;
       this.requestFailed(scope, sequence, error, false, true);
@@ -450,7 +468,12 @@ export class SongGuessrClient {
       ? next.revision - previous.revision || next.serverTime - previous.serverTime
       : 1;
     scope.lastSuccess = Math.max(sequence, scope.lastSuccess);
-    if (order >= 0) scope.clock.observe(next.serverTime, reply.sentAt, reply.receivedAt);
+    if (order >= 0) {
+      scope.clock.observe(next.serverTime, reply.sentAt, reply.receivedAt);
+      if (scope.resumeAfterSequence !== undefined && sequence > scope.resumeAfterSequence && this.audio.enabled) {
+        scope.resumeAfterSequence = undefined;
+      }
+    }
     const room = order > 0 ? next : previous;
     const health = this.health(scope, sequence, room?.phase === 'countdown' && scope.clock.now(this.now()) === null);
     if (order <= 0) {
@@ -458,9 +481,6 @@ export class SongGuessrClient {
       return;
     }
 
-    if (scope.resumeAfterSequence !== undefined && sequence > scope.resumeAfterSequence && this.audio.enabled) {
-      scope.resumeAfterSequence = undefined;
-    }
     scope.roomReceivedAt = reply.receivedAt;
     if (!previous && !this.entry && next.phase === 'lobby') this.showAudioHint = true;
     const round = clipRound(next);
@@ -475,10 +495,17 @@ export class SongGuessrClient {
     const pending = this.pendingGuess;
     const prior = previous?.round?.myAnswers;
     const confirmed = next.round?.answerEndsAt != null ? next.round.myAnswers : null;
-    // A later poll can confirm a lost reply, but an unchanged answer may belong to an earlier selection.
-    const confirmsSave = pending && sequence >= pending.sequence && pending.failure !== 'rejected'
-      && confirmed && sameAnswers(pending.answers, confirmed) && (!prior || !sameAnswers(prior, confirmed));
-    if (changedRound || confirmsSave) this.pendingGuess = null;
+    // An unchanged answer may belong to an earlier selection. A new save from another
+    // window supersedes an interrupted draft, but cannot cancel an edit still in flight.
+    if (changedRound) this.pendingGuess = null;
+    else if (pending && sequence >= pending.sequence && pending.failure !== 'rejected'
+      && confirmed && (!prior || !sameAnswers(prior, confirmed))) {
+      if (sameAnswers(pending.answers, confirmed)) this.pendingGuess = null;
+      else if (next.round?.savedInAnotherWindow) {
+        pending.sawOtherSave = true;
+        if (pending.failure === 'interrupted') this.pendingGuess = null;
+      }
+    }
     if (changedRound || changedPhase) this.command = null;
 
     // Disconnect a finished/replaced source before making the room snapshot visible to React.
@@ -524,8 +551,10 @@ export class SongGuessrClient {
   }
 
   private async reportAudio(scope: Scope): Promise<void> {
-    if (this.view.room?.phase !== 'lobby' && this.view.room?.phase !== 'preload') return;
-    // A pending poll must not delay an interruption. Regular polls repeat the current state on recovery.
+    const { room, audioEnabled } = this.view;
+    if (!room || room.phase === 'finale') return;
+    // Report interruptions even during a pending poll. Restoring playback still needs a fresh status.
+    if (audioEnabled && room.phase !== 'lobby' && room.phase !== 'preload') return;
     const sequence = ++this.sequence;
     try {
       const reply = await this.api.action({ action: 'audio', room: scope.code, ...this.windowAudio() }, scope.abort.signal);
@@ -575,10 +604,15 @@ export class SongGuessrClient {
     const clip = this.clip;
     const audioEnabled = this.audio.enabled;
     const suspended = this.view.audioEnabled && !audioEnabled;
-    const restored = !this.view.audioEnabled && audioEnabled && clip?.scope.resumeAfterSequence !== undefined;
+    // Another window may have changed the saved answer while this one was silent.
+    const timed = round?.answerEndsAt != null;
+    const timedRoundStarted = timed && (room?.phase === 'playing' || (serverNow !== null && serverNow >= round.startAt));
+    const restored = !this.view.audioEnabled && audioEnabled && !this.playbackIssue
+      && (timedRoundStarted || clip?.scope.resumeAfterSequence !== undefined);
     if (clip && (suspended || restored)) {
       // Requests sent before or during the interruption cannot authorize a restart.
       clip.scope.resumeAfterSequence = this.sequence;
+      if (restored && timedRoundStarted) this.queuePoll(clip.scope, 0);
     }
 
     if (!round || answerSecondsLeft === 0 || !audioEnabled) {
@@ -586,7 +620,8 @@ export class SongGuessrClient {
     } else if (this.scope?.resumeAfterSequence !== undefined) {
       // A scheduled timed loop can finish offline. Starting a new source still needs fresh state.
       if (round.answerEndsAt === null) this.audio.stop();
-    } else if (serverNow !== null && clip?.roundId === round.id && clip.result && !this.playbackIssue) {
+    } else if (serverNow !== null && clip?.roundId === round.id && clip.result && !this.playbackIssue
+      && (!timedRoundStarted || clip.report === 'done')) {
       try {
         this.audio.play(round.id, clip.result, round.startAt, serverNow);
       } catch {
@@ -610,8 +645,7 @@ export class SongGuessrClient {
     }
 
     const consented = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.consented);
-    const reportIssue = room?.phase === 'preload' && (clip?.report === 'retry' || clip?.report === 'failed');
-    const timed = round?.answerEndsAt != null;
+    const reportIssue = (room?.phase === 'preload' || timedRoundStarted) && (clip?.report === 'retry' || clip?.report === 'failed');
     const pending = timed ? this.pendingGuess : null;
     let answerStatus: SongGuessrView['answerStatus'] = timed && room?.round?.myAnswers ? 'saved' : null;
     if (pending) {

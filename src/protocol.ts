@@ -42,11 +42,14 @@ export interface PreviousReveal extends Reveal {
 export interface Round {
   id: string;
   number: number;
+  preloadDecisionAt?: number;
   startAt: number | null;
   canReplaceClip?: boolean;
   answerEndsAt: number | null;
   advanceAt: number | null;
+  earlyFinishAt: number | null; // Earliest voluntary finish for this seat in the current round.
   myAnswers: Answers | null;
+  savedInAnotherWindow?: boolean;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;
   reveal: Reveal | null;

@@ -13,11 +13,13 @@ export interface SongGuessr extends SongGuessrView {
   retryCatalog(): Promise<void>;
   removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void>;
   retryClip(): Promise<void>;
+  startCountdown(): Promise<void>;
   replaceClip(): Promise<void>;
   changeAnswer(roundId: string, category: Category, value: string): Promise<void>;
   entryEdited(): void;
   guess(answers: Answers): Promise<void>;
   advance(): Promise<void>;
+  finishEarly(): Promise<void>;
   rematch(): Promise<void>;
 }
 
@@ -67,11 +69,13 @@ export function useSongGuessr(): SongGuessr {
     retryCatalog: async () => { await client.current?.retryCatalog(); },
     removePlayer: async (playerId, confirmedOfflineAt) => { await client.current?.removePlayer(playerId, confirmedOfflineAt); },
     retryClip: async () => { await client.current?.retryClip(); },
+    startCountdown: async () => { await client.current?.startCountdown(); },
     replaceClip: async () => { await client.current?.replaceClip(); },
     changeAnswer: async (roundId, category, value) => { await client.current?.changeAnswer(roundId, category, value); },
     entryEdited: () => client.current?.entryEdited(),
     guess: async answers => { await client.current?.guess(answers); },
     advance: async () => { await client.current?.advance(); },
+    finishEarly: async () => { await client.current?.finishEarly(); },
     rematch: async () => { await client.current?.rematch(); },
   }), []);
 

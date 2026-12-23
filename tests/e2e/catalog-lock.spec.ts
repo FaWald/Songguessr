@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
-import { clickAction, enterRoom, expect, lobbyExpiry, lobbyTimer, readyAndPreload, readyBoth, test as base } from './game-fixture';
+import { advanceRoomTime, clickAction, enterRoom, expect, lobbyTimer, readyAndPreload, readyBoth, test as base } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 
 interface CatalogFixture {
@@ -64,12 +64,11 @@ test('a catalog shortage waits for the host, then for fresh consent from both pl
   await setSize(12);
   await enterRoom(lena, ben);
   const room = await readyBoth(lena, ben);
-  const states = await lobbyExpiry(room, [lena.api, ben.api]);
-  for (const state of states) {
+  await advanceRoomTime(room, 15_000, [lena.api, ben.api]);
+  for (const { page, api, clipRequests } of [lena, ben]) {
+    const state = await api.status(room);
     expect(state).toMatchObject({ phase: 'lobby', lobbyEndsAt: null, round: null, catalogBlocked: true });
     expect(JSON.stringify(state)).not.toMatch(/private-|\.wav|Aufnahme|Testband|INAM|IART|Metadaten|Optionen/);
-  }
-  for (const { page, clipRequests } of [lena, ben]) {
     await expect(page.getByText(/9 Songs.*10.*Host.*Regeln ändern.*erneut prüfen/)).toBeVisible();
     await expect(lobbyTimer(page)).toHaveCount(0);
     expect(clipRequests).toHaveLength(0);
@@ -82,6 +81,7 @@ test('a catalog shortage waits for the host, then for fresh consent from both pl
   for (const { page } of [lena, ben]) await expect(page.getByText(/8 Songs/)).toBeVisible();
 
   await setSize(13);
+  await advanceRoomTime(room, 16_000, [lena.api, ben.api]);
   for (const { api } of [lena, ben]) expect((await api.status(room)).notice).toContain('8 Songs');
   const { state } = await clickAction(lena.page, retry, 'retryCatalog');
   expect(state.players.map(player => player.consented)).toEqual([false, false]);
@@ -100,7 +100,7 @@ test('only rules admitting a tenth song reopen readiness after a shortage', asyn
   await setSize(12);
   await enterRoom(lena, ben);
   const room = await readyBoth(lena, ben);
-  await lobbyExpiry(room, [lena.api, ben.api]);
+  await advanceRoomTime(room, 15_000, [lena.api, ben.api]);
   const retry = lena.page.getByRole('button', { name: 'Katalog erneut prüfen' });
   await expect(retry).toBeVisible();
   await lena.page.getByRole('radio', { name: '30 Sekunden' }).click();

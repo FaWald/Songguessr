@@ -2,7 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
 import {
-  clickAction, currentRound, enterRoom, expect, firstPreload, GameApi, lobbyTimer, readyAndPreload, readyBoth,
+  advanceRoomTime, clickAction, currentRound, enterRoom, expect, firstPreload, GameApi, lobbyTimer, readyAndPreload, readyBoth,
   roomURL, scores, songForClip, songForRound, test, waitForFirstPreload,
 } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
@@ -436,6 +436,116 @@ test('Lena can win after Ben drops out one second before the start, then needs h
   await expectVisibleScores(ben.page, 1, 0);
 });
 
+test('the only guest with working audio can wait or finish an open input round while the host stays online', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code, me } = await enterRoom(lena, ben);
+  await preloadInputRound(lena, ben);
+  await expect(artist(lena.page)).toBeEditable();
+  await expect(artist(ben.page)).toBeEditable();
+  await suspendAudio(lena.page);
+  await expect(button(lena.page, 'Ton aktivieren')).toBeVisible();
+  const finish = button(ben.page, 'Partie vorzeitig beenden');
+  const status = await ben.page.waitForResponse(async response => response.url().endsWith('/api/status.php')
+    && (await response.json()).state.round?.earlyFinishAt != null, { timeout: 5_000 });
+  const { state: waiting } = await status.json() as RoomResponse;
+  const deadline = currentRound(waiting).earlyFinishAt!;
+  expect(deadline - waiting.serverTime).toBeGreaterThan(55_000);
+  await expect(finish).toBeHidden();
+  await artist(ben.page).fill('Noch offen');
+
+  await advanceRoomTime(code, 52_500, [lena.api, ben.api]);
+  await expect(finish).toBeHidden();
+  await expect(finish).toBeEnabled({ timeout: 12_000 });
+  const alone = await ben.api.status(code);
+  expect(alone.serverTime).toBeGreaterThanOrEqual(deadline);
+  expect(alone.hostId).not.toBe(me);
+  expect(alone.players).toMatchObject([
+    { nickname: 'Lena', online: true, audioEnabled: false }, { nickname: 'Ben', online: true, audioEnabled: true },
+  ]);
+  await expect(button(lena.page, 'Partie vorzeitig beenden')).toBeHidden();
+  await finish.click();
+  const wait = button(ben.page, 'Weiter warten');
+  await expect(wait).toBeFocused();
+  await wait.click();
+  await expect(artist(ben.page)).toHaveValue('Noch offen');
+  await expect(button(ben.page, 'Tipp abgeben')).toBeEnabled();
+  expect((await audioTrace(ben.page))[0].stops).toEqual([]);
+  await finish.click();
+  const { state } = await clickAction(ben.page, 'Zum Finale', 'finishEarly');
+  expect(state).toMatchObject({ phase: 'finale', round: null, previousReveal: null, totalRounds: 0 });
+  await stopped(ben.page, 0);
+  for (const { page, api } of [lena, ben]) {
+    await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
+    await expect(page.getByText('0 Pkt.', { exact: true })).toHaveCount(2);
+    await expect(tip(page)).toBeHidden();
+    expect(scores(await api.status(code))).toEqual({ Lena: 0, Ben: 0 });
+  }
+});
+
+test('a rejoin resets the wait and a hit just before a voluntary finish still scores', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code: room } = await enterRoom(lena, ben);
+  await preloadInputRound(lena, ben);
+  await expect(artist(ben.page)).toBeEditable();
+  const finish = button(lena.page, 'Partie vorzeitig beenden');
+  const hostStatusAt = async (time: number) => {
+    const response = await lena.page.waitForResponse(async response => response.url().endsWith('/api/status.php')
+      && (await response.json()).state.serverTime >= time, { timeout: 12_000 });
+    return (await response.json() as RoomResponse).state;
+  };
+
+  // Even with an earlier status request in flight, loss of audio must reach the room immediately.
+  let hold!: (route: Route) => void;
+  const pending = new Promise<Route>(resolve => { hold = resolve; });
+  await ben.page.route('**/api/status.php', hold, { times: 1 });
+  const poll = await pending;
+  try {
+    await suspendAudio(ben.page);
+    await expect.poll(async () => currentRound(await lena.api.status(room)).earlyFinishAt, { timeout: 2_000 }).not.toBeNull();
+  } finally {
+    await poll.continue();
+  }
+  const first = currentRound(await lena.api.status(room));
+  await ben.page.context().setOffline(true);
+  try {
+    await advanceRoomTime(room, 52_500, [lena.api], [ben.api]);
+    await expect(lena.page.getByRole('listitem').filter({ hasText: 'Ben' })).toContainText('Offline');
+    await hostStatusAt(first.earlyFinishAt! - 5_000);
+  } finally {
+    await ben.page.context().setOffline(false);
+  }
+  await button(ben.page, 'Ton aktivieren').click();
+  await expect(artist(ben.page)).toBeEditable();
+  const back = await lena.api.status(room);
+  expect(back.serverTime).toBeLessThan(first.earlyFinishAt!);
+  expect(currentRound(back)).toMatchObject({ id: first.id, earlyFinishAt: null });
+
+  await suspendAudio(ben.page);
+  const next = await hostStatusAt(first.earlyFinishAt!);
+  expect(currentRound(next).earlyFinishAt).toBeGreaterThan(first.earlyFinishAt! + 50_000);
+  await expect(finish).toBeHidden();
+  await advanceRoomTime(room, 50_000, [lena.api, ben.api]);
+  await expect(finish).toBeEnabled({ timeout: 12_000 });
+  await finish.click();
+  // A correct tip reaches the locked room just ahead of the already confirmed finish.
+  await lena.page.route('**/api/action.php', async route => {
+    await lena.api.action({ action: 'guess', room, roundId: first.id, answers: { artist: 'Neonhafen' } });
+    await route.continue();
+  }, { times: 1 });
+  const [late] = await Promise.all([lena.page.waitForResponse('**/api/action.php'), button(lena.page, 'Zum Finale').click()]);
+  expect(late.status()).toBe(409);
+  await Promise.all([lena, ben].map(({ page }) => expectReveal(page, 'Nachtbus', 'Neonhafen', 2014, 1)));
+  await expect(finish).toBeHidden();
+  await expect(finish).toBeEnabled({ timeout: 8_000 });
+  await finish.click();
+  const { state } = await clickAction(lena.page, 'Zum Finale', 'finishEarly');
+  expect(state.previousReveal).toMatchObject({ roundId: first.id, points: 1, winnerNickname: 'Lena' });
+  for (const { page } of [lena, ben]) {
+    await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
+    await expect(page.getByRole('listitem').filter({ hasText: 'Lena' })).toContainText('1 Pkt.');
+  }
+});
+
 test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);
@@ -517,9 +627,105 @@ test('a slow browser schedules the common start and keeps its loop when response
   }
 });
 
-test('Both browsers keep the same A/B/C/D options through a loop and re-entry', async ({ site }) => {
+async function holdNext(page: Page, endpoint: 'action' | 'status', trigger?: () => Promise<unknown>) {
+  let hold!: (route: Route) => void;
+  const pending = new Promise<Route>(resolve => { hold = resolve; });
+  await page.route(`**/api/${endpoint}.php`, hold, { times: 1 });
+  await trigger?.();
+  return pending;
+}
+
+test('reloading during a countdown still allows the first edit while a silent poll is pending', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);
+  await readyAndPreload(lena, ben);
+  await duringCountdown(lena, ben, code);
+  const [loaded] = await Promise.all([ben.page.waitForResponse('**/api/action.php'), ben.page.reload()]);
+  expect((await loaded.json() as RoomResponse).state.phase).toBe('countdown');
+  const poll = await holdNext(ben.page, 'status');
+  try {
+    await button(ben.page, 'Ton aktivieren').click();
+    await pickNachtbus(ben.page);
+    await expect(tip(ben.page).getByRole('status')).toHaveText('Gesichert', { timeout: 1_000 });
+  } finally {
+    await poll.continue();
+  }
+  await expect(titles(ben.page).getByRole('radio', { name: /Nachtbus$/ })).toBeChecked();
+});
+
+test('Ben can still edit while his second tab waits for audio and a fresh timed answer', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code, me } = await enterRoom(lena, ben);
+  const state = await readyAndPreload(lena, ben);
+  const startAt = await duringCountdown(lena, ben, code);
+  await firstSound([lena, ben].map(({ page }) => ({ page, clipIndex: 0 })), startAt);
+  const title = currentRound(state).options.title!.find(option => option.label === 'Nachtbus')!.id;
+  await pickNachtbus(ben.page);
+  await changeArtist(ben.page, title, 'Erste Band');
+
+  const second = await ben.page.context().newPage();
+  const [loaded] = await Promise.all([
+    second.waitForResponse('**/api/action.php'), second.goto(roomURL(site.baseURL, code)),
+  ]);
+  expect((await loaded.json() as RoomResponse).state.me).toBe(me);
+  await expect(artist(second)).toHaveValue('Erste Band');
+  await expect(artist(second)).toBeDisabled();
+  await expect(titles(second).getByRole('radio', { checked: true })).toBeDisabled();
+
+  // This tab's poll predates both the edit in the first tab and its own audio gesture.
+  const poll = await holdNext(second, 'status');
+  const stale = await poll.fetch();
+  await expect(ben.page.getByText('2 Spielfenster')).toBeVisible();
+  await changeArtist(ben.page, title, 'Zweite Band');
+  await button(second, 'Ton aktivieren').click();
+  await expect(button(second, 'Ton aktivieren')).toBeHidden();
+  const fresh = await holdNext(second, 'status', () => poll.fulfill({ response: stale }));
+  try {
+    await expect(artist(second)).toBeDisabled({ timeout: 1_000 });
+    expect(await audioTrace(second)).toEqual([]);
+  } finally {
+    await fresh.continue();
+  }
+  await expect(artist(second)).toBeEditable();
+  await expect(artist(second)).toHaveValue('Zweite Band');
+  await expect(titles(second).getByRole('radio', { checked: true })).toHaveValue(title);
+  expect(await audioTrace(ben.page)).toMatchObject([{ stops: [] }]);
+
+  // A new save can reach the other window before it learns that its own edit failed.
+  const interrupted = await holdNext(second, 'action', () => artist(second).fill('Verlorene Änderung'));
+  try {
+    await expect(tip(second).getByRole('status')).toContainText('ausstehend');
+    await changeArtist(ben.page, title, 'Dritte Band');
+    await expect(tip(second)).toContainText('Zuletzt bestätigt: Nachtbus · Dritte Band');
+  } finally {
+    await interrupted.abort('internetdisconnected');
+  }
+  await expect(artist(second)).toHaveValue('Dritte Band', { timeout: 2_000 });
+  await expect(tip(second).getByRole('status')).toHaveText('Gesichert');
+  await changeArtist(second, title, 'Neonhafen');
+  await expect(artist(ben.page)).toHaveValue('Neonhafen');
+  await expect(artist(lena.page)).toHaveValue('');
+
+  const result = second.getByRole('region', { name: 'Treffer!' });
+  await expect(result).toContainText('Ben gewinnt die Runde.', { timeout: 16_000 });
+  await expectVisibleScores(ben.page, 0, 2);
+  await second.reload();
+  await expect(result).toContainText('Ben gewinnt die Runde.');
+  await expectVisibleScores(second, 0, 2);
+  expect(await audioTrace(second)).toEqual([]);
+  expect(ben.clipRequests).toHaveLength(2);
+
+  await clickAction(lena.page, 'Nächste Runde', 'advance');
+  await expect(ben.page.getByText('Clip geladen: 2 von 2')).toBeVisible();
+  await expect(ben.page.getByRole('listitem').filter({ hasText: 'Ben' })).toContainText('Ton fehlt');
+  expect((await lena.api.status(code)).phase).toBe('preload');
+  await button(second, 'Ton aktivieren').click();
+  await duringCountdown(lena, ben, code);
+});
+
+test('Both browsers keep the same A/B/C/D options through a loop and re-entry at 8.5 seconds', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code, me } = await enterRoom(lena, ben);
   const fields = [['title', 'Songtitel'], ['artist', 'Interpret / Band'], ['year', 'Erscheinungsjahr']] as const;
   for (const [, name] of fields) {
     const choice = lena.page.getByRole('group', { name, exact: true }).getByRole('radio', { name: 'A/B/C/D' });
@@ -528,7 +734,7 @@ test('Both browsers keep the same A/B/C/D options through a loop and re-entry', 
   }
   const state = await readyAndPreload(lena, ben, ['A/B/C/D', 'A/B/C/D', 'A/B/C/D']);
   const { options } = currentRound(state);
-  await duringCountdown(lena, ben, code);
+  const startAt = await duringCountdown(lena, ben, code);
 
   async function expectChoices(page: Page) {
     for (const [category, name] of fields) {
@@ -548,9 +754,43 @@ test('Both browsers keep the same A/B/C/D options through a loop and re-entry', 
     await afterNaturalLoop(page, 0);
     await expectChoices(page);
   }));
-  await ben.page.reload();
-  await button(ben.page, 'Ton aktivieren').click();
+  const choice = titles(ben.page).getByRole('radio').first();
+  await choice.click();
+  await expect(tip(ben.page).getByRole('status')).toHaveText('Gesichert');
+  await ben.page.waitForFunction(target => performance.timeOrigin + performance.now() >= target, startAt + 8_500);
+
+  // A fresh poll can overtake this window’s clip confirmation after reload.
+  const clip = await holdNext(ben.page, 'action', () => ben.page.reload());
+  try {
+    await expect(choice).toBeChecked();
+    await expect(choice).toBeDisabled();
+    const [status] = await Promise.all([
+      ben.page.waitForResponse(response => response.url().endsWith('/api/status.php')
+        && response.request().postDataJSON().audioEnabled),
+      button(ben.page, 'Ton aktivieren').click(),
+    ]);
+    const { state: back } = await status.json() as RoomResponse;
+    expect(back).toMatchObject({
+      me, round: { id: currentRound(state).id, startAt, answerEndsAt: startAt + 15_000, myAnswers: { title: options.title![0].id } },
+    });
+    await expect(choice).toBeDisabled({ timeout: 1_000 });
+    expect(await audioTrace(ben.page)).toEqual([]);
+  } finally {
+    await clip.continue();
+  }
   await expectChoices(ben.page);
+  await expect(choice).toBeChecked();
+  await expect(tip(ben.page).getByRole('status')).toHaveText('Gesichert');
+  await expect(tip(ben.page).getByRole('timer')).toHaveText(/Noch [1-7] s/);
+  await expectVisibleScores(ben.page, 0, 0);
+  await expect(tip(ben.page)).toBeHidden({ timeout: 9_000 });
+  const [resumed] = await stopped(ben.page, 0);
+  expect(resumed.start.loop).toBe(true);
+  expect(resumed.start.offset).toBeLessThan(resumed.duration);
+  const elapsed = (resumed.start.epochMs - startAt) / 1_000;
+  const difference = Math.abs(resumed.start.offset - elapsed % resumed.duration);
+  expect(Math.min(difference, resumed.duration - difference)).toBeLessThan(0.35);
+  expect(Math.abs(elapsed + resumed.stops[0].contextTime - resumed.start.when - 15)).toBeLessThan(0.35);
 });
 
 test('the founder keeps her seat and immediately takes back control from the acting host', async ({ site }) => {

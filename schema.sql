@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS sg_rooms (
     ended_at BIGINT UNSIGNED NULL,
     winner_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
     award TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    early_finish_at BIGINT UNSIGNED NULL,
     notice VARCHAR(255) NULL,
     active_at BIGINT UNSIGNED NOT NULL,
     PRIMARY KEY (code),

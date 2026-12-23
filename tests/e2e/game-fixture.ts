@@ -164,8 +164,19 @@ async function advanceClock(context: BrowserContext, ms: number) {
   ]);
 }
 
+/** Advance both sides of a long wait. Only connected windows send heartbeats between steps. */
+export async function advanceRoomTime(room: string, ms: number, connected: GameApi[], offline: GameApi[] = []) {
+  const contexts = [...new Set([...connected, ...offline].map(api => api.context))];
+  while (ms > 0) {
+    const step = Math.min(ms, 7_500);
+    await Promise.all(contexts.map(context => advanceClock(context, step)));
+    await Promise.all(connected.map(api => api.status(room)));
+    ms -= step;
+  }
+}
+
 /** After consent, advance each browser once per step and keep every window connected. */
-export async function lobbyExpiry(room: string, windows: GameApi[]) {
+export async function firstPreload(room: string, windows: GameApi[]) {
   const contexts = [...new Set(windows.map(api => api.context))];
   const poll = () => Promise.all(windows.map(api => api.status(room)));
   const [lobby] = await poll();
@@ -178,11 +189,7 @@ export async function lobbyExpiry(room: string, windows: GameApi[]) {
       .toBeGreaterThanOrEqual(7_500);
   }
   await Promise.all(contexts.map(context => advanceClock(context, 7_500)));
-  return poll();
-}
-
-export async function firstPreload(room: string, windows: GameApi[]) {
-  const states = await lobbyExpiry(room, windows);
+  const states = await poll();
   for (const state of states) {
     expect(state.phase).toBe('preload');
     expect(state.lobbyEndsAt).toBeNull();
