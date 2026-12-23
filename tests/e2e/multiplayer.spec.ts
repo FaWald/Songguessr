@@ -2,8 +2,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
 import {
-  advanceRoomTime, clickAction, currentRound, enterRoom, expect, firstPreload, GameApi, lobbyTimer, readyAndPreload, readyBoth,
-  roomURL, scores, songForClip, songForRound, test, waitForFirstPreload,
+  advanceRoomTime, clickAction, currentRound, enterRoom, expect, expectSameTimedResult, firstPreload, GameApi, lobbyTimer,
+  readyAndPreload, readyBoth, roomURL, scores, songForClip, songForRound, test, waitForFirstPreload,
 } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, audioTrace, firstSound, stopped, suspendAudio } from './web-audio';
@@ -1090,7 +1090,9 @@ for (const [benBand, verdict, feedback] of [
       await expectNachtbusTip(ben.page, benBand, feedback);
       await ben.page.waitForResponse(response =>
         new URL(response.url()).pathname.endsWith('/api/status.php') && response.ok(), { timeout: 6_000 });
-      expect((await ben.api.status(room)).me).toBe(late.state.me);
+      const [hostAfter, guestAfter] = await Promise.all([lena.api.status(room), ben.api.status(room)]);
+      expectSameTimedResult(hostAfter, solved);
+      expectSameTimedResult(guestAfter, late.state);
       expect(await audioTrace(ben.page)).toEqual([]);
       for (const player of [lena, ben]) expectLocalClips(player, room, [round.id]);
       return host;
