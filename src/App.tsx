@@ -158,7 +158,7 @@ function Landing({ controller }: { controller: Controller }) {
               : 'Erstelle einen Raum für deine Runde oder tritt mit einem Raumcode bei.'}
           </p>
           <ConnectionMessages controller={controller} />
-          <form onSubmit={submit} className="entry-form">
+          <form onSubmit={submit} className="entry-form" noValidate>
             <div className="entry-fields">
               <div className="field">
                 <label htmlFor="nickname">Spitzname</label>
@@ -273,6 +273,13 @@ function Invite({ code }: { code: string }) {
   );
 }
 
+function showOnArrival(element: HTMLElement | null) {
+  const active = document.activeElement;
+  if (element && (active === document.body || active?.matches(':disabled') || element.parentElement?.contains(active))) {
+    element.scrollIntoView({ block: 'nearest' });
+  }
+}
+
 function Lobby({ room, controller }: { room: RoomState; controller: Controller }) {
   const [ruleWarning, setRuleWarning] = useState(false);
   const host = room.me === room.hostId;
@@ -373,6 +380,7 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
             <p className="help">{room.catalogBlocked ? 'Nach der Korrektur bestätigen alle erneut ihre Bereitschaft.'
               : !me?.consented ? 'Ein kurzer Testton startet.' : me.ready ? 'Du bist bereit.'
               : 'Du hast zugesagt. Aktiviere den Ton in allen Spielfenstern.'}</p>
+            <AudioMessage room={room} controller={controller} />
           </div>
           {room.catalogBlocked && host && (
             <button type="button" className="button button--primary" onClick={() => void controller.retryCatalog()} disabled={controller.busy}>
@@ -380,7 +388,7 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
             </button>
           )}
           {lobbySecondsLeft !== null ? (
-            <div className="action-group action-group--start">
+            <div className="action-group action-group--start" ref={showOnArrival}>
               <strong className="lobby-timer" role="timer" aria-label="Sekunden bis zum Spielstart">
                 {lobbySecondsLeft > 0 ? `Spielstart in ${lobbySecondsLeft} s` : 'Start wird geprüft …'}
               </strong>
@@ -515,16 +523,17 @@ function AudioMessage({ room, controller }: { room: RoomState; controller: Contr
   if (!controller.audioIssue && (controller.audioEnabled || !activeRound)) return null;
   const failedPreload = room.phase === 'preload' && controller.windowClipStatus === 'error';
   return (
-    <div className="message message--warning message--action">
+    <div className="message message--warning message--action" ref={showOnArrival}>
       <Icon name="headphones" />
-      <p role="status">{controller.audioIssue ?? 'Der Ton ist auf diesem Gerät noch nicht aktiv.'}</p>
+      <p role="status" id="audio-issue">{controller.audioIssue ?? 'Der Ton ist auf diesem Gerät noch nicht aktiv.'}</p>
       <div className="audio-actions">
         {(!failedPreload || !controller.audioEnabled) && (
-          <button type="button" className="button button--warning" onClick={() => void controller.enableAudio()} disabled={controller.busy}>
+          <button type="button" className="button button--warning" aria-describedby="audio-issue"
+            onClick={() => void controller.enableAudio()} disabled={controller.busy}>
             Ton aktivieren
           </button>
         )}
-        {activeRound && controller.audioIssue && !failedPreload && (controller.audioEnabled || room.phase === 'playing') && (
+        {activeRound && controller.audioIssue && !failedPreload && (controller.audioEnabled || controller.windowClipStatus === 'error') && (
           <button type="button" className="button button--secondary" onClick={() => void controller.retryClip()} disabled={controller.busy}>
             Clip erneut laden
           </button>
@@ -644,7 +653,7 @@ function Preload({ room, controller }: { room: RoomState; controller: Controller
 
 function Countdown({ seconds }: { seconds: number | null }) {
   return (
-    <section className="panel stage-panel phase-panel countdown" aria-labelledby="countdown-heading">
+    <section className="panel stage-panel phase-panel countdown" aria-labelledby="countdown-heading" ref={showOnArrival}>
       <div>
         <p className="eyebrow">Gemeinsamer Start</p>
         <h1 id="countdown-heading">Kopfhörer auf.</h1>
@@ -664,50 +673,49 @@ function TipDock({ controller, timed }: { controller: Controller; timed: boolean
 
   useEffect(() => {
     const dock = dockRef.current;
+    const form = dock?.closest('form');
     const viewport = window.visualViewport;
-    if (!dock || !viewport) return;
+    if (!dock || !form || !viewport) return;
     let frame = 0;
-    let keepFieldVisible = false;
 
-    function syncViewport() {
-      if (!dock || !viewport) return;
-
+    const syncViewport = () => {
       // Some mobile browsers pan and resize only the visual viewport for the keyboard.
       const visibleBottom = viewport.offsetTop + viewport.height;
       dock.style.setProperty('--visual-bottom', `${Math.max(0, window.innerHeight - visibleBottom)}px`);
       dock.style.setProperty('--visual-left', `${Math.max(0, viewport.offsetLeft)}px`);
       dock.style.setProperty('--visual-right', `${Math.max(0, document.documentElement.clientWidth - viewport.offsetLeft - viewport.width)}px`);
 
-      if (!keepFieldVisible) return;
-      keepFieldVisible = false;
       const field = document.activeElement;
-      if (!(field instanceof HTMLInputElement) || field.type !== 'text' || field.form !== dock.closest('form') || getComputedStyle(dock).position !== 'fixed') return;
-      const fieldBounds = field.getBoundingClientRect();
-      const dockTop = visibleBottom - dock.offsetHeight;
-      const overlap = fieldBounds.bottom + 10 - dockTop;
-      if (overlap > 0 && dockTop - viewport.offsetTop > fieldBounds.height + 20) {
-        window.scrollBy(0, Math.ceil(overlap));
-      }
-    }
+      if (!field || !form.contains(field) || dock.contains(field) || field.matches(':disabled')
+        || viewport.scale !== 1 || getComputedStyle(dock).position !== 'fixed') return;
+      const top = viewport.offsetTop + 10;
+      const bottom = visibleBottom - dock.offsetHeight - 10;
+      // Keep the whole tile or labelled field in view when there is room for it.
+      let bounds = (field.closest('label, .field') ?? field).getBoundingClientRect();
+      if (bounds.height > bottom - top) bounds = field.getBoundingClientRect();
+      if (bounds.bottom > bottom) window.scrollBy(0, Math.ceil(bounds.bottom - bottom));
+      else if (bounds.top < top) window.scrollBy(0, Math.floor(bounds.top - top));
+    };
 
     function scheduleSync() {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(syncViewport);
     }
 
-    function onResize() {
-      keepFieldVisible = true;
-      scheduleSync();
-    }
-
     syncViewport();
-    viewport.addEventListener('resize', onResize);
+    // Feedback can add a line without changing the size of the keyboard.
+    const dockResize = new ResizeObserver(scheduleSync);
+    dockResize.observe(dock);
+    form.addEventListener('focusin', scheduleSync);
+    viewport.addEventListener('resize', scheduleSync);
     viewport.addEventListener('scroll', scheduleSync);
-    window.addEventListener('resize', onResize);
+    window.addEventListener('resize', scheduleSync);
     return () => {
-      viewport.removeEventListener('resize', onResize);
+      dockResize.disconnect();
+      form.removeEventListener('focusin', scheduleSync);
+      viewport.removeEventListener('resize', scheduleSync);
       viewport.removeEventListener('scroll', scheduleSync);
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', scheduleSync);
       cancelAnimationFrame(frame);
     };
   }, []);
@@ -911,7 +919,7 @@ function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomS
   const lastRound = (room.round?.number ?? 0) >= room.totalRounds;
   return (
     <section className="panel stage-panel result-panel" aria-labelledby="reveal-heading">
-      <div className="result-top">
+      <div className="result-top" ref={showOnArrival}>
         <span className="phase-icon"><Icon name={winnerNickname ? 'trophy' : 'note'} size={29} /></span>
         <div>
           <p className="eyebrow">Auflösung</p>
@@ -998,7 +1006,7 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
       <div className="room-messages">
         <ConnectionMessages controller={controller} />
         {room.notice && room.notice !== controller.error && <Message warning={room.catalogBlocked} text={room.notice} />}
-        {controller.answerSecondsLeft !== 0 && <AudioMessage room={room} controller={controller} />}
+        {phase !== 'lobby' && controller.answerSecondsLeft !== 0 && <AudioMessage room={room} controller={controller} />}
         <EarlyFinish key={room.round?.id} room={room} controller={controller} />
       </div>
       <div className="room-grid">
