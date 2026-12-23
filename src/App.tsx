@@ -849,7 +849,8 @@ function PersonalTip({ room }: { room: RoomState }) {
   if (!round?.myFeedback) return null;
   const hit = round.myFeedback === 'correct' || round.myFeedback === 'late';
   return (
-    <div className="personal-tip">
+    <div className="personal-tip" role="group" aria-labelledby="personal-tip-heading">
+      <p className="eyebrow" id="personal-tip-heading">Nur für dich</p>
       <p>Dein Tipp: <strong><Icon name={hit ? 'check' : 'alert'} size={17} /> {TIP_FEEDBACK[round.myFeedback]}</strong></p>
       {CATEGORIES.filter(category => room.rules[category] !== 'off').map(category => {
         const answer = round.myAnswers?.[category];

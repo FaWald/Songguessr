@@ -940,8 +940,21 @@ for (const [edit, winner] of [['Andere Band', 'Lena'], ['Neon Hafen', 'Ben']] as
   });
 }
 
-test('Nachtbus loops through mixed answers and scores only once at the shared deadline',
-  async ({ site }, info) => {
+async function expectNachtbusTip(page: Page, band: string, feedback: string) {
+  const result = page.getByRole('region', { name: 'Treffer!' });
+  const mine = result.getByRole('group', { name: 'Nur für dich' });
+  await expect(mine.getByText(feedback, { exact: true })).toBeVisible();
+  await expect(mine.getByText('Nachtbus', { exact: true })).toBeVisible();
+  await expect(mine.getByText(band, { exact: true })).toBeVisible();
+  await expect(mine.getByText('Erscheinungsjahr')).toHaveCount(0);
+  await expect(tip(page)).toBeHidden();
+}
+
+for (const [benBand, verdict, feedback] of [
+  ['Eine andere Band', 'wrong', 'Falsch'],
+  ['Neon Hafen', 'late', 'Richtig, aber zu spät'],
+] as const) {
+  test(`Nachtbus loops until the shared deadline: Lena wins once and Ben sees “${feedback}”`, async ({ site }, info) => {
     const [lena, ben] = await Promise.all([site.player(), site.player()]);
     expect(lena.api.csrf).not.toBe(ben.api.csrf);
 
@@ -949,6 +962,9 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
       const lobby = await enterRoom(lena, ben);
       expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
       expect(lobby.answerSeconds).toBe(15);
+      for (const { page } of [lena, ben]) {
+        await expect(page.getByText(/Zeitrunde.*15 Sekunden/)).toBeVisible();
+      }
       const [hostClip, guestClip, state] = await Promise.all([
         lena.page.waitForResponse(/\/api\/clip\.php\?/),
         ben.page.waitForResponse(/\/api\/clip\.php\?/),
@@ -975,9 +991,16 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
     const scheduled = await duringCountdown(lena, ben, room);
     await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], scheduled);
     for (const { page } of [lena, ben]) {
-      await expect(titles(page).getByRole('radio')).toHaveCount(4);
+      expect((await audioTrace(page))[0].duration).toBeCloseTo(4.58, 2);
+      const choices = titles(page).getByRole('radio');
+      await expect(choices).toHaveCount(4);
+      for (const [index, { id, label }] of options.entries()) {
+        await expect(choices.nth(index)).toHaveAccessibleName(`${'ABCD'[index]} ${label}`);
+        await expect(choices.nth(index)).toHaveValue(id);
+      }
       await expect(artist(page)).toBeEditable();
       await expect(year(page)).toHaveCount(0);
+      await expect(tip(page).getByRole('group', { name: 'Erscheinungsjahr' })).toHaveCount(0);
       await expect(button(page, 'Tipp abgeben')).toHaveCount(0);
       await expect(tip(page).getByRole('timer', { name: 'Verbleibende Antwortzeit' })).toBeVisible();
     }
@@ -987,6 +1010,8 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
       await changeArtist(ben.page, nachtbus.id, 'Eine andere Band');
       await expect(tip(ben.page).getByRole('status')).toContainText(/gesichert/i);
       await expect(wrongTip(lena.page)).toBeHidden();
+      await expect(tip(lena.page).getByRole('status')).toHaveText('Automatische Abgabe');
+      await expect(artist(lena.page)).toHaveValue('');
 
       await Promise.all([afterNaturalLoop(lena.page, 0), afterNaturalLoop(ben.page, 0)]);
       await expect(titles(ben.page).getByRole('radio', { name: /Nachtbus$/ })).toBeChecked();
@@ -994,27 +1019,56 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
       await Promise.all([expectVisibleScores(lena.page, 0, 0), expectVisibleScores(ben.page, 0, 0)]);
     });
 
-    await test.step('Lena’s complete hit in the second loop leaves the music and scores unchanged', async () => {
+    const atSecond = (page: Page, second: number) => expect.poll(
+      () => tip(page).getByRole('timer').textContent(), { intervals: [100] },
+    ).toBe(`Noch ${15 - second} s`);
+    await test.step('Lena’s complete hit at second 6 leaves the music and scores unchanged', async () => {
+      await atSecond(lena.page, 6);
       await pickNachtbus(lena.page);
       await changeArtist(lena.page, nachtbus.id, ' neonhafen ');
+      await expect(tip(lena.page).getByRole('status')).toHaveText('Gesichert');
+      if (verdict === 'late') {
+        await atSecond(ben.page, 9);
+        await changeArtist(ben.page, nachtbus.id, benBand);
+      }
       await Promise.all([lena, ben].map(async ({ page }) => {
         await afterNaturalLoop(page, 0, 2);
         await expect(artist(page)).toBeEditable();
+        await expect(tip(page).getByRole('status')).toHaveText('Gesichert');
+        await expect(page.getByText(/\b(?:richtig|falsch|Treffer|unvollständig)\b/i)).toHaveCount(0);
         await expectVisibleScores(page, 0, 0);
       }));
     });
 
-    await test.step('Lena wins 2:0 at 15 seconds; a late correction and reload do not replay or rescore', async () => {
-      await expect(lena.page.getByRole('region', { name: 'Treffer!' })).toBeVisible({ timeout: 9_000 });
-      await expect(button(lena.page, 'Nächste Runde')).toBeDisabled();
+    const lateEdit = { action: 'guess', room, roundId: round.id, answers: { title: nachtbus.id, artist: 'Neonhafen' } } as const;
+    const result = await test.step('A late edit and reload preserve the 2:0 result without replaying Nachtbus', async () => {
+      await atSecond(ben.page, 13);
+      const edit = await holdNext(ben.page, 'action', () => artist(ben.page).fill(lateEdit.answers.artist));
+      try {
+        expect(edit.request().postDataJSON()).toMatchObject(lateEdit);
+        await expect(tip(ben.page).getByRole('status')).toContainText('ausstehend');
+        await expect(tip(ben.page)).toContainText(`Zuletzt bestätigt: Nachtbus · ${benBand}`);
+        await Promise.all([lena, ben].map(({ page }) => expect(page.getByRole('region', { name: 'Treffer!' })).toBeVisible()));
+        await expect(button(lena.page, 'Nächste Runde')).toBeDisabled();
+        await expect(button(ben.page, 'Nächste Runde')).toBeHidden();
+      } finally {
+        await edit.continue();
+      }
+      const response = await edit.request().response();
+      expect(response?.ok()).toBe(true);
+      const late = await response!.json() as RoomResponse;
       const solved = await lena.api.status(room);
+      const host = currentRound(solved);
+      const guest = currentRound(late.state);
       expect(solved.serverTime).toBeGreaterThanOrEqual(scheduled + 15_000);
-      const late = await ben.api.action({
-        action: 'guess', room, roundId: round.id, answers: { title: nachtbus.id, artist: 'Neonhafen' },
-      });
+      expect(host.answerEndsAt).toBe(scheduled + 15_000);
+      expect(host.advanceAt).toBeGreaterThanOrEqual(scheduled + 20_000);
       expect(late.guess).toBe('closed');
-      expect(currentRound(late.state).reveal).toEqual(currentRound(solved).reveal);
-      expect(currentRound(late.state).myAnswers).toEqual({ title: nachtbus.id, artist: 'Eine andere Band' });
+      expect(guest.reveal).toEqual(host.reveal);
+      expect(guest.myAnswers).toEqual({ title: nachtbus.id, artist: benBand });
+      expect(guest.myFeedback).toBe(verdict);
+      expect(host.myAnswers).toEqual({ title: nachtbus.id, artist: ' neonhafen ' });
+      expect(host.myFeedback).toBe('correct');
       expect(scores(late.state)).toEqual({ Lena: 2, Ben: 0 });
 
       const [clips] = await Promise.all([
@@ -1025,19 +1079,28 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
         const elapsed = clip.stops[0].contextTime - clip.start.when;
         expect(Math.abs(elapsed - 15), 'Nachtbus stops at the shared deadline').toBeLessThan(0.35);
       }
-      await expect(ben.page.getByText('Eine andere Band', { exact: true })).toBeVisible();
+      await expectNachtbusTip(lena.page, 'neonhafen', 'Richtig');
+      await expectNachtbusTip(ben.page, benBand, feedback);
+      await expect(lena.page.getByText(benBand, { exact: true })).toHaveCount(0);
+      await expect(lena.page.getByText(feedback, { exact: true })).toHaveCount(0);
+      await expect(ben.page.getByText('neonhafen', { exact: true })).toHaveCount(0);
+      await expect(ben.page.getByText('Richtig', { exact: true })).toHaveCount(0);
       await ben.page.reload();
       await expectReveal(ben.page, 'Nachtbus', 'Neonhafen', start.song.releaseYear, 2);
+      await expectNachtbusTip(ben.page, benBand, feedback);
       await ben.page.waitForResponse(response =>
         new URL(response.url()).pathname.endsWith('/api/status.php') && response.ok(), { timeout: 6_000 });
       expect((await ben.api.status(room)).me).toBe(late.state.me);
       expect(await audioTrace(ben.page)).toEqual([]);
       for (const player of [lena, ben]) expectLocalClips(player, room, [round.id]);
+      return host;
     });
 
     await test.step('Both browsers schedule the second common start', async () => {
       await expect(button(lena.page, 'Nächste Runde')).toBeEnabled();
       const { state } = await clickAction(lena.page, 'Nächste Runde', 'advance');
+      expect(state.serverTime).toBeGreaterThanOrEqual(result.advanceAt!);
+      expect(state.previousReveal).toEqual({ roundId: round.id, roundNumber: 1, ...result.reveal });
       const second = currentRound(state);
       expect(second.number).toBe(2);
       expect(second.id).not.toBe(round.id);
@@ -1045,7 +1108,17 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
       await button(ben.page, 'Ton aktivieren').click();
       const scheduled = await duringCountdown(lena, ben, room);
       await firstSound([{ page: lena.page, clipIndex: 1 }, { page: ben.page, clipIndex: 0 }], scheduled);
-      await Promise.all([expectVisibleScores(lena.page, 2, 0), expectVisibleScores(ben.page, 2, 0)]);
+      const stale = await ben.api.action(lateEdit);
+      expect(stale.guess).toBe('closed');
+      expect(stale.state.previousReveal).toEqual(state.previousReveal);
+      expect(scores(stale.state)).toEqual({ Lena: 2, Ben: 0 });
+      expect(currentRound(stale.state)).toMatchObject({ id: second.id, startAt: scheduled, myAnswers: null, reveal: null });
+      expect(currentRound(stale.state).myFeedback).toBeUndefined();
+      await Promise.all([lena, ben].map(async ({ page }) => {
+        await expect(artist(page)).toHaveValue('');
+        await expect(titles(page).getByRole('radio', { checked: true })).toHaveCount(0);
+        await expectVisibleScores(page, 2, 0);
+      }));
       for (const player of [lena, ben]) expectLocalClips(player, room, [round.id, second.id]);
       const [hostTrace, guestTrace] = await Promise.all([audioTrace(lena.page), audioTrace(ben.page)]);
       expect(hostTrace).toHaveLength(2);
@@ -1056,6 +1129,7 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
       });
     });
   });
+}
 
 test('Ben can read a missed reveal while guessing the next song without replaying the old clip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);

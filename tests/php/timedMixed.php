@@ -1,6 +1,64 @@
 <?php
 declare(strict_types=1);
 
+function gameTestNachtbusReveal(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
+    foreach (['wrong' => 'Eine andere Band', 'late' => 'Neon Hafen'] as $feedback => $band) {
+        $start = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
+        ['code' => $code, 'round' => $round] = $start;
+        $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
+        $edit = static fn(string $who, string $artist): array => $game->action($who, [
+            'action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => ['title' => $title, 'artist' => $artist],
+        ]);
+
+        $now = $round['startAt'] + 2_000;
+        $first = $edit($ben, 'Eine andere Band');
+        $now = $round['startAt'] + 6_000;
+        $hit = $edit($lena, ' neonhafen ');
+        $now = $round['startAt'] + 9_000;
+        $guest = $feedback === 'late' ? $edit($ben, $band) : $game->status($ben, $code);
+        $now = $round['startAt'] + 14_999;
+        $hostPoll = $game->status($lena, $code);
+        $guestPoll = $game->status($ben, $code);
+        foreach ([$first, $hit, $guest, $hostPoll, $guestPoll] as $reply) {
+            $state = $reply['state'];
+            gameTestCheck($state['phase'] === 'playing' && array_column($state['players'], 'score') === [0, 0]
+                && $state['round']['reveal'] === null && !preg_match('/Neonhafen|"(myFeedback|hit|winnerId|responses|correctOptions)":/',
+                    json_encode($reply, JSON_THROW_ON_ERROR)), 'No hit, verdict or solution before the Nachtbus deadline.');
+        }
+
+        // The first request at expiry is a correction. It must return the verdict for the earlier save.
+        $now++;
+        $closed = $edit($ben, 'Neonhafen');
+        $hostEnd = $game->status($lena, $code);
+        $guestEnd = $game->status($ben, $code);
+        gameTestCheck($closed['guess'] === 'closed', 'An edit arriving at 15,000 ms cannot count.');
+        $shared = [
+            'winnerId' => $start['hostId'], 'winnerNickname' => 'Lena', 'points' => 2,
+            'title' => 'Nachtbus', 'artist' => 'Neonhafen', 'releaseYear' => 2014,
+        ];
+        foreach ([
+            [$hostEnd, ' neonhafen ', 'correct'],
+            [$closed, $band, $feedback],
+            [$guestEnd, $band, $feedback],
+        ] as [$reply, $artist, $verdict]) {
+            $state = $reply['state'];
+            $end = $state['round'];
+            gameTestCheck($state['phase'] === 'reveal' && array_column($state['players'], 'score') === [2, 0]
+                && $end['reveal'] === $shared && $end['advanceAt'] === $now + 5_000 && $end['myFeedback'] === $verdict
+                && (array) $end['myAnswers'] === ['title' => $title, 'artist' => $artist],
+                "Expected Lena's 2:0 win and private feedback '$verdict' for '$artist'.");
+        }
+
+        // Each spelling differs from the public solution so a leak anywhere in a response is observable.
+        $asLena = json_encode([$hit, $hostPoll, $hostEnd], JSON_THROW_ON_ERROR);
+        $asBen = json_encode([$first, $guest, $guestPoll, $closed, $guestEnd], JSON_THROW_ON_ERROR);
+        gameTestCheck(!preg_match('/Eine andere Band|Neon Hafen|"(wrong|late)"/', $asLena), 'Ben’s tip or verdict leaked to Lena.');
+        gameTestCheck(!preg_match('/neonhafen|"correct"/', $asBen), 'Lena’s tip or verdict leaked to Ben.');
+    }
+}
+
 function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
