@@ -1,7 +1,10 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
-import { currentRound, expect, roomURL, scores, songForClip, songForRound, test } from './game-fixture';
+import {
+  clickAction, currentRound, enterRoom, expect, firstPreload, GameApi, lobbyTimer, readyAndPreload, readyBoth,
+  roomURL, scores, songForClip, songForRound, test, waitForFirstPreload,
+} from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, audioTrace, firstSound, stopped, suspendAudio } from './web-audio';
 
@@ -12,47 +15,6 @@ const titles = (page: Page) => tip(page).getByRole('group', { name: 'Songtitel' 
 const artist = (page: Page) => tip(page).getByRole('textbox', { name: 'Interpret / Band' });
 const year = (page: Page) => tip(page).getByRole('textbox', { name: 'Erscheinungsjahr' });
 const wrongTip = (page: Page) => page.getByText('Noch nicht richtig.', { exact: true });
-
-async function clickAction(page: Page, name: string, action: string) {
-  const [response] = await Promise.all([
-    page.waitForResponse(response => {
-      const request = response.request();
-      return request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/api/action.php')
-        && request.postDataJSON()?.action === action;
-    }, { timeout: 10_000 }),
-    button(page, name).click(),
-  ]);
-  expect(response.ok(), `${action}: ${response.status()}`).toBe(true);
-  return await response.json() as RoomResponse;
-}
-
-async function enterRoom(lena: PlayerBrowser, ben: PlayerBrowser) {
-  await lena.page.goto(lena.api.baseURL);
-  await lena.page.getByRole('textbox', { name: 'Spitzname' }).fill('Lena');
-  const { state: created } = await clickAction(lena.page, 'Raum erstellen', 'create');
-  expect(created.hostId).toBe(created.me);
-  const invite = lena.page.getByRole('textbox', { name: 'Einladungslink' });
-  await expect(invite).toHaveValue(roomURL(lena.api.baseURL, created.code));
-  await expect(button(lena.page, 'Spiel starten')).toBeDisabled();
-
-  await ben.page.goto(await invite.inputValue());
-  await expect(ben.page.getByRole('textbox', { name: /^Raumcode/ })).toHaveValue(created.code);
-  await ben.page.getByRole('textbox', { name: 'Spitzname' }).fill('Ben');
-  const { state: joined } = await clickAction(ben.page, 'Beitreten', 'join');
-  expect(joined.code).toBe(created.code);
-  expect(joined.me).not.toBe(created.me);
-  expect(joined.players.map(player => player.nickname)).toEqual(['Lena', 'Ben']);
-  return joined;
-}
-
-async function readyBoth(lena: PlayerBrowser, ben: PlayerBrowser, modes = ['A/B/C/D', 'Eingabe', 'Aus']) {
-  await expect(ben.page.getByRole('definition')).toHaveText(modes);
-  const replies = await Promise.all([lena, ben].map(({ page }) =>
-    clickAction(page, 'Ton testen & bereit', 'ready')));
-  for (const { state } of replies) {
-    expect(state.players.find(player => player.id === state.me)?.ready).toBe(true);
-  }
-}
 
 async function duringCountdown(lena: PlayerBrowser, ben: PlayerBrowser, room: string) {
   await Promise.all([lena.page, ben.page].map(async page => {
@@ -293,16 +255,46 @@ test('Ben consents once, needs audio in both tabs and stays unready after closin
   await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
 });
 
-async function preloadInputRound(lena: PlayerBrowser, ben: PlayerBrowser) {
+test('both browsers see one real 15-second lobby timer and automatically preload the same first round', async ({ site }) => {
+  const players = await Promise.all([site.player(), site.player()]);
+  const [lena, ben] = players;
+  const { code } = await enterRoom(lena, ben);
+  const { state: waiting } = await clickAction(lena.page, 'Ton testen & bereit', 'ready');
+  expect(waiting.lobbyEndsAt).toBeNull();
+  for (const { page } of players) await expect(lobbyTimer(page)).toHaveCount(0);
+
+  const before = Date.now();
+  const { state: ready } = await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  expect(ready.lobbyEndsAt).toBeGreaterThanOrEqual(waiting.serverTime + 15_000);
+  await Promise.all(players.map(async ({ page, api }) => {
+    expect(await api.status(code)).toMatchObject({ phase: 'lobby', lobbyEndsAt: ready.lobbyEndsAt, round: null });
+    await expect(button(page, 'Spiel starten')).toHaveCount(0);
+    await expect(button(page, 'Nicht mehr bereit')).toBeEnabled();
+  }));
+  const timers = players.map(({ page }) => lobbyTimer(page));
+  await expect.poll(() => Promise.all(timers.map(timer => timer.textContent())), { intervals: [150] })
+    .toEqual(['Spielstart in 12 s', 'Spielstart in 12 s']);
+  for (const player of players) expect(player.clipRequests).toHaveLength(0);
+  const [first, second] = await Promise.all(players.map(({ page }) => waitForFirstPreload(page)));
+  expect(Date.now() - before).toBeGreaterThanOrEqual(15_000);
+  expect(first.serverTime).toBeGreaterThanOrEqual(ready.lobbyEndsAt!);
+  expect(second.serverTime).toBeGreaterThanOrEqual(ready.lobbyEndsAt!);
+  const { id, options } = currentRound(first);
+  expect(currentRound(second)).toMatchObject({ id, options });
+  for (const { page } of players) await expect(lobbyTimer(page)).toHaveCount(0);
+});
+
+async function preloadInputRound(lena: PlayerBrowser, ben: PlayerBrowser, ...otherWindows: GameApi[]) {
   await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
-  await clickAction(lena.page, 'Spiel starten', 'start');
+  return readyAndPreload(lena, ben, ['Aus', 'Eingabe', 'Aus'], ...otherWindows);
 }
 
 test('a failed retry in Ben’s second tab blocks the countdown but his loaded tab rules out replacement', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);
   const second = await ben.page.context().newPage();
+  const secondApi = await GameApi.connect(second.context(), site.baseURL);
+  secondApi.followPage(second);
   await second.goto(roomURL(site.baseURL, code));
   await clickAction(second, 'Ton aktivieren', 'audio');
 
@@ -313,7 +305,7 @@ test('a failed retry in Ben’s second tab blocks the countdown but his loaded t
     await loaded; // The other tab has already confirmed the clip when this one fails.
     await route.abort();
   }, { times: 2 });
-  await Promise.all([clipReport(second), clipReport(lena.page), preloadInputRound(lena, ben)]);
+  await Promise.all([clipReport(second), clipReport(lena.page), preloadInputRound(lena, ben, secondApi)]);
 
   const { state } = await clickAction(second, 'Clip erneut laden', 'clipLoaded');
   expect(state.phase).toBe('preload');
@@ -330,6 +322,84 @@ test('a failed retry in Ben’s second tab blocks the countdown but his loaded t
   expect(currentRound(restored).id).toBe(currentRound(state).id);
   const startAt = await duringCountdown(lena, ben, code);
   await firstSound([lena.page, ben.page, second].map(page => ({ page, clipIndex: 0 })), startAt);
+});
+
+test('Ben recovers before Lena’s click arrives, then Carla’s failed retry allows one replacement', async ({ site }) => {
+  const [lena, ben, carla] = await Promise.all([site.player(), site.player(), site.player()]);
+  const { code: room } = await enterRoom(lena, ben);
+  await carla.page.goto(roomURL(site.baseURL, room));
+  await carla.page.getByRole('textbox', { name: 'Spitzname' }).fill('Carla');
+  await clickAction(carla.page, 'Beitreten', 'join');
+  await clickAction(carla.page, 'Ton testen & bereit', 'ready');
+  await readyBoth(lena, ben);
+
+  const clip = '**/api/clip.php?*';
+  await ben.page.route(clip, route => route.abort(), { times: 2 });
+  let release!: () => void;
+  const loading = new Promise<void>(resolve => { release = resolve; });
+  await carla.page.route(clip, async route => {
+    await loading;
+    await route.abort();
+  }, { times: 2 });
+  // The first error reaches PHP, but its acknowledgement is lost. The browser resends the same result.
+  await ben.page.route('**/api/action.php', async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    await response.dispose();
+    await route.abort();
+  }, { times: 1 });
+  const [resent, initial] = await Promise.all([
+    ben.page.waitForResponse('**/api/action.php'),
+    firstPreload(room, [lena.api, ben.api, carla.api]),
+  ]);
+  const original = currentRound(initial);
+  const replace = button(lena.page, 'Clip ersetzen');
+  const seat = (name: string) => lena.page.getByRole('listitem').filter({ hasText: name });
+  try {
+    expect(resent.request().postDataJSON()).toMatchObject({ action: 'clipLoaded', ok: false, roundId: original.id });
+    await expect(seat('Ben')).toContainText('Clip-Fehler');
+    await expect(button(ben.page, 'Clip erneut laden')).toBeEnabled();
+    expect(currentRound(await lena.api.status(room)).canReplaceClip).toBe(false);
+    await expect(replace).toBeHidden();
+
+    await clickAction(ben.page, 'Clip erneut laden', 'clipLoaded');
+    await expect(replace).toBeEnabled();
+    await expect(button(ben.page, 'Clip ersetzen')).toBeHidden();
+    await lena.page.route('**/api/action.php', async route => {
+      await clickAction(ben.page, 'Clip erneut laden', 'clipLoaded');
+      await route.continue();
+    }, { times: 1 });
+    const [late] = await Promise.all([lena.page.waitForResponse('**/api/action.php'), replace.click()]);
+    expect(late.status()).toBe(409);
+    expect(await late.json()).toMatchObject({ error: { code: 'clip_not_replaceable' } });
+    await expect(seat('Ben')).toContainText('Clip geladen');
+    await expect(seat('Carla')).toContainText('Clip lädt');
+    await expect(replace).toBeHidden();
+    expect(await lena.api.status(room)).toMatchObject({
+      phase: 'preload', totalRounds: 10, round: { id: original.id, options: original.options, canReplaceClip: false },
+    });
+  } finally {
+    release();
+  }
+
+  await expect(seat('Carla')).toContainText('Clip-Fehler');
+  await clickAction(carla.page, 'Clip erneut laden', 'clipLoaded');
+  const [delivered, { state }] = await Promise.all([
+    lena.page.waitForResponse(/\/api\/clip\.php\?/),
+    clickAction(lena.page, 'Clip ersetzen', 'replace'),
+  ]);
+  expect((await songForClip(await delivered.body())).title, 'The rejected click must not consume the next song').toBe('Kreisellicht');
+  const next = currentRound(state);
+  expect(next.id).not.toBe(original.id);
+  expect(next.number).toBe(1);
+  expect(next.options).not.toEqual(original.options);
+  expect(state.players.map(player => player.clipStatus)).toEqual(['waiting', 'waiting', 'waiting']);
+  expect(scores(state)).toEqual({ Lena: 0, Ben: 0, Carla: 0 });
+  await duringCountdown(lena, ben, room);
+  for (const player of [lena, ben, carla]) {
+    expect(player.clipResponses.at(-1)?.searchParams.get('roundId')).toBe(next.id);
+    await expect(titles(player.page).getByRole('radio', { name: /Kreisellicht$/ })).toBeEnabled();
+  }
 });
 
 test('Lena can win after Ben drops out one second before the start, then needs him for the next countdown', async ({ site }) => {
@@ -369,9 +439,7 @@ test('Lena can win after Ben drops out one second before the start, then needs h
 test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);
-  await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
-  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const state = await preloadInputRound(lena, ben);
   const song = await songForRound(lena.api, state);
   const target = await duringCountdown(lena, ben, code);
 
@@ -434,7 +502,7 @@ test('a slow browser schedules the common start and keeps its loop when response
   try {
     const { code } = await enterRoom(lena, ben);
     await readyBoth(lena, ben);
-    await clickAction(lena.page, 'Spiel starten', 'start');
+    await waitForFirstPreload(lena.page);
     const startAt = await duringCountdown(lena, ben, code);
     await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], startAt);
     const slow = await roundTrips();
@@ -460,8 +528,7 @@ async function holdNext(page: Page, endpoint: 'action' | 'status', trigger?: () 
 test('Ben can still edit while his second tab waits for audio and a fresh timed answer', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code, me } = await enterRoom(lena, ben);
-  await readyBoth(lena, ben);
-  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const state = await readyAndPreload(lena, ben);
   const startAt = await duringCountdown(lena, ben, code);
   await firstSound([lena, ben].map(({ page }) => ({ page, clipIndex: 0 })), startAt);
   const title = currentRound(state).options.title!.find(option => option.label === 'Nachtbus')!.id;
@@ -537,8 +604,7 @@ test('Both browsers keep the same A/B/C/D options through a loop and re-entry at
     await choice.click();
     await expect(choice).toBeChecked();
   }
-  await readyBoth(lena, ben, ['A/B/C/D', 'A/B/C/D', 'A/B/C/D']);
-  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const state = await readyAndPreload(lena, ben, ['A/B/C/D', 'A/B/C/D', 'A/B/C/D']);
   const { options } = currentRound(state);
   const startAt = await duringCountdown(lena, ben, code);
 
@@ -713,8 +779,7 @@ for (const [edit, winner] of [['Andere Band', 'Lena'], ['Neon Hafen', 'Ben']] as
   test(`a mixed round rewards ${winner} after Ben changes the band to “${edit}” at second 7`, async ({ site }) => {
     const [lena, ben] = await Promise.all([site.player(), site.player()]);
     const { code } = await enterRoom(lena, ben);
-    await readyBoth(lena, ben);
-    const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+    const state = await readyAndPreload(lena, ben);
     const title = currentRound(state).options.title!.find(option => option.label === 'Nachtbus')!.id;
     const start = await duringCountdown(lena, ben, code);
     await firstSound([lena, ben].map(({ page }) => ({ page, clipIndex: 0 })), start);
@@ -748,11 +813,10 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
       const lobby = await enterRoom(lena, ben);
       expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
       expect(lobby.answerSeconds).toBe(15);
-      await readyBoth(lena, ben);
-      const [hostClip, guestClip, { state }] = await Promise.all([
+      const [hostClip, guestClip, state] = await Promise.all([
         lena.page.waitForResponse(/\/api\/clip\.php\?/),
         ben.page.waitForResponse(/\/api\/clip\.php\?/),
-        clickAction(lena.page, 'Spiel starten', 'start'),
+        readyAndPreload(lena, ben),
       ]);
       expect(currentRound(state).number).toBe(1);
       const [song, guestSong] = await Promise.all([hostClip, guestClip].map(async response => {
@@ -860,9 +924,7 @@ test('Nachtbus loops through mixed answers and scores only once at the shared de
 test('Ben can read a missed reveal while guessing the next song without replaying the old clip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code: room, hostId } = await enterRoom(lena, ben);
-  await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
-  const { state: first } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const first = await preloadInputRound(lena, ben);
   const { id: roundId } = currentRound(first);
   await expect(artist(ben.page)).toBeEditable();
   await ben.page.context().setOffline(true);
@@ -931,8 +993,7 @@ test('Pure year mode keeps the same audio and editable year after multiple incor
     await expect(lena.page.getByText('Mindestens eine Kategorie muss aktiv bleiben.', { exact: true })).toBeVisible();
     await expect(rule('Erscheinungsjahr', 'Eingabe')).toBeChecked();
 
-    await readyBoth(lena, ben, ['Aus', 'Aus', 'Eingabe']);
-    const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+    const state = await readyAndPreload(lena, ben, ['Aus', 'Aus', 'Eingabe']);
     expect(state.rules).toEqual({ title: 'off', artist: 'off', year: 'text' });
     const song = await songForRound(ben.api, state);
     const scheduled = await duringCountdown(lena, ben, lobby.code);
@@ -980,8 +1041,7 @@ test('Only a complete title, artist and year in a single input guess win three p
       await input.click();
       await expect(input).toBeChecked();
     }
-    await readyBoth(lena, ben, ['Eingabe', 'Eingabe', 'Eingabe']);
-    const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+    const state = await readyAndPreload(lena, ben, ['Eingabe', 'Eingabe', 'Eingabe']);
     expect(state.rules).toEqual({ title: 'text', artist: 'text', year: 'text' });
     const song = await songForRound(ben.api, state);
     expect(song).toMatchObject({ title: 'Nachtbus', artist: 'Neonhafen', releaseYear: 2014 });
@@ -1020,9 +1080,7 @@ test('Only a complete title, artist and year in a single input guess win three p
 test('Ben restores audio while reconnecting without replaying the round Lena solved', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code: room, me } = await enterRoom(lena, ben);
-  await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
-  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const state = await preloadInputRound(lena, ben);
   const song = await songForRound(lena.api, state);
   await ben.page.waitForResponse(async response => response.url().endsWith('/api/status.php')
     && response.ok() && (await response.json()).state.phase === 'playing');

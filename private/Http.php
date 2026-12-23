@@ -229,10 +229,8 @@ final class Http
             PDO::ATTR_STRINGIFY_FETCHES => false,
         ]);
 
-        $orderSongs = PHP_SAPI === 'cli-server' && $config['allowInsecureLocal'] && $config['demo']
-            ? ($config['orderSongs'] ?? null)
-            : null;
-        return new Game($pdo, $config, orderSongs: $orderSongs);
+        $fixture = PHP_SAPI === 'cli-server' && $config['allowInsecureLocal'] && $config['demo'] ? $config : [];
+        return new Game($pdo, $config, orderSongs: $fixture['orderSongs'] ?? null, clock: $fixture['clock'] ?? null);
     }
 
     public static function sendJson(array $payload, int $status = 200): void

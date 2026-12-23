@@ -57,7 +57,7 @@ function deferred<T>() {
 function state(phase: Phase, revision: number, startAt: number | null = null): RoomState {
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', founderId: 'p1', hostId: 'p1',
-    rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null,
+    rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null, lobbyEndsAt: null,
     players: [{
       id: 'p1', nickname: 'Ada', consented: false, audioEnabled: false, ready: false,
       online: true, onlineWindows: 1, score: 0, clipStatus: 'waiting',
@@ -493,22 +493,25 @@ describe('multiplayer playback', () => {
 
   it('only marks the player ready after producing a test tone, and retries failed clips individually', async () => {
     let room = state('lobby', 1);
+    room.players.push({ ...room.players[0], id: 'p2', nickname: 'Ben', consented: true, audioEnabled: true, ready: true });
     const game = makeClient();
     const calls = serve(call => {
-      if (call.url === 'api/status.php') return reply(room);
+      if (call.url === 'api/status.php') {
+        if (room.lobbyEndsAt !== null && serverNow() >= room.lobbyEndsAt) {
+          room = { ...state('preload', 3), players: room.players };
+        }
+        return reply({ ...room, serverTime: serverNow() });
+      }
       if (call.body.action === 'ready') {
         expect(game.context.tones[0].start).toHaveBeenCalled();
-        room = { ...state('lobby', 2), players: [{ ...room.players[0], consented: true, audioEnabled: true, ready: true }] };
-        return reply(room);
-      }
-      if (call.body.action === 'start') {
-        room = state('preload', 3);
+        room = { ...room, revision: 2, lobbyEndsAt: serverNow() + 15_000,
+          players: [{ ...room.players[0], consented: true, audioEnabled: true, ready: true }, room.players[1]] };
         return reply(room);
       }
       if (call.body.action === 'clipLoaded') {
         room = {
           ...state('preload', room.revision + 1),
-          players: [{ ...room.players[0], clipStatus: call.body.ok ? 'ready' : 'error' }],
+          players: [{ ...room.players[0], clipStatus: call.body.ok ? 'ready' : 'error' }, room.players[1]],
         };
         return reply(room);
       }
@@ -521,10 +524,14 @@ describe('multiplayer playback', () => {
     expect(calls.some(call => call.body.action === 'ready')).toBe(false);
     await game.client.toggleReady();
     expect(game.view.room?.players[0].ready).toBe(true);
+    expect(game.view).toMatchObject({ lobbySecondsLeft: 15, countdownSeconds: null, canGuess: false });
+    await tick(14_999);
+    expect(game.view).toMatchObject({ lobbySecondsLeft: 1, room: { phase: 'lobby' } });
+    expect(calls.some(call => call.url.startsWith('api/clip.php'))).toBe(false);
 
     game.context.decodeAudioData.mockRejectedValueOnce(new Error('Invalid audio'));
-    await game.client.start();
-    await tick();
+    await tick(1_500);
+    expect(game.view).toMatchObject({ lobbySecondsLeft: null, room: { phase: 'preload' } });
     expect(game.view.audioIssue).toContain('Clip');
     expect(game.view.windowClipStatus).toBe('error');
     expect(game.view.room?.players[0].clipStatus).toBe('error');
@@ -684,6 +691,54 @@ describe('personal answers in a timed round', () => {
     });
   });
 
+  it('advances only once and keeps the next countdown when the previous save arrives late', async () => {
+    let current = playing(6, 'y1');
+    const save = deferred<Response>();
+    const calls = serve(({ url, body }) => {
+      if (body.action === 'guess') return save.promise;
+      if (body.action === 'advance') {
+        const year = ['1998', '1999', '2000', '2001'].map(label => ({ id: `y${label}`, label }));
+        current = {
+          ...current, phase: 'preload', revision: 9,
+          round: { ...state('preload', 9).round!, id: 'round2', number: 2, options: { year } },
+        };
+      }
+      if (body.action === 'clipLoaded' && body.roundId === 'round2') {
+        current = {
+          ...current, phase: 'countdown', revision: 10,
+          round: { ...current.round!, startAt: serverNow() + 3_500, answerEndsAt: serverNow() + 18_500 },
+        };
+      }
+      if (url === 'api/status.php' || body.action) return reply({ ...current, serverTime: serverNow() });
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    await game.client.enableAudio();
+    await tick(14_999);
+    const change = game.client.changeAnswer(ROUND, 'year', 'y0');
+    const accepted = reply(playing(7, 'y0'), 'saved');
+    await tick(1);
+    current = playing(8, 'y0');
+    current.phase = 'reveal';
+    current.players[0].score = 1;
+    current.round!.advanceAt = serverNow() + 5_000;
+    current.round!.reveal = {
+      winnerId: 'p1', winnerNickname: 'Ada', points: 1, title: 'Nachtbus', artist: 'Neonhafen', releaseYear: 2014,
+    };
+    game.client.wake();
+    await tick(5_000);
+    await Promise.all([game.client.advance(), game.client.advance()]);
+    await tick();
+    expect(calls.filter(call => call.body.action === 'advance')).toHaveLength(1);
+    expect(game.view.room).toMatchObject({ phase: 'countdown', round: { id: 'round2', startAt: EPOCH + 23_500 } });
+    save.resolve(accepted);
+    await change;
+    expect(game.view).toMatchObject({
+      room: { phase: 'countdown', round: current.round, players: [{ score: 1 }] }, pendingAnswers: null,
+    });
+  });
+
   it('never reports a rejected change as saved when a previous confirmation arrives', async () => {
     const first = deferred<Response>();
     const rejected = Response.json({ error: {
@@ -782,7 +837,7 @@ describe('guesses when local audio starts 200 ms early', () => {
 
   async function listen(read: () => RoomState, submit: (answers: Answers) => Response | Promise<Response>) {
     const attempts: { at: number; roundId: unknown; answers: Answers }[] = [];
-    serve(({ url, body }) => {
+    const calls = serve(({ url, body }) => {
       // A 400 ms outbound trip and instant return put the midpoint estimate 200 ms ahead.
       if (url === 'api/status.php' || body.action === 'clipLoaded') {
         return new Promise<Response>(resolve => setTimeout(() => resolve(reply(read())), 400));
@@ -801,8 +856,28 @@ describe('guesses when local audio starts 200 ms early', () => {
     expect(game.view.canGuess).toBe(false);
     await tick(1);
     expect(game.view.canGuess).toBe(true);
-    return { game, attempts };
+    return { game, attempts, calls };
   }
+
+  it('reuses a change ID for the retry but issues new IDs for clearing and reselecting', async () => {
+    let revision = 6;
+    const { game, calls } = await listen(selection, answers => {
+      if (serverNow() < startAt) return reply(selection(), 'closed');
+      return reply({ ...selection(answers), revision: ++revision }, 'saved');
+    });
+    const early = game.client.changeAnswer(ROUND, 'year', 'y0');
+    await tick(200);
+    await early;
+    await game.client.changeAnswer(ROUND, 'year', '');
+    await game.client.changeAnswer(ROUND, 'year', 'y0');
+
+    const edits = calls.filter(call => call.body.action === 'guess').map(call => call.body);
+    expect(edits.map(edit => edit.answers)).toEqual([{ year: 'y0' }, { year: 'y0' }, {}, { year: 'y0' }]);
+    const ids = edits.map(edit => edit.changeId);
+    expect(ids).toEqual(Array(4).fill(expect.any(String)));
+    expect(ids[0]).toBe(ids[1]);
+    expect(new Set(ids).size).toBe(3);
+  });
 
   it('keeps a timed choice visible and resends it once at the official start during a slow poll', async () => {
     let saved: Answers | null = null;
@@ -988,7 +1063,7 @@ describe('room and session lifecycle', () => {
     expect(initialSongGuessrView(inviteFromSearch('?raum=%20abc123%20'))).toEqual({
       inviteCode: ROOM, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
       audioIssue: null, audioEnabled: false, windowClipStatus: 'waiting', volume: 0.75, canGuess: false, countdownSeconds: null,
-      answerSecondsLeft: null, pendingAnswers: null, answerStatus: null, advanceSeconds: null,
+      lobbySecondsLeft: null, answerSecondsLeft: null, pendingAnswers: null, answerStatus: null, advanceSeconds: null,
       guessFeedback: null, busy: false, guessing: false,
     });
   });

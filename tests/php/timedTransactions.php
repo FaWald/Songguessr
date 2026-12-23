@@ -1,0 +1,167 @@
+<?php
+declare(strict_types=1);
+
+function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+    $tip = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id']];
+    $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
+    $hit = $tip + ['changeId' => 'first-hit', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']];
+    $clear = $tip + ['changeId' => 'clear', 'answers' => []];
+
+    $now = $round['startAt'] - 1;
+    gameTestCheck($game->action($ben, $hit)['guess'] === 'closed', 'A premature change cannot be accepted.');
+    $now++;
+    foreach (['', null, [], str_repeat('a', 65)] as $invalid) {
+        gameTestReject(fn() => $game->action($ben, ['changeId' => $invalid] + $hit), 400, 'invalid_payload');
+    }
+    gameTestReject(fn() => $game->action($ben, ['answers' => ['title' => 'Nachtbus']] + $hit), 422, 'invalid_answers');
+    $saved = $game->action($ben, $hit);
+    gameTestCheck((array) $saved['state']['round']['myAnswers'] === $hit['answers'],
+        'An early or invalid attempt must not consume the change ID.');
+    $now++;
+    $cleared = $game->action($ben, $clear)['state'];
+    $now++;
+    $retry = $game->action($ben, $hit);
+    gameTestCheck($retry['guess'] === 'saved' && $retry['state']['revision'] === $cleared['revision']
+        && (array) $retry['state']['round']['myAnswers'] === [],
+        'Retrying an accepted change must return the current cleared answer without restoring the hit.');
+
+    // A second tab and another player can both use the same local change ID.
+    $now++;
+    $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'windowId' => 'second',
+        'ok' => true, 'audioEnabled' => true, 'audioSequence' => 1];
+    $game->status($ben, $code, 'second');
+    $game->action($ben, $loaded);
+    $otherTab = $hit + ['windowId' => 'second'];
+    $selected = $game->action($ben, $otherTab)['state'];
+    gameTestCheck((array) $selected['round']['myAnswers'] === $hit['answers'],
+        'Ben must be able to select the same answer again from another window.');
+    $now++;
+    $game->action($lena, $hit);
+    $now++;
+    $game->status($ben, $code, 'second', 2);
+    $game->action($ben, ['windowVersion' => 2] + $loaded);
+    $alias = ['title' => $title, 'artist' => 'Neon Hafen'];
+    $edited = $game->action($ben, ['windowVersion' => 2, 'answers' => $alias] + $otherTab)['state'];
+    $now++;
+    $retry = $game->action($ben, $clear)['state'];
+    gameTestCheck($retry['revision'] === $edited['revision'] && (array) $retry['round']['myAnswers'] === $alias,
+        'A reloaded window may reuse its IDs; an old deletion cannot undo the new spelling.');
+
+    $now = $round['answerEndsAt'];
+    $result = $game->status($lena, $code)['state'];
+    gameTestCheck($result['round']['myFeedback'] === 'late' && array_column($result['players'], 'score') === [0, 2],
+        'The retry must preserve Ben’s uninterrupted hit before Lena’s independent change.');
+}
+
+function gameTestTimedTies(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
+    foreach ([[$lena, $ben], [$ben, $lena], null] as $order) {
+        $start = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+        ['code' => $code, 'round' => $round] = $start;
+        $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
+        $hit = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
+            'changeId' => 'private-edit', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']];
+
+        $now = $round['startAt'];
+        if ($order !== null) {
+            // Record the eventual runner-up first so insertion order cannot decide the tie.
+            $game->action($order[1], ['changeId' => 'draft', 'answers' => ['title' => $title]] + $hit);
+            $now++;
+            $hits = array_map(fn(string $who) => $game->action($who, $hit), $order);
+        } else {
+            $hits = gameTestSimultaneous($db, [$lena, $ben], $hit, $now);
+            usort($hits, static fn(array $a, array $b) => $a['state']['revision'] <=> $b['state']['revision']);
+        }
+        [$first, $second] = array_column($hits, 'state');
+        gameTestCheck(array_column($hits, 'guess') === ['saved', 'saved']
+            && $first['serverTime'] === $second['serverTime'] && $first['revision'] < $second['revision'],
+            'Two hits accepted in the same millisecond need a unique order.');
+
+        $now = $round['answerEndsAt'] - 1;
+        $open = $game->status($ben, $code)['state'];
+        gameTestCheck($open['phase'] === 'playing' && array_column($open['players'], 'score') === [0, 0]
+            && !preg_match('/private-edit|"(winnerId|myFeedback|hit|responses|changeId|acceptedChanges)":/',
+                json_encode([$hits, $open], JSON_THROW_ON_ERROR)),
+            'Neither confirmation nor status may reveal a hit, leader or private change data.');
+
+        $now = $round['answerEndsAt'] + ($order === null ? 12_000 : 0);
+        $firstIsLena = $first['me'] === $start['hostId'];
+        $late = ['changeId' => 'late-clear', 'answers' => []] + $hit;
+        $replies = gameTestSimultaneous($db, [$lena, $ben, $firstIsLena ? $lena : $ben],
+            ['room' => $code], $now, [2 => $late]);
+        gameTestCheck(count(array_column($replies, 'state')) === 3 && array_column($replies, 'guess') === ['closed'],
+            'Two status polls and a late deletion must all observe the closed round.');
+        $advanceAt = $now + 5_000;
+        $now += 1_000;
+        foreach ([...$replies, $game->status($ben, $code), $game->status($lena, $code)] as $reply) {
+            $state = $reply['state'];
+            $end = $state['round'];
+            gameTestCheck($state['phase'] === 'reveal' && $state['revision'] === $open['revision'] + 1
+                && $end['advanceAt'] === $advanceAt && $end['answerEndsAt'] === $round['answerEndsAt']
+                && $end['reveal'] === $replies[0]['state']['round']['reveal']
+                && $end['reveal']['winnerId'] === $first['me'] && $end['reveal']['points'] === 2
+                && (array) $end['myAnswers'] === $hit['answers']
+                && $end['myFeedback'] === ($state['me'] === $first['me'] ? 'correct' : 'late')
+                && array_column($state['players'], 'score') === ($firstIsLena ? [2, 0] : [0, 2]),
+                'Every worker and reload must see one reveal and a single award for the first accepted hit.');
+        }
+    }
+}
+
+function gameTestStaleTip(Game $game, string $who, array $tip, array $before): void
+{
+    $reply = $game->action($who, ['action' => 'guess', 'room' => $before['code']] + $tip);
+    $after = $reply['state'];
+    gameTestCheck($reply['guess'] === 'closed' && $after['revision'] === $before['revision']
+        && $after['phase'] === $before['phase'] && $after['round']['id'] === $before['round']['id']
+        && $after['round']['startAt'] === $before['round']['startAt']
+        && $after['round']['answerEndsAt'] === $before['round']['answerEndsAt']
+        && (array) $after['round']['options'] === (array) $before['round']['options']
+        && $after['round']['myAnswers'] === null && $after['round']['reveal'] === null
+        && array_column($after['players'], 'score') === array_column($before['players'], 'score'),
+        'An old tip must leave the new round, timer, options and scores untouched.');
+}
+
+function gameTestTimedAdvance(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $year = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $year, 10);
+    $now = $round['startAt'];
+    $tip = ['roundId' => $round['id'], 'changeId' => 'year',
+        'answers' => ['year' => array_column($round['options']->year, 'id', 'label')['2014']]];
+    $game->action($ben, ['action' => 'guess', 'room' => $code] + $tip);
+    $now = $round['answerEndsAt'];
+    $reveal = $game->status($lena, $code)['state'];
+
+    $now = $reveal['round']['advanceAt'];
+    $advance = ['action' => 'advance', 'room' => $code, 'roundId' => $round['id']];
+    $steps = gameTestSimultaneous($db, [$lena, $lena], $advance, $now);
+    $next = $game->status($lena, $code)['state'];
+    gameTestCheck(count(array_column($steps, 'state')) === 1 && array_column($steps, 'error') === ['stale_round']
+        && $next['phase'] === 'preload' && $next['round']['number'] === 2 && $next['round']['id'] !== $round['id']
+        && $next['previousReveal']['roundId'] === $round['id'] && array_column($next['players'], 'score') === [0, 1],
+        'Concurrent advances after five seconds must prepare exactly the second round.');
+
+    $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $next['round']['id'],
+        'ok' => true, 'audioEnabled' => true, 'audioSequence' => 2];
+    $game->action($lena, $loaded);
+    $countdown = $game->action($ben, $loaded)['state'];
+    $now = $countdown['round']['startAt'];
+    gameTestStaleTip($game, $ben, $tip, $countdown);
+    $playing = $game->status($ben, $code)['state'];
+    $correct = array_column($playing['round']['options']->year, 'id', 'label')['1998'];
+    gameTestStaleTip($game, $ben, ['answers' => ['year' => $correct]] + $tip, $playing);
+
+    $now = $playing['round']['answerEndsAt'];
+    $polls = gameTestSimultaneous($db, [$lena, $ben], ['room' => $code], $now);
+    foreach ([...$polls, $game->status($lena, $code), $game->status($ben, $code)] as $reply) {
+        $state = $reply['state'];
+        gameTestCheck($state['phase'] === 'reveal' && $state['round']['reveal']['winnerId'] === null
+            && $state['round']['reveal']['points'] === 0 && array_column($state['players'], 'score') === [0, 1],
+            'Without a hit both players must keep the previous score and see the same scoreless reveal.');
+    }
+}

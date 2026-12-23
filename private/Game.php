@@ -14,12 +14,14 @@ final class Game
     private const TOTAL_ROUNDS = 10;
     private const MAX_PLAYERS = 6;
     private const HOST_GRACE_MS = 25_000;
+    private const LOBBY_TIMER_MS = 15_000;
     private const START_DELAY_MS = 3_500;
     private const REVEAL_MS = 5_000;
     private const ACTIVITY_MS = 60_000;
     private const EXPIRY_MS = 86_400_000;
-    private const ROOM_COLUMNS = 'code, phase, revision, founder_id, host_id, rules_json, answer_seconds, round_id, round_number,
-        round_json, start_at, ended_at, winner_id, award, previous_reveal_json, notice, active_at';
+    private const ROOM_COLUMNS = 'code, phase, revision, founder_id, host_id, rules_json, answer_seconds,
+        lobby_ends_at, catalog_error, round_id, round_number, round_json, start_at, ended_at, winner_id,
+        award, previous_reveal_json, notice, active_at';
 
     private readonly Catalog $catalog;
 
@@ -38,7 +40,7 @@ final class Game
         if ($action === 'create') {
             return $this->create(self::sessionKey($identity), $payload);
         }
-        if (!in_array($action, ['join', 'rules', 'ready', 'audio', 'removePlayer', 'start', 'clipLoaded',
+        if (!in_array($action, ['join', 'rules', 'ready', 'audio', 'removePlayer', 'clipLoaded',
             'replace', 'guess', 'advance', 'rematch'], true)) {
             throw new GameError(400, 'invalid_action', 'Unbekannte Spielaktion.');
         }
@@ -95,7 +97,7 @@ final class Game
                 'founder_id' => $host['id'], 'host_id' => $host['id'],
                 'rules_json' => self::encode(self::DEFAULT_RULES),
                 'answer_seconds' => Catalog::DEFAULT_ANSWER_SECONDS,
-                'round_id' => null, 'active_at' => $now, 'notice' => null,
+                'lobby_ends_at' => null, 'catalog_error' => null, 'round_id' => null, 'active_at' => $now, 'notice' => null,
             ];
             $reply = $this->transaction(function () use ($room, $host): ?array {
                 try {
@@ -155,10 +157,19 @@ final class Game
                 }
             }
             $beforePlayers = $players;
+            if ($me === null && $action !== 'join') {
+                throw self::notMember();
+            }
+            if ($action === 'guess' && !self::matchesRound($room, $payload)) {
+                // A delayed tip must not even tick the new round.
+                return [['state' => $this->state($room, $players, $me), 'guess' => 'closed'], false];
+            }
+
+            // Settle an elapsed timer before a later heartbeat, join or action changes the seats.
+            if ($room['phase'] === 'lobby' && $room['lobby_ends_at'] !== null && $now >= (int) $room['lobby_ends_at']) {
+                $this->expireLobbyTimer($room, $players);
+            }
             if ($me === null) {
-                if ($action !== 'join') {
-                    throw self::notMember();
-                }
                 $this->expectPhase($room, 'lobby');
                 if (count($players) >= self::MAX_PLAYERS) {
                     throw new GameError(409, 'room_full', 'In diesem Raum sind bereits sechs Personen.');
@@ -173,11 +184,6 @@ final class Game
                 $me = $player['id'];
                 $players[$me] = $player;
                 uasort($players, static fn(array $a, array $b): int => $a['seat'] <=> $b['seat']);
-            }
-
-            if ($action === 'guess' && !self::matchesRound($room, $payload)) {
-                // A delayed tip must not even tick the new round.
-                return [['state' => $this->state($room, $players, $me), 'guess' => 'closed'], false];
             }
 
             // Presence is time-derived. Repeated polls do not constitute a new revision.
@@ -201,6 +207,10 @@ final class Game
             }
 
             $guess = $this->applyAction($room, $players, $me, $payload, $now);
+            if ($room['phase'] === 'lobby') {
+                $room['lobby_ends_at'] = $room['catalog_error'] === null && self::canStart($players, $now)
+                    ? ($room['lobby_ends_at'] ?? $now + self::LOBBY_TIMER_MS) : null;
+            }
             if ($room['phase'] === 'preload') {
                 $online = self::onlinePlayers($players, $now);
                 $waiting = array_filter($online, static fn(array $player): bool =>
@@ -249,6 +259,26 @@ final class Game
         return $reply;
     }
 
+    private function expireLobbyTimer(array &$room, array $players): void
+    {
+        $deadline = (int) $room['lobby_ends_at'];
+        $room['lobby_ends_at'] = null;
+        if (!self::canStart($players, $deadline)) {
+            return;
+        }
+        try {
+            $pool = $this->catalog->prepare(self::decode($room['rules_json']));
+        } catch (GameError $error) {
+            if ($error->errorCode !== 'catalog_unavailable') {
+                throw $error;
+            }
+            // Commit the failure with the expired timer so polling cannot retry it.
+            $room['catalog_error'] = $error->getMessage();
+            return;
+        }
+        $this->preload($room, $pool, 1);
+    }
+
     private function applyAction(array &$room, array &$players, string $me, array $payload, int $now): ?string
     {
         switch ($payload['action'] ?? null) {
@@ -267,6 +297,7 @@ final class Game
                 }
                 unset($player);
                 $room['rules_json'] = self::encode($settings['rules']);
+                $room['catalog_error'] = null;
                 // Remember the host's previous duration while text-only rules are active.
                 $room['answer_seconds'] = $settings['answerSeconds'] ?? $room['answer_seconds'];
                 break;
@@ -312,18 +343,6 @@ final class Game
                 unset($players[$target]);
                 break;
 
-            case 'start':
-                $this->expectHost($room, $me);
-                $this->expectPhase($room, 'lobby');
-                $online = self::onlinePlayers($players, $now);
-                $waiting = array_filter($online, static fn(array $player): bool => !self::isReady($player, $now));
-                if (count($online) < 2 || $waiting !== []) {
-                    throw new GameError(409, 'players_not_ready', 'Mindestens zwei Personen müssen online und alle verbundenen Personen bereit sein.');
-                }
-                $pool = $this->catalog->prepare(self::decode($room['rules_json']));
-                $this->preload($room, $pool, 1);
-                break;
-
             case 'clipLoaded':
                 $this->expectRound($room, $payload);
                 $ok = self::boolean($payload, 'ok');
@@ -337,11 +356,12 @@ final class Game
                 $this->expectHost($room, $me);
                 $this->expectRound($room, $payload);
                 $this->expectPhase($room, 'preload');
-                if (!self::hasReplaceableError($players, $room['round_id'], $now)
-                    && $this->catalog->clip(self::decode($room['round_json'])['song']['clipFile']) !== null) {
-                    throw new GameError(409, 'clip_not_replaceable', 'Für diesen Clip ist kein Ersatz nötig.');
+                $round = self::decode($room['round_json']);
+                if (!$this->canReplaceClip($players, $room['round_id'], $round, $now)) {
+                    throw new GameError(409, 'clip_not_replaceable', ($round['isReplacement'] ?? false)
+                        ? 'Ihr habt den Clip in dieser Runde schon ersetzt.' : 'Für diesen Clip ist kein Ersatz nötig.');
                 }
-                $this->preload($room, $this->pool($room['code']), (int) $room['round_number']);
+                $this->preload($room, $this->pool($room['code']), (int) $room['round_number'], isReplacement: true);
                 break;
 
             case 'guess':
@@ -356,7 +376,7 @@ final class Game
                         throw new GameError(409, 'window_not_ready', 'Zum Mitraten brauchst du in diesem Spielfenster Ton und den aktuellen Clip.');
                     }
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
-                        $payload['windowId'] ?? '');
+                        self::timedChangeKey($payload), $payload['windowId'] ?? '');
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }
@@ -413,7 +433,7 @@ final class Game
         }
     }
 
-    private function preload(array &$room, array $pool, int $number): void
+    private function preload(array &$room, array $pool, int $number, bool $isReplacement = false): void
     {
         foreach ($pool as $index => $round) {
             if ($this->catalog->clip($round['song']['clipFile']) === null) {
@@ -422,6 +442,7 @@ final class Game
             $remaining = array_slice($pool, $index + 1);
             $totalRounds = min(self::TOTAL_ROUNDS, $number + count($remaining));
             $round['totalRounds'] = $totalRounds;
+            $round['isReplacement'] = $isReplacement;
             $this->query('UPDATE sg_rooms SET pool_json = ? WHERE code = ?', [
                 self::encode($remaining), $room['code'],
             ]);
@@ -518,7 +539,7 @@ final class Game
                 $round['savedInAnotherWindow'] = true;
             }
             if ($room['phase'] === 'preload' && $me === $room['host_id']) {
-                $round['canReplaceClip'] = self::hasReplaceableError($players, $room['round_id'], $now);
+                $round['canReplaceClip'] = $this->canReplaceClip($players, $room['round_id'], $snapshot, $now);
             }
             if ($round['reveal'] !== null && $round['answerEndsAt'] !== null) {
                 $round['myFeedback'] = TimedRound::feedback($snapshot, $rules, $me, $room['winner_id']);
@@ -528,6 +549,7 @@ final class Game
         return [
             'code' => $room['code'], 'phase' => $room['phase'], 'revision' => (int) $room['revision'],
             'serverTime' => $now, 'me' => $me, 'founderId' => $room['founder_id'], 'hostId' => $room['host_id'],
+            'lobbyEndsAt' => $room['lobby_ends_at'] === null ? null : (int) $room['lobby_ends_at'],
             ...Catalog::gameRules($rules, (int) $room['answer_seconds']),
             'players' => array_values(array_map(static fn(array $player): array => [
                 'id' => $player['id'], 'nickname' => $player['nickname'],
@@ -537,7 +559,7 @@ final class Game
                 'onlineWindows' => $player['windows']->onlineCount($now),
                 'clipStatus' => $player['windows']->clipProgress($room['round_id'], $now)['status'],
             ], $players)),
-            'round' => $round, 'totalRounds' => $totalRounds, 'notice' => $room['notice'],
+            'round' => $round, 'totalRounds' => $totalRounds, 'notice' => $room['catalog_error'] ?? $room['notice'],
             'previousReveal' => isset($room['previous_reveal_json']) ? self::decode($room['previous_reveal_json']) : null,
         ];
     }
@@ -571,14 +593,28 @@ final class Game
         return $player['has_consented'] && $player['windows']->allAudioEnabled($now);
     }
 
-    private static function hasReplaceableError(array $players, string $roundId, int $now): bool
+    private static function canStart(array $players, int $now): bool
     {
+        $online = self::onlinePlayers($players, $now);
+        foreach ($online as $player) {
+            if (!self::isReady($player, $now)) {
+                return false;
+            }
+        }
+        return count($online) >= 2;
+    }
+
+    private function canReplaceClip(array $players, string $roundId, array $snapshot, int $now): bool
+    {
+        if ($snapshot['isReplacement'] ?? false) {
+            return false;
+        }
         foreach ($players as $player) {
             if ($player['windows']->clipProgress($roundId, $now)['allowsReplacement']) {
                 return true;
             }
         }
-        return false;
+        return !$this->catalog->hasClipFile($snapshot['song']['clipFile']);
     }
 
     private static function isOnline(array $player, int $now): bool
@@ -636,12 +672,14 @@ final class Game
     private function saveRoom(array $room): void
     {
         $this->query(
-            'UPDATE sg_rooms SET phase = ?, revision = ?, host_id = ?, rules_json = ?, answer_seconds = ?, round_id = ?,
-             round_number = ?, round_json = ?, start_at = ?, ended_at = ?, winner_id = ?, award = ?,
+            'UPDATE sg_rooms SET phase = ?, revision = ?, host_id = ?, rules_json = ?, answer_seconds = ?,
+             lobby_ends_at = ?, catalog_error = ?, round_id = ?, round_number = ?, round_json = ?,
+             start_at = ?, ended_at = ?, winner_id = ?, award = ?,
              previous_reveal_json = ?, notice = ?, active_at = ? WHERE code = ?',
-            [$room['phase'], $room['revision'], $room['host_id'], $room['rules_json'], $room['answer_seconds'], $room['round_id'],
-                $room['round_number'], $room['round_json'], $room['start_at'], $room['ended_at'],
-                $room['winner_id'], $room['award'], $room['previous_reveal_json'], $room['notice'], $room['active_at'], $room['code']]
+            [$room['phase'], $room['revision'], $room['host_id'], $room['rules_json'], $room['answer_seconds'],
+                $room['lobby_ends_at'], $room['catalog_error'], $room['round_id'], $room['round_number'], $room['round_json'],
+                $room['start_at'], $room['ended_at'], $room['winner_id'], $room['award'],
+                $room['previous_reveal_json'], $room['notice'], $room['active_at'], $room['code']]
         );
     }
 
@@ -735,6 +773,18 @@ final class Game
             throw new GameError(400, 'invalid_payload', 'Die Spielaktion enthält ungültige Daten.');
         }
         return $payload[$key];
+    }
+
+    private static function timedChangeKey(array $payload): ?string
+    {
+        if (!array_key_exists('changeId', $payload)) {
+            return null; // Clients without a change ID submit a fresh edit each time.
+        }
+        $id = $payload['changeId'];
+        if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $id)) {
+            throw new GameError(400, 'invalid_payload', 'Die Kennung der Änderung ist ungültig.');
+        }
+        return ($payload['windowId'] ?? '') . ':' . ($payload['windowVersion'] ?? 1) . ':' . $id;
     }
 
     private static function answers(mixed $input): ?array
