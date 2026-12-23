@@ -12,7 +12,7 @@ export type MemberAction =
   | ({ action: 'ready'; ready: boolean; revision: number } & WindowAudio)
   | ({ action: 'audio' } & WindowAudio)
   | { action: 'removePlayer'; playerId: string; confirmedOfflineAt: number }
-  | { action: 'rematch' }
+  | { action: 'rematch'; rematchAt: number }
   | ({ action: 'clipLoaded'; roundId: string; ok: boolean } & WindowAudio)
   | ({ action: 'startCountdown'; roundId: string } & WindowAudio)
   | ({ action: 'finishEarly'; roundId: string; earlyFinishAt: number; earlyFinishTarget: EarlyFinishTarget } & WindowAudio)

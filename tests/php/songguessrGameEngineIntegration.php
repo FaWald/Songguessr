@@ -55,7 +55,7 @@ function gameTestReject(callable $call, int $status, ?string $code = null): void
 function gameTestRematch(Game $game, int &$now, array $finale, string $host, string $guest): array
 {
     $code = $finale['code'];
-    $rematch = ['action' => 'rematch', 'room' => $code];
+    $rematch = ['action' => 'rematch', 'room' => $code, 'rematchAt' => $finale['rematchAt']];
     $now += 9_999;
     gameTestReject(fn() => $game->action($host, $rematch), 409, 'rematch_too_early');
     $guestView = $game->status($guest, $code)['state'];
@@ -71,6 +71,11 @@ function gameTestRematch(Game $game, int &$now, array $finale, string $host, str
     $lobby = $game->action($host, $rematch)['state'];
     gameTestCheck($lobby['phase'] === 'lobby' && $lobby['rematchAt'] === null,
         'At exactly ten seconds the host may open the rematch lobby.');
+    foreach ([$lobby, $game->status($guest, $code)['state']] as $state) {
+        gameTestCheck($state['previousReveal'] === $finale['previousReveal']
+            && array_column($state['previousStandings'] ?? [], 'score', 'id') === array_column($finale['players'], 'score', 'id'),
+            'Participants must be able to read the final scores and last public reveal in the rematch lobby.');
+    }
     return $lobby;
 }
 
@@ -449,6 +454,7 @@ try {
     }
     gameTestCheck($preload['phase'] === 'finale' && $preload['round'] === null
         && $preload['totalRounds'] === 10 && $preload['notice'] === null, 'Tenth reveal did not lead to the normal finale.');
+    $firstRematchAt = $preload['rematchAt'];
     $rematch = gameTestRematch($game, $now, $preload, $lena, $ben);
     gameTestCheck($rematch['code'] === $code && $rematch['phase'] === 'lobby' && $rematch['lobbyEndsAt'] === null
         && $rematch['revision'] > $preload['revision']
@@ -457,7 +463,9 @@ try {
 
     $act($lena, 'rules', ['rules' => ['title' => 'off', 'artist' => 'off', 'year' => 'text']]);
     $preload = gameTestFirstPreload($game, $now, $code, [$lena, $ben], 4);
-    gameTestCheck($preload['previousReveal'] === null, 'A new game must not expose the previous game’s solution.');
+    gameTestCheck($preload['previousReveal'] === null && $preload['previousStandings'] === null,
+        'A new game must not expose the previous game’s solution or standings.');
+    gameTestReject(fn() => $act($lena, 'advance', ['roundId' => $tip['roundId']]), 409, 'stale_round');
     gameTestCheck($preload['round']['options'] instanceof stdClass && (array) $preload['round']['options'] === [],
         'Year-only text game did not serialize an empty options map.');
     $roundId = $preload['round']['id'];
@@ -682,13 +690,36 @@ try {
     gameTestReject(fn() => $act($lena, 'removePlayer', [
         'playerId' => $joined['me'], 'confirmedOfflineAt' => $now,
     ]), 409, 'invalid_phase');
-    $rematch = $act($lena, 'rematch')['state'];
-    $act($lena, 'removePlayer', ['playerId' => $joined['me'], 'confirmedOfflineAt' => $rematch['serverTime']]);
+    gameTestReject(fn() => $act($lena, 'rematch', ['rematchAt' => $firstRematchAt]), 409, 'stale_finale');
+    $rematch = $act($lena, 'rematch', ['rematchAt' => $exhausted['rematchAt']])['state'];
+    gameTestReady($game, $lena, $code, 9);
+    $running = gameTestReady($game, $ben, $code, 9);
+    $newGuest = $act($carla, 'join', ['nickname' => 'Carla'])['state'];
+    $cancelled = $game->status($ben, $code)['state'];
+    foreach ([$rematch, $running, $cancelled] as $state) {
+        gameTestCheck($state['previousReveal'] === $exhausted['previousReveal'] && $state['previousStandings'] === [
+            ['id' => $created['me'], 'nickname' => 'Lena', 'score' => 0],
+            ['id' => $joined['me'], 'nickname' => 'Ben', 'score' => 2],
+        ], 'The previous public result must survive a running timer and its cancellation.');
+    }
+    gameTestCheck($running['lobbyEndsAt'] === $now + 15_000 && $cancelled['lobbyEndsAt'] === null
+        && $newGuest['previousReveal'] === null && $newGuest['previousStandings'] === null,
+        'Carla joining must stop the timer without giving her the previous results.');
+    $now += 10_000;
+    $act($lena, 'removePlayer', ['playerId' => $joined['me'], 'confirmedOfflineAt' => $now]);
     $newBen = $act($replacement, 'join', ['nickname' => 'Ben'])['state'];
     gameTestCheck($newBen['me'] !== $joined['me'] && $newBen['players'][1]['id'] === $newBen['me']
         && $newBen['players'][1]['score'] === 0 && !$newBen['players'][1]['consented'] && !$newBen['players'][1]['ready']
-        && $newBen['round'] === null && $newBen['previousReveal'] === null,
+        && $newBen['round'] === null && $newBen['previousReveal'] === null && $newBen['previousStandings'] === null,
         'A replacement in the rematch lobby must start with a fresh seat and no earlier results.');
+
+    file_put_contents($catalogFile, json_encode(array_slice($demo, 0, 9), JSON_THROW_ON_ERROR));
+    gameTestReady($game, $lena, $code, 10);
+    $restarted = gameTestReady($game, $replacement, $code);
+    $blocked = gameTestLobbyExpiry($game, $now, $restarted, [$lena, $replacement]);
+    gameTestCheck($blocked['catalogBlocked'] && $blocked['previousStandings'] === $rematch['previousStandings']
+        && $blocked['previousReveal'] === $rematch['previousReveal'],
+        'A failed catalog check must leave the original standings and reveal available to Lena.');
 
     $ten = array_slice($demo, 0, 10);
     file_put_contents($catalogFile, json_encode($ten, JSON_THROW_ON_ERROR));

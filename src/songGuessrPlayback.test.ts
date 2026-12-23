@@ -71,7 +71,7 @@ function state(phase: Phase, revision: number, startAt: number | null = null): R
         ? { winnerId: 'p1', winnerNickname: 'Ada', points: 2, title: 'Title', artist: 'Artist', releaseYear: 2001 }
         : null,
     },
-    previousReveal: null, totalRounds: 10, notice: null, catalogBlocked: false,
+    previousReveal: null, previousStandings: null, totalRounds: 10, notice: null, catalogBlocked: false,
   };
 }
 

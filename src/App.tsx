@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { ANSWER_SECONDS } from './protocol';
-import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules, Standing } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
 
 type Controller = ReturnType<typeof useSongGuessr>;
@@ -397,7 +397,7 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
   );
 }
 
-function rankPlayers(players: Player[]) {
+function rankPlayers<T extends Standing>(players: T[]) {
   let rank = 0;
   let previousScore: number | undefined;
   return [...players].sort((a, b) => b.score - a.score).map((player, index) => {
@@ -895,7 +895,7 @@ function Solution({ reveal, children }: { reveal: Reveal; children?: ReactNode }
 
 function PreviousRevealPanel({ reveal }: { reveal: PreviousReveal }) {
   return (
-    <details className="panel stage-panel previous-reveal" aria-label="Letzte Auflösung">
+    <details className="panel stage-panel previous-result" aria-label="Letzte Auflösung">
       <summary>Letzte Auflösung · Runde {reveal.roundNumber}</summary>
       <p className="winner-line">
         {reveal.winnerNickname ? <><strong>{reveal.winnerNickname}</strong> gewinnt die Runde.</> : 'Kein Treffer.'}{' '}
@@ -935,32 +935,41 @@ function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomS
   );
 }
 
-function Finale({ room, controller }: { room: RoomState; controller: Controller }) {
-  const ranked = rankPlayers(room.players);
+function FinalStandings({ players, me, previous = false }: { players: Standing[]; me: string; previous?: boolean }) {
+  const ranked = rankPlayers(players);
   const winners = ranked.filter(({ player, rank }) => rank === 1 && player.score > 0).map(({ player }) => player.nickname);
-  const isHost = room.me === room.hostId;
+  const Heading = previous ? 'h2' : 'h1';
   return (
-    <section className="panel stage-panel result-panel" aria-labelledby="finale-heading">
+    <>
       <div className="result-top">
         <span className="phase-icon"><Icon name={winners.length ? 'trophy' : 'note'} size={29} /></span>
         <div>
-          <p className="eyebrow">Finale</p>
-          <h1 id="finale-heading">{winners.length > 1 ? 'Geteilter Sieg' : winners.length === 1 ? 'Sieg!' : 'Kein Sieg'}</h1>
+          {!previous && <p className="eyebrow">Finale</p>}
+          <Heading id="finale-heading">{winners.length > 1 ? 'Geteilter Sieg' : winners.length === 1 ? 'Sieg!' : 'Kein Sieg'}</Heading>
           {winners.length > 0 && (
             <p className="winner-line"><strong>{new Intl.ListFormat('de').format(winners)}</strong> {winners.length === 1 ? 'gewinnt' : 'gewinnen'} die Partie.</p>
           )}
         </div>
       </div>
-      <h2 className="rank-heading">Rangliste</h2>
+      {!previous && <h2 className="rank-heading">Rangliste</h2>}
       <ol className="rank-list">
         {ranked.map(({ player, rank }) => (
           <li key={player.id} className={rank === 1 && player.score > 0 ? 'rank-winner' : undefined}>
             <span className="rank-number"><span className="sr-only">Platz </span>{rank}</span>
-            <strong>{player.nickname} {player.id === room.me && <span className="person-tag">Du</span>}</strong>
+            <strong>{player.nickname} {player.id === me && <span className="person-tag">Du</span>}</strong>
             <span className="score"><strong>{player.score}</strong> Pkt.</span>
           </li>
         ))}
       </ol>
+    </>
+  );
+}
+
+function Finale({ room, controller }: { room: RoomState; controller: Controller }) {
+  const isHost = room.me === room.hostId;
+  return (
+    <section className="panel stage-panel result-panel" aria-labelledby="finale-heading">
+      <FinalStandings players={room.players} me={room.me} />
       <div className="result-actions">
         {isHost && (
           <button className="button button--primary" type="button" onClick={() => void controller.rematch()}
@@ -1009,6 +1018,12 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
                 reveal ? <RevealPanel reveal={reveal} room={room} controller={controller} />
                   : <section className="panel stage-panel"><h1>Auflösung</h1><p className="muted">Die Rundendaten werden geladen.</p></section>
               ) : <RoundDeck key={room.round?.id} room={room} controller={controller} />}
+          {phase === 'lobby' && room.previousStandings && (
+            <details className="panel stage-panel previous-result" aria-label="Rangliste der letzten Partie">
+              <summary>Rangliste der letzten Partie</summary>
+              <FinalStandings players={room.previousStandings} me={room.me} previous />
+            </details>
+          )}
           {phase !== 'reveal' && room.previousReveal && (
             <PreviousRevealPanel key={room.previousReveal.roundId} reveal={room.previousReveal} />
           )}
