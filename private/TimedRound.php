@@ -48,14 +48,14 @@ final class TimedRound
             // A choice from any window must not replace text or supersede a queued text edit.
             $answers += $previous['answers'] ?? [];
         }
+        ['correctCategories' => $correct, 'complete' => $complete] = Catalog::evaluateTip($round, $rules, $answers, $catalog);
         // The locked room revision orders new hits accepted in the same millisecond.
-        $hit = Catalog::correct($round, $rules, $answers, $catalog)
-            ? ($previous['hit'] ?? [$now, $revision])
-            : null;
+        $hit = $complete ? ($previous['hit'] ?? [$now, $revision]) : null;
         $response = $choiceOnly && $previous !== null
             ? $previous : ['windowId' => $windowId, 'revision' => $choiceOnly ? 0 : $revision];
         $response['answers'] = $answers;
         $response['hit'] = $hit;
+        $response['correctCategories'] = $correct;
         $round['responses'][$playerId] = $response;
     }
 

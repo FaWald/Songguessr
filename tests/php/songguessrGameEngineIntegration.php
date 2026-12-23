@@ -23,6 +23,7 @@ require_once __DIR__ . '/timedSelection.php';
 require_once __DIR__ . '/timedMixed.php';
 require_once __DIR__ . '/timedTransactions.php';
 require_once __DIR__ . '/roomCleanup.php';
+require_once __DIR__ . '/roundPoints.php';
 
 function gameTestDb(): PDO
 {
@@ -196,7 +197,7 @@ function gameTestSimultaneous(
     return $results;
 }
 
-function gameTestInputRace(PDO $db, Game $game, array $identities, array $payload, int $now): void
+function gameTestInputRace(PDO $db, Game $game, array $identities, array $payload, int $now): int
 {
     $entries = gameTestSimultaneous($db, $identities, $payload, $now);
     $outcomes = array_column($entries, 'guess');
@@ -205,6 +206,8 @@ function gameTestInputRace(PDO $db, Game $game, array $identities, array $payloa
 
     $winner = $entries[0]['guess'] === 'won' ? 0 : 1;
     $won = $entries[$winner]['state'];
+    // If Lena wins, Ben's last accepted attempt was the two-category tip before the race.
+    $expectedScores = $winner === 0 ? [3, 2] : [0, 3];
     $identity = $identities[$winner];
     $retry = $game->action($identity, $payload);
     $doubleClick = gameTestSimultaneous($db, [$identity, $identity], $payload, $now);
@@ -219,9 +222,10 @@ function gameTestInputRace(PDO $db, Game $game, array $identities, array $payloa
             && $state['revision'] === $won['revision'], 'A repeated guess changed the completed round.');
         gameTestCheck($state['round']['reveal'] === $won['round']['reveal'] && $state['round']['reveal']['winnerId'] === $won['me'],
             'Both players must see the same winner and reveal, including after retries and reloads.');
-        gameTestCheck($state['round']['reveal']['points'] === 3 && $scores[$won['me']] === 3 && array_sum($scores) === 3,
-            'Only the winning player should receive three points, exactly once.');
+        gameTestCheck($state['round']['reveal']['points'] === 3 && $scores[$won['me']] === 3 && array_values($scores) === $expectedScores,
+            'Only the winning player should receive three points; the losing submission cannot replace the last accepted tip.');
     }
+    return array_sum($expectedScores);
 }
 
 $db = gameTestDb();
@@ -276,6 +280,12 @@ try {
     gameTestLobbyReadiness($game, $now, $rooms);
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
     gameTestInputWindows($game, $now, $rooms, $lena, $ben);
+    gameTestLastInputPoints($game, $now, $rooms, $lena, $ben);
+    gameTestPartialDeadline($db, $game, $now, $rooms, $lena, $ben);
+    gameTestStableCatalogPoints($game, $now, $rooms, $lena, $ben, $catalogFile);
+    gameTestLegacyTimedAnswers($db, $game, $now, $rooms, $lena, $ben);
+    gameTestLegacyReveal($db, $game, $now, $rooms, $lena, $ben);
+    gameTestAbandonedPartialInput($game, $now, $rooms, $lena, $ben);
     gameTestPreloadWait($game, $now, $rooms, $lena, $ben);
     gameTestEarlyFinish($db, $game, $now, $rooms, $lena, $ben);
     gameTestBlockedStart($game, $now, $rooms, $lena, $ben);
@@ -421,6 +431,7 @@ try {
     $recordings = array_column($demo, 'id', 'clipFile');
     $recordings[$demo[11]['clipFile']] = $demo[0]['id'];
     $played = [$recordings[basename($brokenClip)] => true];
+    $totalScore = 0;
     for ($number = 1; $number <= 10; $number++) {
         $roundId = $preload['round']['id'];
         $snapshot = gameTestSnapshot($db, $code);
@@ -469,15 +480,16 @@ try {
             $hostView = $game->status($lena, $code);
             gameTestCheck(!isset($hostView['guess']) && !str_contains(json_encode($hostView, JSON_THROW_ON_ERROR), 'Andere Band'),
                 'An incorrect guess or its feedback leaked to the other player.');
-            gameTestInputRace($db, $game, [$lena, $ben], ['action' => 'guess', 'room' => $code] + $tip, $now);
+            $totalScore = gameTestInputRace($db, $game, [$lena, $ben], ['action' => 'guess', 'room' => $code] + $tip, $now);
         } else {
             $now = $startAt;
             gameTestCheck($act($lena, 'guess', $tip)['guess'] === 'won', 'Correct input guess rejected.');
+            $totalScore += 3;
         }
         // Ben only polls during the first reveal.
         $reveal = $game->status($number === 1 ? $ben : $lena, $code)['state'];
         gameTestCheck($reveal['phase'] === 'reveal' && $reveal['round']['reveal']['points'] === 3
-            && array_sum(array_column($reveal['players'], 'score')) === 3 * $number, 'Incorrect reveal or score.');
+            && array_sum(array_column($reveal['players'], 'score')) === $totalScore, 'Incorrect reveal or score.');
         gameTestReject(fn() => $game->clip($ben, $code, $roundId), 404, 'clip_not_found');
         foreach ([124, 4_999] as $elapsed) {
             $now = $reveal['serverTime'] + $elapsed;

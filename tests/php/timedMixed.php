@@ -35,9 +35,14 @@ function gameTestNachtbusReveal(Game $game, int &$now, array &$rooms, string $le
         $hostEnd = $game->status($lena, $code);
         $guestEnd = $game->status($ben, $code);
         gameTestCheck($closed['guess'] === 'closed', 'An edit arriving at 15,000 ms cannot count.');
+        $guestPoints = $feedback === 'late' ? 2 : 1;
         $shared = [
             'winnerId' => $start['hostId'], 'winnerNickname' => 'Lena', 'points' => 2,
             'title' => 'Nachtbus', 'artist' => 'Neonhafen', 'releaseYear' => 2014,
+            'awards' => [
+                ['id' => $start['hostId'], 'nickname' => 'Lena', 'points' => 2],
+                ['id' => $guestEnd['state']['me'], 'nickname' => 'Ben', 'points' => $guestPoints],
+            ],
         ];
         foreach ([
             [$hostEnd, ' neonhafen ', 'correct'],
@@ -46,10 +51,10 @@ function gameTestNachtbusReveal(Game $game, int &$now, array &$rooms, string $le
         ] as [$reply, $artist, $verdict]) {
             $state = $reply['state'];
             $end = $state['round'];
-            gameTestCheck($state['phase'] === 'reveal' && array_column($state['players'], 'score') === [2, 0]
+            gameTestCheck($state['phase'] === 'reveal' && array_column($state['players'], 'score') === [2, $guestPoints]
                 && $end['reveal'] === $shared && $end['advanceAt'] === $now + 5_000 && $end['myFeedback'] === $verdict
                 && (array) $end['myAnswers'] === ['title' => $title, 'artist' => $artist],
-                "Expected Lena's 2:0 win and private feedback '$verdict' for '$artist'.");
+                "Expected Lena to win with a 2:$guestPoints score and private feedback '$verdict' for '$artist'.");
         }
 
         // Each spelling differs from the public solution so a leak anywhere in a response is observable.
@@ -64,11 +69,11 @@ function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $l
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
     foreach ([
-        ['Andere Band', 'Neonhafen', 'Lena', [2, 0]],
-        ['', 'Neonhafen', 'Lena', [2, 0]],
-        ['Neon Hafen', 'Neonhafen', 'Ben', [0, 2]],
-        ["  NEONHAFEN\t", '  Neon   HAFEN ', 'Ben', [0, 2]],
-    ] as [$edit, $final, $winner, $scores]) {
+        ['Andere Band', 'Neonhafen', 'Lena'],
+        ['', 'Neonhafen', 'Lena'],
+        ['Neon Hafen', 'Neonhafen', 'Ben'],
+        ["  NEONHAFEN\t", '  Neon   HAFEN ', 'Ben'],
+    ] as [$edit, $final, $winner]) {
         ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $deadline = $round['startAt'] + 15_000;
@@ -96,7 +101,7 @@ function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $l
         $now = $deadline;
         $end = $game->status($lena, $code)['state'];
         gameTestCheck($end['phase'] === 'reveal' && $end['round']['reveal']['winnerNickname'] === $winner
-            && array_column($end['players'], 'score') === $scores,
+            && array_column($end['players'], 'score') === [2, 2],
             "Expected $winner to win after Ben changed the band to '$edit' at second 7 and '$final' at 12.");
     }
 }
@@ -180,8 +185,9 @@ function gameTestMixedFormats(Game $game, int &$now, array &$rooms, string $lena
 
         $now = $round['startAt'] + 10_000;
         $end = $game->status($ben, $code)['state'];
+        $points = count($correct);
         gameTestCheck($end['phase'] === 'reveal' && $end['round']['myFeedback'] === 'incomplete'
-            && $end['round']['reveal']['winnerNickname'] === 'Lena' && array_column($end['players'], 'score') === [count($correct), 0],
-            'Only the complete answer should score after clearing ' . $text . ' in ' . implode('/', $rules));
+            && $end['round']['reveal']['winnerNickname'] === 'Lena' && array_column($end['players'], 'score') === [$points, $points - 1],
+            'Clearing ' . $text . ' loses its point and the round win in ' . implode('/', $rules));
     }
 }

@@ -167,7 +167,7 @@ test('a definitively rejected choice can be replaced before the deadline', async
   await expect(first).toBeDisabled();
 });
 
-test('two browsers retain one timed award after a replay, concurrent hits and a late deletion', async ({ site }) => {
+test('two browsers retain their timed points after a replay, concurrent hits and a late deletion', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { room, round, song } = await startSelection(lena, ben, { title: 'off', artist: 'text', year: 'choice' });
   const peer = await ben.api.onRaceServer();
@@ -186,7 +186,7 @@ test('two browsers retain one timed award after a replay, concurrent hits and a 
   expect(JSON.stringify([replay, host, guest])).not.toMatch(/"(winnerId|hit|myFeedback|changeId|acceptedChanges)":/);
   const hostFirst = host.state.revision < guest.state.revision;
   const winnerId = hostFirst ? host.state.me : guest.state.me;
-  const expected = hostFirst ? { Lena: 2, Ben: 0 } : { Lena: 0, Ben: 2 };
+  const expected = { Lena: 2, Ben: 2 };
 
   // Let the three requests below reach the deadline before either browser's regular polls.
   await Promise.all([lena, ben].map(async ({ page }) => {
@@ -317,7 +317,7 @@ test('two early hits play until the deadline and a stalled poll cannot extend th
     await expect(result).toContainText('Lena gewinnt die Runde.');
     await expect(result).toContainText('+3 Punkte');
     await expect(result.getByText(page === lena.page ? 'Richtig' : 'Richtig, aber zu spät', { exact: true })).toBeVisible();
-    expect(scores(await api.status(room))).toEqual({ Lena: 3, Ben: 0 });
+    expect(scores(await api.status(room))).toEqual({ Lena: 3, Ben: 3 });
   }
 });
 

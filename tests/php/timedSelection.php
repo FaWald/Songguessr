@@ -47,8 +47,8 @@ function gameTestEarlyGuesses(Game $game, int &$now, array &$rooms, string $lena
         $end = $game->action($ben, $tip);
         gameTestCheck($end['guess'] === 'closed' && $end['state']['phase'] === 'reveal'
             && (!$timed || $end['state']['round']['myFeedback'] === 'late')
-            && array_column($end['state']['players'], 'score') === ($timed ? [1, 0] : [0, 1]),
-            "Only the first accepted hit can score, once, regardless of Ben's early attempts ($mode).");
+            && array_column($end['state']['players'], 'score') === ($timed ? [1, 1] : [0, 1]),
+            "The first accepted hit wins, regardless of Ben's early attempts; each accepted correct answer scores once ($mode).");
     }
 }
 
@@ -119,9 +119,9 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
         $late = $change($ben, $wrong);
         $end = $game->status($lena, $code)['state'];
         gameTestCheck($late['guess'] === 'closed' && $end['round']['reveal']['winnerNickname'] === 'Ben'
-            && $end['round']['reveal']['points'] === $points && array_column($end['players'], 'score') === [0, $points]
+            && $end['round']['reveal']['points'] === $points && array_column($end['players'], 'score') === [$points, $points]
             && $late['state']['round']['reveal'] === $end['round']['reveal'],
-            "Ben's first correct choice must count for a single award of $points.");
+            "Ben's first choice keeps his earliest hit, and both accepted hits earn $points.");
         gameTestCheck($end['round']['myFeedback'] === 'late' && $late['state']['round']['myFeedback'] === 'correct'
             && (array) $late['state']['round']['myAnswers'] === $correct,
             'Each player must see their own verdict and the late change must not replace the accepted answer.');
@@ -154,7 +154,7 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
             && (array) $end['round']['myAnswers'] === $answer && $end['round']['myFeedback'] === 'late',
             "A deletion at $lateAt ms must leave the answer accepted at 14,999 ms intact.");
         gameTestCheck(!$end['players'][1]['online'] && $end['round']['reveal']['winnerNickname'] === 'Ben'
-            && array_column($end['players'], 'score') === [0, 1],
+            && array_column($end['players'], 'score') === [1, 1],
             'The first correct answer still wins while its owner is offline.');
     }
 }

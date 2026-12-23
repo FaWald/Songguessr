@@ -67,7 +67,7 @@ test('players with the same nicknames in two rooms keep separate clips, private 
         await expect(player.page.getByRole('textbox', { name: 'Interpret / Band' })).toHaveValue(artist);
       } else {
         expect(state.phase).toBe('reveal');
-        expect(scores(state)).toEqual(winner === 'Lena' ? { Lena: 2, Ben: 0 } : { Lena: 0, Ben: 2 });
+        expect(scores(state)).toEqual(winner === 'Lena' ? { Lena: 2, Ben: 1 } : { Lena: 1, Ben: 2 });
         expect(round.reveal?.winnerNickname).toBe(winner);
         expect(round.myFeedback).toBe(feedback);
         expect(JSON.stringify(state)).not.toContain(feedback === 'correct' ? '"wrong"' : '"correct"');
@@ -88,5 +88,5 @@ test('players with the same nicknames in two rooms keep separate clips, private 
   }
   await advanceRoomTime(second.code, 60_000, [otherLena.api, otherBen.api]);
   await checkGroup(second, 'Ben');
-  expect(scores(await ben.api.status(first.code))).toEqual({ Lena: 2, Ben: 0 });
+  expect(scores(await ben.api.status(first.code))).toEqual({ Lena: 2, Ben: 1 });
 });

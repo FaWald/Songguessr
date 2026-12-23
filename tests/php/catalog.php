@@ -72,7 +72,7 @@ $right = ['title' => $sample['correctOptions']['title'], 'artist' => ' neonhafen
 catalogCheck(Catalog::correct($sample, $mixed, $right), 'Mixed choice and folded text must match.');
 catalogCheck(Catalog::correct($sample, $mixed, [...$right, 'artist' => "\u{00A0}NEON\t\u{202F}HAFEN\u{3000}"]),
     'Artist alias must match Unicode whitespace and case.');
-catalogCheck(!Catalog::correct($sample, $mixed, [...$right, 'artist' => 'andere Band']), 'No partial credit.');
+catalogCheck(!Catalog::correct($sample, $mixed, [...$right, 'artist' => 'andere Band']), 'A partial match is not a full hit.');
 catalogCheck(!Catalog::correct($sample, $mixed, [...$right, 'title' => 'Nachtbus']), 'Choice labels are not IDs.');
 catalogCheck(!Catalog::correct($sample, $mixed, ['title' => $right['title']]), 'Active answers cannot be absent.');
 catalogCheck(!Catalog::correct($sample, [], []), 'Empty rules cannot win a round.');

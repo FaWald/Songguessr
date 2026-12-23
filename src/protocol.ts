@@ -41,7 +41,8 @@ export interface AnswerOption {
 export interface Reveal {
   winnerId: string | null;
   winnerNickname: string | null;
-  points: number;
+  points: number; // The round winner's award, also recorded in older reveals.
+  awards?: Array<{ id: string; nickname: string; points: number }>;
   title: string;
   artist: string;
   releaseYear: number;
@@ -69,6 +70,7 @@ export interface Round {
   myAnswerRevision?: number; // Revision of the last full draft; confirming a choice alone leaves it unchanged.
   savedInAnotherWindow?: boolean;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
+  myCorrectCategories?: Category[];
   options: Partial<Record<Category, AnswerOption[]>>;
   reveal: Reveal | null;
 }
