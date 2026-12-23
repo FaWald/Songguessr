@@ -5,10 +5,11 @@ function gameTestNachtbusReveal(Game $game, int &$now, array &$rooms, string $le
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
     foreach (['wrong' => 'Eine andere Band', 'late' => 'Neon Hafen'] as $feedback => $band) {
-        $start = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
+        $start = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
         ['code' => $code, 'round' => $round] = $start;
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $edit = static fn(string $who, string $artist): array => $game->action($who, [
+            'changeId' => bin2hex(random_bytes(8)),
             'action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => ['title' => $title, 'artist' => $artist],
         ]);
 
@@ -68,7 +69,7 @@ function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $l
         ['Neon Hafen', 'Neonhafen', 'Ben', [0, 2]],
         ["  NEONHAFEN\t", '  Neon   HAFEN ', 'Ben', [0, 2]],
     ] as [$edit, $final, $winner, $scores]) {
-        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
+        ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $deadline = $round['startAt'] + 15_000;
         gameTestCheck($round['answerEndsAt'] === $deadline, 'Title choice and artist input must share a 15-second deadline.');
@@ -83,7 +84,8 @@ function gameTestMixedContinuity(Game $game, int &$now, array &$rooms, string $l
         ] as [$second, $who, $artist]) {
             $now = $round['startAt'] + $second * 1_000;
             $answers = compact('title', 'artist');
-            $reply = $game->action($who, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+            $reply = $game->action($who, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
+                'changeId' => "edit-$second", 'answers' => $answers]);
             $state = $reply['state'];
             gameTestCheck($reply['guess'] === 'saved' && $state['phase'] === 'playing'
                 && (array) $state['round']['myAnswers'] === $answers && !isset($state['round']['myFeedback'])
@@ -104,14 +106,15 @@ function gameTestTimedWindows(Game $game, int &$now, array &$rooms, string $lena
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
     $second = ['windowId' => 'second'];
     foreach ([[[], $second], [$second, []]] as [$earlier, $later]) {
-        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
+        ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $edit = static fn(array $window, string $artist): array => $game->action($ben, $window + [
+            'changeId' => bin2hex(random_bytes(8)),
             'action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => ['title' => $title, 'artist' => $artist],
         ]);
         $now = $round['startAt'];
         $first = $edit([], 'Erste Band')['state'];
-        $game->status($ben, $code, 'second', 1, true, 1);
+        $game->status($ben, $code, gameTestAudio(true, 1, 'second'));
         gameTestReject(fn() => $edit($second, 'Ohne Clip'), 409, 'window_not_ready');
         $game->action($ben, $second + ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'],
             'ok' => true, 'audioEnabled' => false, 'audioSequence' => 2]);
@@ -119,7 +122,7 @@ function gameTestTimedWindows(Game $game, int &$now, array &$rooms, string $lena
 
         $now += 8_500;
         $main = $edit([], 'Zweite Band');
-        $back = $game->status($ben, $code, 'second', 1, true, 3)['state'];
+        $back = $game->status($ben, $code, gameTestAudio(true, 3, 'second'))['state'];
         gameTestCheck($main['guess'] === 'saved' && $back['me'] === $first['me'] && $back['players'][1]['onlineWindows'] === 2
             && $back['round']['myAnswers']->artist === 'Zweite Band' && (array) $back['round']['options'] === (array) $round['options']
             && $back['round']['answerEndsAt'] - $back['serverTime'] === 6_500,
@@ -133,7 +136,7 @@ function gameTestTimedWindows(Game $game, int &$now, array &$rooms, string $lena
         $edit($later, 'Neonhafen');
         $now++;
         $late = $edit($earlier, 'Zu spät');
-        $reloaded = $game->status($ben, $code, 'second', 2, false, 1)['state'];
+        $reloaded = $game->status($ben, $code, gameTestAudio(false, 1, 'second', 2))['state'];
         foreach ([$late['state'], $reloaded] as $end) {
             gameTestCheck($late['guess'] === 'closed' && $end['phase'] === 'reveal' && $end['me'] === $first['me']
                 && $end['round']['myAnswers']->artist === 'Neonhafen' && array_column($end['players'], 'score') === [0, 2],
@@ -151,9 +154,9 @@ function gameTestMixedFormats(Game $game, int &$now, array &$rooms, string $lena
         if ($text === false || $choice === false) {
             continue;
         }
-        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+        ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
         $save = static fn(string $who, array $answers): array => $game->action($who,
-            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'changeId' => bin2hex(random_bytes(8)), 'answers' => $answers]);
         $correct = array_intersect_key($song, array_diff($rules, ['off']));
         foreach ($round['options'] as $category => $options) {
             $correct[$category] = array_column($options, 'id', 'label')[$song[$category]];

@@ -4,27 +4,62 @@ declare(strict_types=1);
 function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
     $tip = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id']];
     $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
     $hit = $tip + ['changeId' => 'first-hit', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']];
     $clear = $tip + ['changeId' => 'clear', 'answers' => []];
 
     $now = $round['startAt'] - 1;
+    $delayed = $tip + ['changeId' => 'early-draft', 'windowId' => 'early-window', 'answers' => ['artist' => 'Falsche Band']];
+    $game->action($ben, ['action' => 'clipLoaded', 'ok' => true] + gameTestAudio(true, 1, 'early-window') + $tip);
+    gameTestCheck($game->action($ben, $delayed)['guess'] === 'closed', 'The second window played early.');
     gameTestCheck($game->action($ben, $hit)['guess'] === 'closed', 'A premature change cannot be accepted.');
     $now++;
     foreach (['', null, [], str_repeat('a', 65)] as $invalid) {
         gameTestReject(fn() => $game->action($ben, ['changeId' => $invalid] + $hit), 400, 'invalid_payload');
     }
+    foreach ([-1, null, '0', false] as $invalid) {
+        gameTestReject(fn() => $game->action($ben, $hit + ['expectedAnswerRevision' => $invalid]), 400, 'invalid_payload');
+    }
     gameTestReject(fn() => $game->action($ben, ['answers' => ['title' => 'Nachtbus']] + $hit), 422, 'invalid_answers');
     $saved = $game->action($ben, $hit);
     gameTestCheck((array) $saved['state']['round']['myAnswers'] === $hit['answers'],
         'An early or invalid attempt must not consume the change ID.');
+    // The early window still has no poll showing the other window’s save.
+    $retried = $game->action($ben, $delayed + ['expectedAnswerRevision' => 0]);
+    gameTestCheck($retried['guess'] === 'superseded' && $retried['state']['revision'] === $saved['state']['revision']
+        && (array) $retried['state']['round']['myAnswers'] === $hit['answers'],
+        'An automatic countdown retry must not overwrite another window’s newer hit.');
+    $saveRevision = $saved['state']['revision'];
+    gameTestCheck(($retried['state']['round']['myAnswerRevision'] ?? null) === $saveRevision
+        && !isset($game->status($lena, $code)['state']['round']['myAnswerRevision']),
+        'Only Ben’s own windows can distinguish his save revision from other room activity.');
+    $check = ['pendingChangeId' => 'first-hit', 'roundId' => $round['id']];
+    $confirmed = $game->status($ben, $code, $check + $clear);
+    gameTestCheck(($confirmed['pendingChangeAccepted'] ?? null) === true
+        && (array) $confirmed['state']['round']['myAnswers'] === $hit['answers'] && !isset($confirmed['guess'])
+        && !str_contains(json_encode($confirmed, JSON_THROW_ON_ERROR), 'first-hit'),
+        'A poll can acknowledge this window’s specific edit without returning its ID or applying an action.');
+    foreach ([$check + ['windowId' => 'second'], ['pendingChangeId' => 'different-hit'] + $check,
+        ['roundId' => 'other-round'] + $check] as $other) {
+        gameTestCheck(empty($game->status($ben, $code, $other)['pendingChangeAccepted']),
+            'An acknowledgement cannot transfer across windows, edits or rounds.');
+    }
     $now++;
-    $cleared = $game->action($ben, $clear)['state'];
+    $cleared = $game->action($ben, $clear + ['expectedAnswerRevision' => $saveRevision])['state'];
+    gameTestCheck((array) $cleared['round']['myAnswers'] === [], 'The guarded correction is still current.');
+    $obsolete = $game->action($ben, $delayed + ['expectedAnswerRevision' => $saveRevision]);
+    gameTestCheck($obsolete['guess'] === 'superseded' && (array) $obsolete['state']['round']['myAnswers'] === [],
+        'An edit waiting for the clip confirmation must not undo a different window’s correction.');
+    $retried = $game->action($ben, $delayed + ['expectedAnswerRevision' => 0]);
+    gameTestCheck($retried['guess'] === 'superseded' && (array) $retried['state']['round']['myAnswers'] === [],
+        'A saved deletion is also newer than a countdown retry.');
     $now++;
+    gameTestReject(fn() => $game->action($ben, $tip + ['answers' => $hit['answers']]), 400, 'invalid_payload');
     $retry = $game->action($ben, $hit);
     gameTestCheck($retry['guess'] === 'saved' && $retry['state']['revision'] === $cleared['revision']
+        && $retry['state']['round']['myAnswerRevision'] === $cleared['revision']
         && (array) $retry['state']['round']['myAnswers'] === [],
         'Retrying an accepted change must return the current cleared answer without restoring the hit.');
 
@@ -32,7 +67,7 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $now++;
     $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'windowId' => 'second',
         'ok' => true, 'audioEnabled' => true, 'audioSequence' => 1];
-    $game->status($ben, $code, 'second');
+    $game->status($ben, $code, ['windowId' => 'second']);
     $game->action($ben, $loaded);
     $otherTab = $hit + ['windowId' => 'second'];
     $selected = $game->action($ben, $otherTab)['state'];
@@ -41,7 +76,7 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $now++;
     $game->action($lena, $hit);
     $now++;
-    $game->status($ben, $code, 'second', 2);
+    $game->status($ben, $code, ['windowId' => 'second', 'windowVersion' => 2]);
     $game->action($ben, ['windowVersion' => 2] + $loaded);
     $alias = ['title' => $title, 'artist' => 'Neon Hafen'];
     $edited = $game->action($ben, ['windowVersion' => 2, 'answers' => $alias] + $otherTab)['state'];
@@ -60,7 +95,7 @@ function gameTestTimedTies(PDO $db, Game $game, int &$now, array &$rooms, string
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
     foreach ([[$lena, $ben], [$ben, $lena], null] as $order) {
-        $start = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+        $start = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
         ['code' => $code, 'round' => $round] = $start;
         $title = array_column($round['options']->title, 'id', 'label')['Nachtbus'];
         $hit = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
@@ -129,7 +164,7 @@ function gameTestStaleTip(Game $game, string $who, array $tip, array $before): v
 function gameTestTimedAdvance(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $year = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $year, 10);
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $year, 10);
     $now = $round['startAt'];
     $tip = ['roundId' => $round['id'], 'changeId' => 'year',
         'answers' => ['year' => array_column($round['options']->year, 'id', 'label')['2014']]];

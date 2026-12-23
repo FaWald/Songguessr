@@ -209,8 +209,7 @@ if (($argv[1] ?? null) === '--action-worker') {
     try {
         $reply = isset($payload['action'])
             ? $game->action($argv[2], $payload)
-            : $game->status($argv[2], $payload['room'], $payload['windowId'] ?? null, $payload['windowVersion'] ?? 1,
-                $payload['audioEnabled'] ?? null, $payload['audioSequence'] ?? null);
+            : $game->status($argv[2], $payload['room'], $payload);
         echo json_encode($reply, JSON_THROW_ON_ERROR);
     } catch (GameError $error) {
         echo json_encode(['error' => $error->errorCode], JSON_THROW_ON_ERROR);
@@ -239,6 +238,7 @@ try {
     gameTestLobbyTimeout($game, $now, $rooms, $lena, $ben);
     gameTestLobbyReadiness($game, $now, $rooms);
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
+    gameTestInputWindows($game, $now, $rooms, $lena, $ben);
     gameTestPreloadWait($game, $now, $rooms, $lena, $ben);
     gameTestEarlyFinish($db, $game, $now, $rooms, $lena, $ben);
     gameTestBlockedStart($game, $now, $rooms, $lena, $ben);
@@ -494,7 +494,7 @@ try {
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $roundId, 'ok' => true,
         'audioEnabled' => true, 'audioSequence' => 5])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The returning second seat should complete preload.');
-    $now += 26_000;
+    gameTestStayOnline($game, $now, $code, $now + 26_000, $ben);
     $playing = $game->status($ben, $code)['state'];
     gameTestStaleTip($game, $ben, $tip, $playing); // The last correct tip from the previous game.
     gameTestCheck($playing['hostId'] === $joined['me'] && $playing['phase'] === 'playing', 'Host role did not transfer to the online player.');
@@ -508,7 +508,7 @@ try {
             && $open['answerSeconds'] === null && array_column($open['players'], 'score') === [0, 0],
             'Year-only guesses must remain open and unscored after repeated wrong years.');
     }
-    $now = $countdown['round']['startAt'] + 120_000;
+    gameTestStayOnline($game, $now, $code, $countdown['round']['startAt'] + 120_000, $ben);
     $won = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['year' => (string) $year]]);
     gameTestCheck($won['guess'] === 'won' && $won['state']['phase'] === 'reveal' && $won['state']['round']['reveal']['points'] === 1
         && array_column($won['state']['players'], 'score') === [0, 1]
@@ -550,7 +550,7 @@ try {
     $exhausted = $act($lena, 'advance', ['roundId' => $shortId])['state'];
     gameTestCheck($exhausted['phase'] === 'finale' && $exhausted['totalRounds'] === 2 && $exhausted['notice'] === $short['notice']
         && array_column($exhausted['players'], 'score') === [0, 2], 'The shortened party lost scores or did not enter the finale.');
-    $anotherTab = $game->status($ben, $code, 'second-tab')['state'];
+    $anotherTab = $game->status($ben, $code, ['windowId' => 'second-tab'])['state'];
     gameTestCheck($anotherTab['me'] === $joined['me'] && array_column($anotherTab['players'], 'score') === [0, 2],
         'A new tab in an existing session must see the same seat and earned points.');
     gameTestCheck($game->status($outsider, $other['code'])['state']['revision'] === $other['revision'], 'The other room was mutated.');
@@ -567,7 +567,7 @@ try {
     // Lena's first window goes silent while her second stays connected for over 25 seconds.
     for ($i = 0; $i < 3; $i++) {
         $now += 8_500;
-        $game->status($lena, $lobbyCode, 'second');
+        $game->status($lena, $lobbyCode, ['windowId' => 'second']);
         $game->status($ben, $lobbyCode);
         $active = $game->status($carla, $lobbyCode)['state'];
     }
@@ -591,7 +591,14 @@ try {
     gameTestCheck(($founder['founderId'] ?? null) === $founder['me'] && ($decision['founderId'] ?? null) === $founder['me']
         && $decision['hostId'] === $benId, 'Ben must remain acting host while Lena keeps the founder seat.');
 
+    gameTestStayOnline($game, $now, $lobbyCode, $now + 25_001, $carla);
+    $returnedDeputy = $game->status($ben, $lobbyCode)['state'];
+    gameTestCheck($returnedDeputy['hostId'] === $returnedDeputy['players'][2]['id'],
+        'Carla must take over at 25 seconds before Ben’s returning heartbeat can renew his host role.');
+    gameTestReject(fn() => $lobbyAction($ben, 'rules', ['rules' => $alternative]), 403, 'host_only');
+
     $handback = $lobbyAction($lena, 'rules', ['windowId' => 'first', 'rules' => $alternative]);
+    gameTestReject(fn() => $lobbyAction($carla, 'rules', ['rules' => $defaults]), 403, 'host_only');
     gameTestReject(fn() => $lobbyAction($ben, 'rules', ['rules' => $defaults, 'answerSeconds' => 30]), 403, 'host_only');
     gameTestReject(fn() => $lobbyAction($ben, 'removePlayer', [
         'playerId' => $absentGuest, 'confirmedOfflineAt' => $decision['serverTime'],
@@ -629,18 +636,19 @@ try {
         && in_array($members[5]['nickname'], ['Finn', 'Gabi'], true),
         'Concurrent guests must leave exactly six distinct seats.');
     $loser = $members[5]['nickname'] === 'Finn' ? $candidates[1] : $candidates[0];
-    gameTestReject(fn() => $game->status($loser, $fullCode, 'first-tab'), 403, 'not_member');
+    gameTestReject(fn() => $game->status($loser, $fullCode, ['windowId' => 'first-tab']), 403, 'not_member');
     $second = $fullAction($ben, 'join', ['nickname' => 'Different', 'windowId' => 'second-tab'])['state'];
     gameTestCheck($second['me'] === $benSeat && $second['players'][1]['onlineWindows'] === 2
         && array_column($second['players'], 'nickname') === array_column($members, 'nickname'),
         'Rejoining a full lobby from another window must preserve the original seat and name.');
-    $game->status($ben, $fullCode, 'first-tab', 2);
+    $reloadedTab = ['windowId' => 'first-tab', 'windowVersion' => 2];
+    $game->status($ben, $fullCode, $reloadedTab);
     $now += 100;
-    $game->status($ben, $fullCode, 'second-tab');
+    $game->status($ben, $fullCode, ['windowId' => 'second-tab']);
     $now += 9_899;
-    gameTestReject(fn() => $game->status($ben, $fullCode, 'first-tab', 1), 409, 'stale_window');
-    gameTestReject(fn() => $game->status($ben, $fullCode, ['invalid']), 400, 'invalid_window');
-    $both = $game->status($lena, $fullCode, 'first-tab')['state']['players'][1];
+    gameTestReject(fn() => $game->status($ben, $fullCode, ['windowId' => 'first-tab', 'windowVersion' => 1]), 409, 'stale_window');
+    gameTestReject(fn() => $game->status($ben, $fullCode, ['windowId' => ['invalid']]), 400, 'invalid_window');
+    $both = $game->status($lena, $fullCode, ['windowId' => 'first-tab'])['state']['players'][1];
     gameTestCheck($both['online'] && $both['onlineWindows'] === 2, 'Both windows must still count at 9,999 ms.');
     $now++;
     $single = $game->status($lena, $fullCode)['state']['players'][1];
@@ -648,7 +656,7 @@ try {
     gameTestReject(fn() => $fullAction($lena, 'removePlayer', [
         'playerId' => $benSeat, 'confirmedOfflineAt' => $now,
     ]), 409, 'player_online');
-    $back = $game->status($ben, $fullCode, 'first-tab', 2)['state'];
+    $back = $game->status($ben, $fullCode, $reloadedTab)['state'];
     gameTestCheck($back['me'] === $benSeat && $back['players'][1]['onlineWindows'] === 2,
         'A returning window must count again for its seat.');
     $now += 10_000;
@@ -667,7 +675,7 @@ try {
 
     // Ben returns in his other window while Lena is deciding, then loses contact again.
     $now++;
-    $game->status($ben, $fullCode, 'second-tab');
+    $game->status($ben, $fullCode, ['windowId' => 'second-tab']);
     gameTestReject(fn() => $fullAction($lena, 'removePlayer', $confirmation), 409, 'player_online');
     $now += 9_999;
     gameTestReject(fn() => $fullAction($lena, 'removePlayer', $confirmation), 409, 'player_online');

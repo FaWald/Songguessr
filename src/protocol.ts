@@ -56,6 +56,7 @@ export interface Round {
   earlyFinishTarget: EarlyFinishTarget | null;
   earlyFinishAsHost: boolean; // True when acting for a room with no playable seats.
   myAnswers: Answers | null;
+  myAnswerRevision?: number; // Room revision that accepted this seat's current timed answer.
   savedInAnotherWindow?: boolean;
   myFeedback?: 'correct' | 'late' | 'wrong' | 'incomplete';
   options: Partial<Record<Category, AnswerOption[]>>;
@@ -83,9 +84,16 @@ export interface RoomState {
   notice: string | null;
 }
 
+export function earlyFinishDecision(room: RoomState) {
+  const round = room.round;
+  if (round?.earlyFinishAt == null || round.earlyFinishTarget == null || room.serverTime < round.earlyFinishAt) return null;
+  return { roundId: round.id, earlyFinishAt: round.earlyFinishAt, earlyFinishTarget: round.earlyFinishTarget };
+}
+
 export interface RoomResponse {
   state: RoomState;
-  guess?: 'saved' | 'wrong' | 'won' | 'closed';
+  pendingChangeAccepted?: boolean; // Only on a status check for a particular edit in this window and round.
+  guess?: 'saved' | 'wrong' | 'won' | 'closed' | 'superseded';
 }
 
 export interface SessionResponse {

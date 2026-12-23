@@ -109,7 +109,7 @@ function gameTestLobbyReturn(Game $game, int &$now, array &$rooms, string $lena,
         && array_column($offline['players'], 'ready') === [true, true, false] && !$offline['players'][2]['online'],
         'Two remaining ready players keep the original timer when Carla goes offline.');
 
-    $back = $game->status($carla, $code, audioEnabled: true, audioSequence: 2)['state'];
+    $back = $game->status($carla, $code, gameTestAudio(true, 2))['state'];
     $now++;
     foreach ([$back, $game->status($ben, $code)['state']] as $state) {
         gameTestCheck($state['phase'] === 'lobby' && $state['lobbyEndsAt'] === null
@@ -131,7 +131,7 @@ function gameTestLobbyReturn(Game $game, int &$now, array &$rooms, string $lena,
     $countdown = $game->action($ben, $loaded)['state']['round'];
     $now = $countdown['startAt'];
     $title = array_column($countdown['options']->title, 'id', 'label')['Nachtbus'];
-    $game->action($lena, $round + ['action' => 'guess', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']]);
+    $game->action($lena, $round + ['action' => 'guess', 'changeId' => 'hit', 'answers' => ['title' => $title, 'artist' => 'Neonhafen']]);
     $now = $countdown['answerEndsAt'];
     $result = $game->status($lena, $code)['state'];
     $returned = $game->status($carla, $code)['state'];
@@ -157,7 +157,7 @@ function gameTestDelayedLobbyConsent(Game $game, int &$now, array &$rooms, strin
     gameTestCheck($running['lobbyEndsAt'] === $now + 15_000, 'An offline seat without consent must not block the timer.');
 
     // Carla’s first click never reached the server. A newer poll overtakes it on reconnection.
-    $game->status($carla, $code, audioEnabled: true, audioSequence: 2);
+    $game->status($carla, $code, gameTestAudio(true, 2));
     gameTestReject(fn() => $game->action($carla, $delayed), 409, 'stale_consent');
     $waiting = $game->status($ben, $code)['state'];
     gameTestCheck($waiting['lobbyEndsAt'] === null && !$waiting['players'][2]['consented']

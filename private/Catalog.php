@@ -247,11 +247,15 @@ final class Catalog
         $artist = self::spacing($row->artist ?? null);
         $year = $row->releaseYear ?? null;
         $file = $row->clipFile ?? null;
-        if (is_string($year) && preg_match('/\A[0-9]{4}\z/', $year)) {
+        // JSON.parse treats 2014 and 2014.0 as the same number. Keep fractional years invalid.
+        if ((is_string($year) && preg_match('/\A[0-9]{4}\z/', $year))
+            || (is_float($year) && $year >= 1000 && $year <= 9999 && floor($year) === $year)) {
             $year = (int) $year;
         }
-        if (!is_string($id) || trim($id) === '' || $title === null || $title === ''
-            || $artist === null || $artist === '' || !is_int($year) || $year < 1000 || $year > 9999
+        if (!is_string($id) || self::spacing($id) === '' || str_contains($id, "\0")
+            || $title === null || $title === '' || str_contains($title, "\0")
+            || $artist === null || $artist === '' || str_contains($artist, "\0")
+            || !is_int($year) || $year < 1000 || $year > 9999
             || !is_string($file)) {
             return null;
         }

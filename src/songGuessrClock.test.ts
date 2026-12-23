@@ -42,6 +42,14 @@ describe('monotonic server clock', () => {
     clock.observe(epoch + 9_100, 9_100, 10_300);
     expect(clock.now(10_300)).toBe(epoch + 10_250);
   });
+
+  it('advances from the confirmed server time when the shortest midpoint is already behind', () => {
+    const clock = new ServerClock();
+    clock.observe(epoch, 0, 1_200);
+    clock.observe(epoch + 2_500, 1_200, 2_500);
+    expect(clock.now(2_500)).toBe(epoch + 2_500);
+    expect(clock.now(3_250)).toBe(epoch + 3_250);
+  });
 });
 
 it('plans future playback and an elapsed modulo-loop offset on the audio timeline', () => {

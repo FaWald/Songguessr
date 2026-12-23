@@ -7,7 +7,7 @@ function gameTestRoomExpiry(Game $game, array $config, int &$now, array &$rooms,
     $rooms[] = $expired = $game->action($lena, $create)['state']['code'];
     $rooms[] = $other = $game->action($ben, $create)['state']['code'];
     $now++;
-    $last = $game->status($ben, $other, 'second')['state'];
+    $last = $game->status($ben, $other, ['windowId' => 'second'])['state'];
 
     // Trigger housekeeping on a connection with a non-default lock wait timeout.
     $db = gameTestDb();
@@ -22,7 +22,7 @@ function gameTestRoomExpiry(Game $game, array $config, int &$now, array &$rooms,
 
     // The second window was in touch one millisecond later than the first room.
     gameTestReject(fn() => $game->status($lena, $expired), 404, 'room_not_found');
-    $back = $game->status($ben, $other, 'second')['state'];
+    $back = $game->status($ben, $other, ['windowId' => 'second'])['state'];
     gameTestCheck($back['me'] === $last['me'] && $back['phase'] === 'lobby',
         'Cleanup must allow 24 hours from the latest contact in any window.');
 }
@@ -33,11 +33,11 @@ function gameTestRoomWithHistory(Game $game, int &$now, array &$rooms, string $a
     $lena = bin2hex(random_bytes(32));
     $ben = bin2hex(random_bytes(32));
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $first] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 10);
+    ['code' => $code, 'round' => $first] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
     $now = $first['startAt'];
     $title = array_column($first['options']->title, 'id', 'label')['Nachtbus'];
     $game->action($benWins ? $ben : $lena, ['action' => 'guess', 'room' => $code, 'roundId' => $first['id'],
-        'answers' => ['title' => $title, 'artist' => 'Neon Hafen']]);
+        'changeId' => 'first-hit', 'answers' => ['title' => $title, 'artist' => 'Neon Hafen']]);
     $now = $first['answerEndsAt'];
     $end = $game->status($lena, $code)['state'];
     $now = $end['round']['advanceAt'];
@@ -46,7 +46,7 @@ function gameTestRoomWithHistory(Game $game, int &$now, array &$rooms, string $a
         'ok' => true, 'audioEnabled' => true, 'audioSequence' => 2];
     $game->action($lena, $loaded);
     $now = $game->action($ben, $loaded)['state']['round']['startAt'];
-    $game->status($ben, $code, 'second');
+    $game->status($ben, $code, ['windowId' => 'second']);
     $saved = $game->action($ben, ['action' => 'guess', 'room' => $code, 'roundId' => $second['id'],
         'answers' => ['artist' => $artist], 'changeId' => 'first-edit'])['state'];
     gameTestCheck($saved['phase'] === 'playing' && $saved['round']['myAnswers']->artist === $artist
@@ -54,7 +54,7 @@ function gameTestRoomWithHistory(Game $game, int &$now, array &$rooms, string $a
         && array_column($saved['players'], 'score') === ($benWins ? [0, 2] : [2, 0]),
         'Each room needs its own players, windows, answer, scores and previous result.');
     $host = $game->status($lena, $code)['state'];
-    $tab = $game->status($ben, $code, 'second')['state'];
+    $tab = $game->status($ben, $code, ['windowId' => 'second'])['state'];
     gameTestCheck($tab['round']['myAnswers']->artist === $artist && $tab['round']['savedInAnotherWindow']
         && $host['round']['myAnswers'] === null && !isset($host['round']['savedInAnotherWindow'])
         && !str_contains(json_encode($host, JSON_THROW_ON_ERROR), $artist)

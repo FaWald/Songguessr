@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { unzipSync } from 'fflate';
 import { expect, onTestFinished, test } from 'vitest';
 
@@ -21,6 +21,19 @@ function packageFixture() {
     run: () => spawnSync(process.execPath, [resolve('scripts/package-ispconfig.mjs')], { cwd, encoding: 'utf8' }),
   };
 }
+
+const values: { field: string; json: string; accepted: boolean }[] = JSON.parse(readFileSync('tests/catalog-values.json', 'utf8'));
+
+test.each(values)('packaging and PHP agree on $field: $json', ({ field, json, accepted }) => {
+  const { example, archive, run } = packageFixture();
+  const songs = JSON.parse(readFileSync(example, 'utf8'));
+  songs[0][field] = 'REPLACE_TOKEN';
+  writeFileSync(example, JSON.stringify(songs).replace('"REPLACE_TOKEN"', json));
+  const result = run();
+  expect(result.status, result.stderr).toBe(accepted ? 0 : 1);
+  expect(existsSync(archive)).toBe(accepted);
+  if (!accepted) expect(result.stderr).toContain('catalog.example.json');
+});
 
 test('packaging rejects an object wrapped around the demo song list', () => {
   const { catalog, archive, run } = packageFixture();
@@ -62,6 +75,19 @@ test('the packaged example also requires local clip names without directory comp
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('Dateiname');
   expect(existsSync(archive)).toBe(false);
+});
+
+test('the archive accepts the same extensionless PCM clip name as PHP', () => {
+  const { catalog, archive, run } = packageFixture();
+  const songs = JSON.parse(readFileSync(catalog, 'utf8'));
+  const directory = join(dirname(catalog), 'demo-clips');
+  const file = join(directory, 'bare');
+  renameSync(join(directory, songs[0].clipFile), file);
+  songs[0].clipFile = 'bare';
+  writeFileSync(catalog, JSON.stringify(songs));
+  const result = run();
+  expect(result.status, result.stderr).toBe(0);
+  expect(Buffer.from(unzipSync(readFileSync(archive))['private/demo-clips/bare'])).toEqual(readFileSync(file));
 });
 
 test('the ISPConfig archive keeps the catalog, clip inspector and demo audio private', () => {

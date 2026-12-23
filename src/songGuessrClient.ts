@@ -1,4 +1,5 @@
 import type { Answers, AnswerSeconds, Category, ClipStatus, Phase, RoomResponse, RoomState, Rules } from './protocol';
+import { earlyFinishDecision } from './protocol';
 import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
 import type { Action, MemberAction, Timed, WindowAudio } from './songGuessrApi';
 import { AudioUnavailable, SongGuessrAudio } from './songGuessrAudio';
@@ -65,11 +66,13 @@ function playbackRound(room: RoomState | null) {
 type Timer = ReturnType<typeof setTimeout>;
 type PendingGuess = {
   roundId: string;
+  changeId: string;
   answers: Answers;
-  earlyEntry: boolean;
+  timed: boolean;
   sequence: number;
+  baseAnswerRevision: number;
   failure?: SaveFailure;
-  sawOtherSave?: boolean;
+  retry?: boolean;
 };
 type Scope = {
   code: string;
@@ -113,6 +116,7 @@ export class SongGuessrClient {
   private booting = false;
   private bootTimer?: Timer;
   private playbackTimer?: Timer;
+  private retryTimer?: Timer;
   private showAudioHint = false;
   private playbackIssue: string | null = null;
 
@@ -225,11 +229,10 @@ export class SongGuessrClient {
 
   finishEarly(): Promise<void> {
     const { room } = this.view;
-    if (room?.round?.earlyFinishAt == null || room.round.earlyFinishTarget == null
-      || room.serverTime < room.round.earlyFinishAt) return Promise.resolve();
-    const { id: roundId, earlyFinishAt, earlyFinishTarget } = room.round;
+    const decision = room && earlyFinishDecision(room);
+    if (!decision) return Promise.resolve();
     return this.memberCommand(room.phase, () => ({
-      action: 'finishEarly', roundId, earlyFinishAt, earlyFinishTarget, ...this.windowAudio(),
+      action: 'finishEarly', ...decision, ...this.windowAudio(),
     }));
   }
 
@@ -268,81 +271,115 @@ export class SongGuessrClient {
   }
 
   entryEdited(): void {
-    if (!this.pendingGuess?.earlyEntry) return;
+    if (!this.pendingGuess || this.pendingGuess.timed) return;
     this.pendingGuess = null;
     this.updatePlayback();
   }
 
   async guess(answers: Answers): Promise<void> {
     const scope = this.scope;
-    const round = playbackRound(this.view.room);
+    const { room } = this.view;
+    const round = playbackRound(room);
     if (round?.answerEndsAt != null) this.updatePlayback();
-    if (!scope || !round || !this.audio.isPlaying(round.id)) return;
-    // Timed changes are sent immediately, even while a previous save is in flight.
-    if (this.pendingGuess && round.answerEndsAt === null) return;
-    const earlyEntry = round.answerEndsAt === null && this.view.room?.phase === 'countdown';
-    const ticket: PendingGuess = { roundId: round.id, answers, earlyEntry, sequence: ++this.sequence };
+    if (!scope || !room || !round || !this.audio.isPlaying(round.id)) return;
+    // Only suppress a double click on the same entry. A correction can win immediately.
+    const timed = round.answerEndsAt !== null;
+    if (!timed && this.pendingGuess && sameAnswers(this.pendingGuess.answers, answers)) return;
+    const sequence = ++this.sequence;
+    const ticket: PendingGuess = {
+      roundId: round.id, answers, timed, sequence, changeId: String(sequence),
+      baseAnswerRevision: room.round?.myAnswerRevision ?? 0,
+    };
     this.pendingGuess = ticket;
+    return this.sendGuess(scope, ticket);
+  }
+
+  private async sendGuess(scope: Scope, ticket: PendingGuess, expectedAnswerRevision?: number): Promise<void> {
+    const { roundId, answers, changeId, timed, sequence } = ticket;
+    const duringCountdown = this.view.room?.phase === 'countdown';
+    const waitingForClip = this.clip?.report !== 'done';
     this.updatePlayback({ error: null, guessFeedback: null });
-    // The first edit may overtake a poll sent before audio was enabled. Keep its ID across retries.
-    const edit = round.answerEndsAt === null ? {} : { changeId: String(ticket.sequence), ...this.windowAudio() };
-    const submit = () => this.api.action(
-      { action: 'guess', room: scope.code, roundId: round.id, answers, ...edit }, scope.abort.signal);
     try {
-      let reply = await submit();
-      const { state, guess } = reply.value;
-      if (guess === 'closed' && state.phase === 'countdown' && state.round?.id === round.id) {
-        this.accept(scope, reply, ticket.sequence);
-        if (!await this.canRetryAtStart(ticket)) return;
-        ticket.sequence = ++this.sequence;
-        reply = await submit();
-      }
+      const reply = await this.api.action({
+        action: 'guess', room: scope.code, roundId, answers, changeId, expectedAnswerRevision, ...this.windowAudio(),
+      }, scope.abort.signal);
       if (this.scope !== scope) return;
-      this.accept(scope, reply, ticket.sequence);
+      this.accept(scope, reply, sequence);
       const room = this.view.room;
-      if (round.answerEndsAt !== null || this.pendingGuess !== ticket || room?.round?.id !== round.id
-        || reply.value.state.round?.id !== round.id) return;
-      const outcome = reply.value.guess;
-      if (outcome === 'wrong' && playbackRound(room)) {
+      const { state, guess } = reply.value;
+      if (this.pendingGuess !== ticket || room?.round?.id !== roundId || state.round?.id !== roundId) return;
+      if (guess === 'closed' && state.phase === 'countdown') {
+        ticket.retry = !!playbackRound(room);
+        return;
+      }
+      if (timed) return;
+      if (guess === 'wrong' && playbackRound(room)) {
         this.publish({ guessFeedback: 'Noch nicht richtig.' });
-      } else if (outcome === 'won' && room.round.reveal?.winnerId === room.me) {
+      } else if (guess === 'won' && room.round.reveal?.winnerId === room.me) {
         this.publish({ guessFeedback: 'Treffer!' });
-      } else if (outcome === 'closed') {
-        this.publish({ guessFeedback: room.phase === 'countdown'
-          ? 'Die Runde hat noch nicht begonnen.' : 'Die Runde ist nicht mehr offen.' });
+      } else if (guess === 'closed') {
+        this.publish({ guessFeedback: 'Die Runde ist nicht mehr offen.' });
       }
     } catch (error) {
       if (this.scope === scope && this.pendingGuess === ticket && playbackRound(this.view.room)) {
-        if (round.answerEndsAt !== null) {
-          ticket.failure = isRequestConnectionIssue(error) ? 'interrupted' : 'rejected';
-          if (ticket.failure === 'interrupted' && ticket.sawOtherSave) this.pendingGuess = null;
+        // The planned start can beat a reloaded window's clip report to the server.
+        if (waitingForClip && error instanceof RequestError && error.code === 'window_not_ready') {
+          ticket.retry = true;
+          return;
         }
-        this.requestFailed(scope, ticket.sequence, error, round.answerEndsAt === null);
+        const interrupted = isRequestConnectionIssue(error);
+        ticket.retry = interrupted && (duringCountdown || waitingForClip || expectedAnswerRevision !== undefined);
+        if (timed) ticket.failure = interrupted ? 'interrupted' : 'rejected';
+        this.requestFailed(scope, sequence, error, !timed && !ticket.retry);
       }
     } finally {
-      if (this.pendingGuess === ticket && !ticket.failure) {
-        this.pendingGuess = null;
+      if (this.pendingGuess === ticket && ticket.sequence === sequence) {
+        if (!ticket.failure && !ticket.retry) this.pendingGuess = null;
         this.updatePlayback();
       }
     }
   }
 
-  private async canRetryAtStart(ticket: PendingGuess): Promise<boolean> {
-    const room = this.view.room;
-    const round = playbackRound(room);
-    const receivedAt = this.scope?.roomReceivedAt;
-    if (this.pendingGuess !== ticket || !room || round?.id !== ticket.roundId || receivedAt === undefined) return false;
-    const timed = round.answerEndsAt !== null;
-    if (timed && !Object.values(ticket.answers).some(Boolean)) return false;
+  private reconcilePendingGuess(room: RoomState | null, closed: boolean): void {
+    const pending = this.pendingGuess;
+    if (!pending) return;
+    const round = room?.round;
+    const newer = (round?.myAnswerRevision ?? 0) > pending.baseAnswerRevision;
+    // The poll and the network error can arrive in either order. Only a newer save by
+    // another window supersedes an interrupted draft, even if the value is unchanged.
+    if (pending.failure === 'interrupted' && round?.savedInAnotherWindow && newer) {
+      this.pendingGuess = null;
+      return;
+    }
+    if (!pending.retry) return;
+    const withdrawn = pending.timed && pending.baseAnswerRevision === 0 && !Object.values(pending.answers).some(Boolean);
+    if (closed || newer || withdrawn) {
+      // An earlier edit from this window prevents a retry, but cannot acknowledge a lost request.
+      pending.retry = false;
+      if (!pending.failure) this.pendingGuess = null;
+    }
+  }
 
-    // Use the latest confirmed server time: the midpoint estimate may have started the clip too early.
-    const elapsed = Math.max(0, this.now() - receivedAt);
+  private retryWhenReady(): void {
+    clearTimeout(this.retryTimer);
+    const { pendingGuess: ticket, scope } = this;
+    const { room, canGuess, connectionIssue } = this.view;
+    if (!ticket?.retry || !room || !canGuess || connectionIssue || this.clip?.report !== 'done'
+      || scope?.roomReceivedAt === undefined || scope.resumeAfterSequence !== undefined) return;
+    const round = playbackRound(room);
+    if (round?.id !== ticket.roundId) return;
+
+    // The midpoint can open the fields early. Use a confirmed lower bound for the retry.
+    const elapsed = Math.max(0, this.now() - scope.roomReceivedAt);
     const delay = Math.ceil(round.startAt - room.serverTime - elapsed);
-    if (delay > 0) await new Promise<void>(resolve => setTimeout(resolve, delay));
-    if (this.pendingGuess !== ticket) return false;
-    if (timed) this.updatePlayback(); // A suspended tab may already be past the deadline.
-    // Any saved answer for this seat is newer than a countdown rejection.
-    return this.audio.isPlaying(round.id) && (!timed || this.view.room?.round?.myAnswers == null);
+    if (delay > 0) {
+      this.retryTimer = setTimeout(() => this.updatePlayback(), delay);
+      return;
+    }
+    ticket.retry = false;
+    ticket.failure = undefined;
+    ticket.sequence = ++this.sequence;
+    void this.sendGuess(scope, ticket, ticket.baseAnswerRevision);
   }
 
   private publish(patch: Partial<SongGuessrView>): void {
@@ -415,6 +452,7 @@ export class SongGuessrClient {
     this.clearClip();
     this.audio.stopTone();
     clearTimeout(this.playbackTimer);
+    clearTimeout(this.retryTimer);
   }
 
   private clearClip(): void {
@@ -449,12 +487,16 @@ export class SongGuessrClient {
     const sequence = ++this.sequence;
     let failed = false;
     try {
-      const reply = await this.api.status(scope.code, this.windowAudio(), scope.abort.signal);
+      const pending = this.pendingGuess;
+      const check = pending?.timed && pending.failure !== 'rejected'
+        ? { roundId: pending.roundId, pendingChangeId: pending.changeId } : undefined;
+      const reply = await this.api.status(scope.code, this.windowAudio(), scope.abort.signal, check);
       if (this.scope !== scope) return;
+      // An older A can have the exact same answers as a lost reselection A → B → A.
+      if (check && this.pendingGuess === pending && reply.value.pendingChangeAccepted
+        && reply.value.state.round?.id === check.roundId) this.pendingGuess = null;
       this.accept(scope, reply, sequence);
-      if (this.clip?.report === 'retry' && (this.view.room?.phase === 'preload' || this.view.room?.round?.answerEndsAt != null)) {
-        void this.reportClip(this.clip);
-      }
+      if (this.clip?.report === 'retry') void this.reportClip(this.clip);
     } catch (error) {
       failed = true;
       this.requestFailed(scope, sequence, error, false, true);
@@ -497,20 +539,7 @@ export class SongGuessrClient {
     if (next.phase !== 'lobby') this.audio.stopTone();
     const changedRound = previous?.round?.id !== next.round?.id;
     const changedPhase = previous?.phase !== next.phase;
-    const pending = this.pendingGuess;
-    const prior = previous?.round?.myAnswers;
-    const confirmed = next.round?.answerEndsAt != null ? next.round.myAnswers : null;
-    // An unchanged answer may belong to an earlier selection. A new save from another
-    // window supersedes an interrupted draft, but cannot cancel an edit still in flight.
-    if (changedRound) this.pendingGuess = null;
-    else if (pending && sequence >= pending.sequence && pending.failure !== 'rejected'
-      && confirmed && (!prior || !sameAnswers(prior, confirmed))) {
-      if (sameAnswers(pending.answers, confirmed)) this.pendingGuess = null;
-      else if (next.round?.savedInAnotherWindow) {
-        pending.sawOtherSave = true;
-        if (pending.failure === 'interrupted') this.pendingGuess = null;
-      }
-    }
+    if (changedRound || (next.phase === 'reveal' && this.pendingGuess?.timed)) this.pendingGuess = null;
     if (changedRound || changedPhase) this.command = null;
 
     // Disconnect a finished/replaced source before making the room snapshot visible to React.
@@ -609,15 +638,15 @@ export class SongGuessrClient {
     const clip = this.clip;
     const audioEnabled = this.audio.enabled;
     const suspended = this.view.audioEnabled && !audioEnabled;
-    // Another window may have changed the saved answer while this one was silent.
+    // A live rejoin needs fresh state: another window may have edited or the round may be over.
     const timed = round?.answerEndsAt != null;
-    const timedRoundStarted = timed && (room?.phase === 'playing' || (serverNow !== null && serverNow >= round.startAt));
+    const started = round && (room?.phase === 'playing' || (serverNow !== null && serverNow >= round.startAt));
     const restored = !this.view.audioEnabled && audioEnabled && !this.playbackIssue
-      && (timedRoundStarted || clip?.scope.resumeAfterSequence !== undefined);
+      && (started || clip?.scope.resumeAfterSequence !== undefined);
     if (clip && (suspended || restored)) {
       // Requests sent before or during the interruption cannot authorize a restart.
       clip.scope.resumeAfterSequence = this.sequence;
-      if (restored && timedRoundStarted) this.queuePoll(clip.scope, 0);
+      if (restored && started) this.queuePoll(clip.scope, 0);
     }
 
     if (!round || answerSecondsLeft === 0 || !audioEnabled) {
@@ -626,7 +655,7 @@ export class SongGuessrClient {
       // A scheduled timed loop can finish offline. Starting a new source still needs fresh state.
       if (round.answerEndsAt === null) this.audio.stop();
     } else if (serverNow !== null && clip?.roundId === round.id && clip.result && !this.playbackIssue
-      && (!timedRoundStarted || clip.report === 'done')) {
+      && (!started || clip.report === 'done')) {
       try {
         this.audio.play(round.id, clip.result, round.startAt, serverNow);
       } catch {
@@ -651,7 +680,8 @@ export class SongGuessrClient {
     }
 
     const consented = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.consented);
-    const reportIssue = (room?.phase === 'preload' || timedRoundStarted) && (clip?.report === 'retry' || clip?.report === 'failed');
+    const reportIssue = clip?.report === 'retry' || clip?.report === 'failed';
+    this.reconcilePendingGuess(room, !round || answerSecondsLeft === 0);
     const pending = timed ? this.pendingGuess : null;
     let answerStatus: SongGuessrView['answerStatus'] = timed && room?.round?.myAnswers ? 'saved' : null;
     if (pending) {
@@ -675,6 +705,7 @@ export class SongGuessrClient {
       guessing: !!round && this.pendingGuess?.roundId === round.id && !this.pendingGuess.failure,
     });
     if (suspended && this.scope) void this.reportAudio(this.scope);
+    this.retryWhenReady();
   }
 
   private newClip(scope: Scope, roundId: string): Clip {

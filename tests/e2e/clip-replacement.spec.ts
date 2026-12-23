@@ -1,11 +1,8 @@
-import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { catalogTest } from './catalog-fixture';
 import {
-  advanceRoomTime, clickAction, currentRound, demoClips, enterRoom, expect, openRematch, readyAndPreload,
+  advanceRoomTime, clickAction, currentRound, enterRoom, expect, openRematch, readyAndPreload,
   roomURL, scores, songForRound, test,
 } from './game-fixture';
-import type { PlayerBrowser } from './game-fixture';
 import { audioTrace } from './web-audio';
 
 for (const names of [['Carla'], ['Carla', 'Dana']]) {
@@ -67,27 +64,10 @@ for (const names of [['Carla'], ['Carla', 'Dana']]) {
   });
 }
 
-const tenSongs = test.extend<{ players: PlayerBrowser[] }>({
-  players: async ({ site }, use) => {
-    const players = await Promise.all([site.player(), site.player()]);
-    const directory = await mkdtemp(join(tmpdir(), 'songguessr-catalog-'));
-    try {
-      const songs = [...(await demoClips()).values()].slice(0, 10);
-      const source = new URL('../../private/demo-clips/', import.meta.url);
-      await Promise.all(songs.map(({ clipFile }) => copyFile(new URL(clipFile, source), join(directory, clipFile))));
-      await writeFile(join(directory, 'catalog.json'), JSON.stringify(songs));
-      await Promise.all(players.map(({ api }) => api.context.addCookies([
-        { name: 'SongGuessrTestCatalog', value: basename(directory), url: site.baseURL },
-      ])));
-      await use(players);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
-});
-
 for (const failureRound of [1, 9]) {
-  tenSongs(`with ten songs a replacement in round ${failureRound} leaves nine distinct rounds and a finale`, async ({ players }) => {
+  catalogTest(`with ten songs a replacement in round ${failureRound} leaves nine distinct rounds and a finale`, async ({ catalogFiles }) => {
+    await catalogFiles.tenDemoSongs();
+    const { players } = catalogFiles;
     const [lena, ben] = players;
     const windows = [lena.api, ben.api];
     const { code: room } = await enterRoom(lena, ben);
@@ -116,7 +96,7 @@ for (const failureRound of [1, 9]) {
       used.add(song.clipFile);
       await expect.poll(async () => (await lena.api.status(room)).phase).toBe('countdown');
       await advanceRoomTime(room, 3_500, windows);
-      const reveal = await ben.api.action({ action: 'guess', room, roundId, answers: { artist: song.artist } });
+      const reveal = await ben.api.action({ action: 'guess', room, roundId, changeId: 'band', answers: { artist: song.artist } });
       expect(reveal.guess).toBe('won');
       expect(scores(reveal.state)).toEqual({ Lena: 0, Ben: number });
       if (number === 9) await expect(lena.page.getByRole('button', { name: 'Zum Finale' })).toBeDisabled();

@@ -125,8 +125,8 @@ final class ClipInspector
     private static function checkField(string $field): void
     {
         $detail = match ($field) {
-            'INAM', 'TT2', 'TT3', 'TIT2', 'TIT3', 'TITLE' => 'Titel',
-            'IART', 'TP1', 'TP2', 'TP3', 'TP4', 'TOA', 'TPE1', 'TPE2', 'TPE3', 'TPE4', 'TOPE',
+            'INAM', 'TT2', 'TT3', 'TIT2', 'TIT3', 'TSOT', 'TITLE' => 'Titel',
+            'IART', 'TP1', 'TP2', 'TP3', 'TP4', 'TOA', 'TPE1', 'TPE2', 'TPE3', 'TPE4', 'TOPE', 'TSOP',
             'ARTIST', 'ALBUM ARTIST', 'ALBUMARTIST' => 'Interpret',
             'PIC', 'APIC', 'COVER ART' => 'Cover',
             'DISP' => 'Anzeigetext oder Bild',

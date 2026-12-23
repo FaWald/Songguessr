@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function gameTestChoiceCountdown(Game $game, int &$now, array &$rooms, string $lena, string $ben, array $rules, int $seconds): array
+function gameTestCountdownWithRules(Game $game, int &$now, array &$rooms, string $lena, string $ben, array $rules, int $seconds): array
 {
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
@@ -19,11 +19,12 @@ function gameTestEarlyGuesses(Game $game, int &$now, array &$rooms, string $lena
 {
     foreach (['choice', 'text'] as $mode) {
         $rules = ['title' => 'off', 'artist' => 'off', 'year' => $mode];
-        $start = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
+        $start = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
         $round = $start['round'];
         $timed = $mode === 'choice';
         $answer = $timed ? array_column($round['options']->year, 'id', 'label')['2014'] : '2014';
-        $tip = ['action' => 'guess', 'room' => $start['code'], 'roundId' => $round['id'], 'answers' => ['year' => $answer]];
+        $tip = ['action' => 'guess', 'room' => $start['code'], 'roundId' => $round['id'],
+            'changeId' => 'early-year', 'answers' => ['year' => $answer]];
         foreach ([200, 1] as $lead) {
             $now = $round['startAt'] - $lead;
             $early = $game->action($ben, $tip);
@@ -38,7 +39,7 @@ function gameTestEarlyGuesses(Game $game, int &$now, array &$rooms, string $lena
             gameTestCheck($game->action($lena, $tip)['guess'] === 'saved', 'Lena must be able to answer at the exact start.');
             $now++;
         }
-        $retry = $game->action($ben, $tip);
+        $retry = $game->action($ben, $tip + ['expectedAnswerRevision' => 0]);
         gameTestCheck($retry['guess'] === ($timed ? 'saved' : 'won'), 'The rejected tip must be eligible for resubmission.');
         if ($timed) {
             $now = $round['answerEndsAt'];
@@ -56,7 +57,7 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
     gameTestEarlyGuesses($game, $now, $rooms, $lena, $ben);
     $year = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
     foreach ([10, 15, 20, 30, 45, 60] as $seconds) {
-        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $year, $seconds);
+        ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $year, $seconds);
         $deadline = $round['startAt'] + $seconds * 1_000;
         gameTestCheck($round['answerEndsAt'] === $deadline
             && $game->status($lena, $code)['state']['round']['answerEndsAt'] === $deadline,
@@ -83,10 +84,10 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
 
     foreach ([1 => $year, 2 => ['title' => 'choice', 'artist' => 'choice', 'year' => 'off'],
         3 => ['title' => 'choice', 'artist' => 'choice', 'year' => 'choice']] as $points => $rules) {
-        $state = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $rules, 15);
+        $state = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 15);
         ['code' => $code, 'round' => $round] = $state;
         $change = static fn(string $who, array $answers): array => $game->action($who,
-            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'changeId' => bin2hex(random_bytes(8)), 'answers' => $answers]);
         $song = ['title' => 'Nachtbus', 'artist' => 'Neonhafen', 'year' => '2014'];
         $correct = [];
         foreach ($round['options'] as $category => $options) {
@@ -126,10 +127,10 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
     }
 
     foreach ([15_000, 15_001] as $lateAt) {
-        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $year, 15);
+        ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $year, 15);
         $answer = ['year' => array_column($round['options']->year, 'id', 'label')['2014']];
         $change = static fn(string $who, array $answers): array => $game->action($who,
-            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'changeId' => bin2hex(random_bytes(8)), 'answers' => $answers]);
         $now = $round['startAt'] + 3_000;
         $change($ben, $answer); // Ben loses contact immediately after this save.
         $now = $round['startAt'] + 5_000;

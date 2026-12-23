@@ -8,8 +8,8 @@ function gameTestLobbyExpiry(Game $game, int &$now, array $lobby, array $windows
     gameTestCheck($lobby['phase'] === 'lobby' && $lobby['lobbyEndsAt'] === $deadline && $lobby['round'] === null,
         'Expected a fresh 15-second lobby timer.');
     $poll = static function (string|array $window) use ($game, $lobby): array {
-        [$identity, $id, $version] = is_string($window) ? [$window, null, 1] : $window;
-        return $game->status($identity, $lobby['code'], $id, $version)['state'];
+        [$identity, $windowId, $windowVersion] = is_string($window) ? [$window, null, 1] : $window;
+        return $game->status($identity, $lobby['code'], compact('windowId', 'windowVersion'))['state'];
     };
     // Every connected window needs a heartbeat before its ten-second timeout.
     $now += 7_500;
@@ -38,7 +38,7 @@ function gameTestLobbyTimer(PDO $db, Game $game, int &$now, array &$rooms): void
     $ben = bin2hex(random_bytes(32));
     $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
     $alone = gameTestReady($game, $lena, $code);
-    $tabs = $game->status($lena, $code, 'second', 1, true, 1)['state'];
+    $tabs = $game->status($lena, $code, gameTestAudio(true, 1, 'second'))['state'];
     $joined = $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben'])['state'];
     foreach ([$alone, $tabs, $joined] as $waiting) {
         gameTestCheck(array_key_exists('lobbyEndsAt', $waiting) && $waiting['lobbyEndsAt'] === null,
@@ -91,4 +91,16 @@ function gameTestLobbyTimer(PDO $db, Game $game, int &$now, array &$rooms): void
         gameTestCheck($late['phase'] === $expected && $late['lobbyEndsAt'] === null && !$late['players'][1]['online'],
             "A delayed first poll must check who was online at the deadline (Ben's last contact: $contact ms).");
     }
+
+    $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
+    $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben']);
+    $game->action(bin2hex(random_bytes(32)), ['action' => 'join', 'room' => $code, 'nickname' => 'Carla']);
+    $expectedStart = $now + 10_000 + 15_000;
+    $now += 8_000;
+    gameTestReady($game, $lena, $code);
+    gameTestReady($game, $ben, $code);
+    $now += 6_000;
+    $late = $game->status($lena, $code)['state'];
+    gameTestCheck($late['lobbyEndsAt'] === $expectedStart && !$late['players'][2]['online'],
+        'The 15 seconds must run from Carla’s timeout, even when nobody polls for another four seconds.');
 }

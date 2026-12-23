@@ -77,6 +77,28 @@ test('a single timed category shows the start, countdown and answer time in turn
   await expectUncovered(tip(ben.page).getByRole('status'));
 });
 
+test('a locally expired round still leaves room for the mobile timer if the last status was countdown', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player(phone)]);
+  await enterRoom(lena, ben);
+  await lena.page.getByRole('radio', { name: '10 Sekunden' }).click();
+  await expect(ben.page.getByText(/10 Sekunden Antwortzeit/)).toBeVisible();
+  await readyAndPreload(lena, ben);
+  const { page } = ben;
+  await expect(page.getByRole('timer', { name: 'Sekunden bis zum Rundenstart' })).toBeVisible();
+  await page.context().setOffline(true);
+  try {
+    await expect(tip(page).getByRole('textbox')).toBeEditable();
+    await expect(page.getByRole('heading', { name: 'Antwortzeit abgelaufen' })).toBeVisible({ timeout: 12_000 });
+    await expect(tip(page).getByRole('textbox')).toBeDisabled();
+    await expect(answerTime(page)).toHaveText('Noch 0 s');
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await expectUncovered(page.getByRole('contentinfo'));
+    await expectUncovered(answerTime(page));
+  } finally {
+    await page.context().setOffline(false);
+  }
+});
+
 test('keyboard players can edit a mixed tip and see which control has focus', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player({ viewport: { width: 1280, height: 620 } }), site.player()]);
   await enterRoom(lena, ben);
