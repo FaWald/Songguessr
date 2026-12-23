@@ -54,18 +54,4 @@ final class TimedRound
         }
         return $winner;
     }
-
-    public static function feedback(array $round, array $rules, string $playerId, ?string $winnerId): string
-    {
-        $response = $round['responses'][$playerId] ?? null;
-        if (isset($response['hit'])) {
-            return $playerId === $winnerId ? 'correct' : 'late';
-        }
-        foreach ($rules as $category => $mode) {
-            if ($mode !== 'off' && preg_match('/\A\s*\z/u', $response['answers'][$category] ?? '')) {
-                return 'incomplete';
-            }
-        }
-        return 'wrong';
-    }
 }

@@ -25,9 +25,25 @@ function gameTestInputWindows(Game $game, int &$now, array &$rooms, string $lena
     $game->action($ben, $second + ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'],
         'ok' => true, 'audioEnabled' => false, 'audioSequence' => 2]);
     gameTestReject(fn() => $game->action($ben, $second + $tip), 409, 'window_not_ready');
+    $game->action($lena, ['answers' => ['year' => '']] + $tip);
+    $wrong = $game->action($lena, ['answers' => ['year' => '2013']] + $tip);
+    gameTestCheck($wrong['guess'] === 'wrong' && !isset($wrong['state']['round']['myFeedback']),
+        'A private failed entry must not reveal a verdict while the round is open.');
     $win = $game->action($ben, $tip + ['audioEnabled' => true, 'audioSequence' => 2]);
     gameTestCheck($win['guess'] === 'won' && array_column($win['state']['players'], 'score') === [0, 1],
         'Only Ben’s own ready window may win the input round.');
+    $late = $game->action($lena, $tip);
+    foreach ([$win, $game->status($ben, $code, 'second', 2)] as $reply) {
+        $result = $reply['state']['round'];
+        gameTestCheck((array) $result['myAnswers'] === ['year' => '2014'] && $result['myFeedback'] === 'correct'
+            && !str_contains(json_encode($reply, JSON_THROW_ON_ERROR), '"2013"'),
+            'Ben must see his winning entry after reload, without Lena’s wrong year.');
+    }
+    foreach ([$late, $game->status($lena, $code, 'reloaded')] as $reply) {
+        $result = $reply['state']['round'];
+        gameTestCheck((array) $result['myAnswers'] === ['year' => '2013'] && $result['myFeedback'] === 'wrong',
+            'Lena must see only her last accepted attempt, even after a late correction and reload.');
+    }
 }
 
 function gameTestCountdown(Game $game, int &$now, array &$rooms, string $lena, string $ben): void

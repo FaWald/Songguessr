@@ -750,13 +750,16 @@ function TipDock({ controller, timed }: { controller: Controller; timed: boolean
   );
 }
 
+function answerLabel(room: RoomState, category: Category) {
+  const value = room.round?.myAnswers?.[category];
+  return room.rules[category] === 'text'
+    ? value?.trim() || 'Keine Eingabe'
+    : room.round?.options[category]?.find(option => option.id === value)?.label ?? 'Keine Auswahl';
+}
+
 function LastConfirmedAnswers({ room, categories }: { room: RoomState; categories: Category[] }) {
-  const saved = room.round?.myAnswers;
-  if (!saved) return <p className="personal-tip">Noch keine Antwort bestätigt.</p>;
-  const labels = categories.map(category => {
-    const value = saved[category];
-    return room.round?.options[category]?.find(option => option.id === value)?.label ?? (value || '–');
-  });
+  if (!room.round?.myAnswers) return <p className="personal-tip">Noch keine Antwort bestätigt.</p>;
+  const labels = categories.map(category => answerLabel(room, category));
   return <p className="personal-tip">Zuletzt bestätigt: <strong>{labels.join(' · ')}</strong></p>;
 }
 
@@ -870,13 +873,9 @@ function PersonalTip({ room }: { room: RoomState }) {
     <div className="personal-tip" role="group" aria-labelledby="personal-tip-heading">
       <p className="eyebrow" id="personal-tip-heading">Nur für dich</p>
       <p>Dein Tipp: <strong><Icon name={hit ? 'check' : 'alert'} size={17} /> {TIP_FEEDBACK[round.myFeedback]}</strong></p>
-      {CATEGORIES.filter(category => room.rules[category] !== 'off').map(category => {
-        const answer = round.myAnswers?.[category];
-        const label = room.rules[category] === 'text'
-          ? answer?.trim() || 'Keine Eingabe'
-          : round.options[category]?.find(option => option.id === answer)?.label ?? 'Keine Auswahl';
-        return <p key={category}>{CATEGORY_LABELS[category]}: <strong>{label}</strong></p>;
-      })}
+      {CATEGORIES.filter(category => room.rules[category] !== 'off').map(category => (
+        <p key={category}>{CATEGORY_LABELS[category]}: <strong>{answerLabel(room, category)}</strong></p>
+      ))}
     </div>
   );
 }

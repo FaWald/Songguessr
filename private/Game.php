@@ -211,6 +211,10 @@ final class Game
             self::trackEarlyFinish($room, $players, $now);
             $playerChanged = $this->savePlayers($code, $beforePlayers, $players);
             $myWindows->save($this->db, $code, $me);
+            // A failed input attempt is private until the reveal. Keep it out of the shared revision.
+            if ($guess === 'wrong') {
+                $beforeRoom['round_json'] = $room['round_json'];
+            }
             $visibleChange = $playerChanged || $room !== $beforeRoom
                 || (in_array($room['phase'], ['lobby', 'preload'], true) && $hadAudio !== $myWindows->allAudioEnabled($now))
                 || (in_array($room['phase'], self::CLIP_PHASES, true)
@@ -221,6 +225,8 @@ final class Game
             }
             if ($visibleChange) {
                 $room['revision'] = (int) $room['revision'] + 1;
+            }
+            if ($visibleChange || $guess === 'wrong') {
                 $this->saveRoom($room);
             } elseif ($cleanupDue) {
                 $this->query('UPDATE sg_rooms SET active_at = ? WHERE code = ?', [$now, $code]);
@@ -493,7 +499,9 @@ final class Game
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }
-                if ($answers === null || !Catalog::correct($round, $rules, $answers)) {
+                $round['responses'][$me] = ['answers' => array_intersect_key($answers ?? [], array_diff($rules, ['off']))];
+                $room['round_json'] = self::encode($round);
+                if (!Catalog::correct($round, $rules, $answers)) {
                     return 'wrong';
                 }
                 self::reveal($room, $players, $me, $now);
@@ -703,6 +711,22 @@ final class Game
         ];
     }
 
+    private static function personalFeedback(array $rules, ?array $response, bool $winner): string
+    {
+        if ($winner) {
+            return 'correct';
+        }
+        if (isset($response['hit'])) {
+            return 'late';
+        }
+        foreach ($rules as $category => $mode) {
+            if ($mode !== 'off' && preg_match('/\A\s*\z/u', $response['answers'][$category] ?? '')) {
+                return 'incomplete';
+            }
+        }
+        return 'wrong';
+    }
+
     private static function rememberReveal(array &$room, array $players): void
     {
         $room['previous_reveal_json'] = self::encode([
@@ -762,6 +786,8 @@ final class Game
                 }
             }
             $finish = self::earlyFinish($room, $players, $me, $now);
+            $personal = isset($snapshot['answerEndsAt']) || $room['phase'] === 'reveal'
+                ? ($snapshot['responses'][$me] ?? null) : null;
             $round = [
                 'id' => $room['round_id'], 'number' => (int) $room['round_number'],
                 'startAt' => $room['start_at'] === null ? null : (int) $room['start_at'],
@@ -770,11 +796,11 @@ final class Game
                 'earlyFinishAt' => $finish['at'] ?? null,
                 'earlyFinishTarget' => $finish['target'] ?? null,
                 'earlyFinishAsHost' => $finish['asHost'] ?? false,
-                'myAnswers' => isset($snapshot['responses'][$me]) ? (object) $snapshot['responses'][$me]['answers'] : null,
+                'myAnswers' => $personal === null ? null : (object) $personal['answers'],
                 'options' => (object) $options,
                 'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
             ];
-            if ($windowId !== null && ($snapshot['responses'][$me]['windowId'] ?? $windowId) !== $windowId) {
+            if ($windowId !== null && ($personal['windowId'] ?? $windowId) !== $windowId) {
                 $round['savedInAnotherWindow'] = true;
             }
             if ($room['phase'] === 'preload') {
@@ -784,8 +810,8 @@ final class Game
             if ($room['phase'] === 'preload' && $me === $room['host_id']) {
                 $round['canReplaceClip'] = $this->replacementError($players, $room['round_id'], $snapshot, $now) === null;
             }
-            if ($round['reveal'] !== null && $round['answerEndsAt'] !== null) {
-                $round['myFeedback'] = TimedRound::feedback($snapshot, $rules, $me, $room['winner_id']);
+            if ($round['reveal'] !== null) {
+                $round['myFeedback'] = self::personalFeedback($rules, $personal, $room['winner_id'] === $me);
             }
         }
 

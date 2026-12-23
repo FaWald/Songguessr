@@ -1246,6 +1246,16 @@ test('Pure year mode keeps the same audio and editable year after multiple incor
     for (const clip of clips) {
       expect(clip.stops[0].contextTime - clip.start.when, 'The same source plays through two loops').toBeGreaterThan(2 * clip.duration);
     }
+    for (const { page } of [lena, ben]) {
+      const personal = page.getByRole('group', { name: 'Nur für dich' });
+      const mine = page === lena.page ? song.releaseYear : wrongYears[1];
+      const other = page === lena.page ? wrongYears[1] : song.releaseYear;
+      await expect(personal).toContainText(`Erscheinungsjahr: ${mine}`);
+      await page.reload();
+      await expect(personal).toContainText(page === lena.page ? 'Richtig' : 'Falsch');
+      await expect(personal).toContainText(`Erscheinungsjahr: ${mine}`);
+      await expect(personal).not.toContainText(String(other));
+    }
     for (const player of [lena, ben]) expectLocalClips(player, lobby.code, [currentRound(state).id]);
   });
 
