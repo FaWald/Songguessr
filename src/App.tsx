@@ -526,8 +526,13 @@ function AudioMessage({ room, controller }: { room: RoomState; controller: Contr
 }
 
 function Preload({ room, controller }: { room: RoomState; controller: Controller }) {
+  const [keepWaiting, setKeepWaiting] = useState(false);
   const online = room.players.filter((player) => player.online);
   const loaded = online.filter((player) => player.clipStatus === 'ready').length;
+  const waiting = online.filter(player => !player.audioEnabled || player.clipStatus !== 'ready');
+  const enoughReady = online.length - waiting.length >= 2;
+  const decisionAt = room.round?.preloadDecisionAt;
+  const canStart = enoughReady && decisionAt != null && room.serverTime >= decisionAt;
   const hasError = online.some((player) => player.clipStatus === 'error');
   const me = room.players.find((player) => player.id === room.me);
   const otherWindowFailed = me?.clipStatus === 'error' && me.onlineWindows > 1 && controller.windowClipStatus === 'ready';
@@ -535,17 +540,33 @@ function Preload({ room, controller }: { room: RoomState; controller: Controller
     <section className="panel stage-panel phase-panel" aria-labelledby="preload-heading">
       <span className="phase-icon"><Icon name="note" size={32} /></span>
       <p className="eyebrow">Clip wird vorgeladen</p>
-      <h1 id="preload-heading">{online.length < 2 ? 'Wir warten noch.' : 'Gleich kommt Musik.'}</h1>
-      <p className="muted">{online.length < 2
+      <h1 id="preload-heading">{enoughReady ? 'Gleich kommt Musik.' : 'Wir warten noch.'}</h1>
+      <p className="muted">{!enoughReady
         ? 'Für den Countdown müssen mindestens zwei Personen spielbereit sein.'
-        : 'Ihr startet gemeinsam, sobald in allen Spielfenstern der Clip geladen und der Ton aktiv ist.'}</p>
-      <p className="load-status" role="status">Clip geladen: {loaded} von {online.length}</p>
+        : canStart ? 'Der Host kann jetzt den Countdown starten. Wer noch fehlt, kann später einsteigen.'
+          : 'Ihr startet gemeinsam, sobald in allen Spielfenstern der Clip geladen und der Ton aktiv ist.'}</p>
+      <div className="load-status" role="status">
+        <p>Clip geladen: {loaded} von {online.length}</p>
+        {waiting.length > 0 && <p className="help">Noch nicht spielbereit: {new Intl.ListFormat('de').format(waiting.map(player => player.nickname))}</p>}
+      </div>
       {hasError && (
         <p className="field-warning">{otherWindowFailed
           ? 'In einem anderen Spielfenster konnte der Clip nicht geladen werden. Lade ihn dort erneut oder schließe das Fenster.'
           : 'Der Clip konnte nicht überall geladen werden. Die betroffenen Personen sind im Zwischenstand markiert.'}</p>
       )}
       <div className="phase-actions">
+        {canStart && room.me === room.hostId && (
+          <>
+            {keepWaiting ? <p className="help" role="status">Ihr wartet weiter.</p> : (
+              <button type="button" className="button button--secondary" onClick={() => setKeepWaiting(true)} disabled={controller.busy}>
+                Weiter warten
+              </button>
+            )}
+            <button type="button" className="button button--primary" onClick={() => void controller.startCountdown()} disabled={controller.busy}>
+              Countdown starten <Icon name="arrow" size={18} />
+            </button>
+          </>
+        )}
         {controller.windowClipStatus === 'error' && (
           <button type="button" className="button button--primary" onClick={() => void controller.retryClip()} disabled={controller.busy}>
             <Icon name="repeat" size={18} /> Clip erneut laden

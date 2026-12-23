@@ -663,7 +663,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 }
 
 .phase-panel > .phase-icon { margin-block-end: 1rem; }
-.load-status { margin-block-start: 1rem; font-size: .94rem; font-weight: 720; }
+.load-status { margin-block-start: 1rem; font-size: .94rem; font-weight: 720; overflow-wrap: anywhere; }
 .phase-actions, .result-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
 .phase-actions:not(:empty), .result-actions:not(:empty) { margin-block-start: 1.05rem; }
 

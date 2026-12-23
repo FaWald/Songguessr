@@ -42,6 +42,7 @@ export interface PreviousReveal extends Reveal {
 export interface Round {
   id: string;
   number: number;
+  preloadDecisionAt?: number;
   startAt: number | null;
   canReplaceClip?: boolean;
   answerEndsAt: number | null;
