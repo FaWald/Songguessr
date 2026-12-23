@@ -927,7 +927,7 @@ final class Game
                 return;
             }
             $timeout = (int) $this->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
-            $this->query('SET SESSION innodb_lock_wait_timeout = 1');
+            $this->query('SET SESSION innodb_lock_wait_timeout = ?', [1]);
             try {
                 $claim = $this->query(
                     'UPDATE sg_maintenance SET next_cleanup_at = ? WHERE id = 1 AND next_cleanup_at <= ?',
@@ -938,16 +938,20 @@ final class Game
                 }
                 $cutoff = $now - self::EXPIRY_MS;
                 $codes = $this->query(
-                    'SELECT code FROM sg_rooms WHERE active_at < ? ORDER BY active_at LIMIT 8',
+                    'SELECT code FROM sg_rooms WHERE active_at <= ? ORDER BY active_at LIMIT 8',
                     [$cutoff]
                 )->fetchAll(PDO::FETCH_COLUMN);
-                // Recheck the timestamp in case a player just returned.
+                // A player may have returned since selection. The room timestamp also trails
+                // individual window heartbeats by up to a minute, so check both at deletion.
                 foreach ($codes as $code) {
-                    $this->query('DELETE FROM sg_rooms WHERE code = ? AND active_at < ?', [$code, $cutoff]);
+                    $this->query(
+                        'DELETE FROM sg_rooms WHERE code = ? AND active_at <= ?
+                         AND NOT EXISTS (SELECT 1 FROM sg_windows WHERE room_code = sg_rooms.code AND last_seen_at > ?)',
+                        [$code, $cutoff, $cutoff]
+                    );
                 }
             } finally {
-                // PDO's execute(array) binds strings, but MariaDB requires an integer here.
-                $this->db->exec('SET SESSION innodb_lock_wait_timeout = ' . $timeout);
+                $this->query('SET SESSION innodb_lock_wait_timeout = ?', [$timeout]);
             }
         } catch (PDOException) {
             // Best-effort housekeeping cannot invalidate a committed game response.
@@ -969,10 +973,19 @@ final class Game
         }
     }
 
+    /** @param list<int|string|null> $params */
     private function query(string $sql, array $params = []): PDOStatement
     {
         $stmt = $this->db->prepare($sql);
-        $stmt->execute($params);
+        foreach ($params as $index => $value) {
+            $type = match (true) {
+                is_int($value) => PDO::PARAM_INT,
+                $value === null => PDO::PARAM_NULL,
+                default => PDO::PARAM_STR,
+            };
+            $stmt->bindValue($index + 1, $value, $type);
+        }
+        $stmt->execute();
         return $stmt;
     }
 
