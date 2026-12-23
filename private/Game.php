@@ -51,17 +51,11 @@ final class Game
         return $this->roomRequest($identity, self::code($payload['room'] ?? null), $payload);
     }
 
-    public function status(
-        string $identity,
-        string $code,
-        mixed $windowId = null,
-        mixed $windowVersion = 1,
-        mixed $audioEnabled = null,
-        mixed $audioSequence = null,
-    ): array
+    public function status(string $identity, string $code, array $report = []): array
     {
-        return $this->roomRequest($identity, self::code($code),
-            compact('windowId', 'windowVersion', 'audioEnabled', 'audioSequence'));
+        // A status request may report this window and check a pending save, never run an action.
+        $fields = ['windowId', 'windowVersion', 'audioEnabled', 'audioSequence', 'roundId', 'pendingChangeId'];
+        return $this->roomRequest($identity, self::code($code), array_intersect_key($report, array_flip($fields)));
     }
 
     public function clip(string $identity, string $code, string $roundId): array
@@ -232,6 +226,10 @@ final class Game
                 $this->query('UPDATE sg_rooms SET active_at = ? WHERE code = ?', [$now, $code]);
             }
             $reply = ['state' => $this->state($room, $players, $me, $payload['windowId'] ?? '')];
+            if ($action === null && isset($payload['pendingChangeId']) && self::matchesRound($room, $payload)) {
+                $key = self::timedChangeKey($payload, 'pendingChangeId');
+                $reply['pendingChangeAccepted'] = isset(self::decode($room['round_json'])['acceptedChanges'][$me][$key]);
+            }
             if ($guess !== null) {
                 $reply['guess'] = $guess;
             }
@@ -1070,9 +1068,9 @@ final class Game
         return $payload[$key];
     }
 
-    private static function timedChangeKey(array $payload): string
+    private static function timedChangeKey(array $payload, string $field = 'changeId'): string
     {
-        $id = $payload['changeId'] ?? null;
+        $id = $payload[$field] ?? null;
         if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $id)) {
             throw new GameError(400, 'invalid_payload', 'Die Kennung der Änderung ist ungültig.');
         }

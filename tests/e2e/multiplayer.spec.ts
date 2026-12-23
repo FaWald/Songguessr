@@ -508,10 +508,7 @@ test('a rejoin resets the wait and a hit just before a voluntary finish still sc
   };
 
   // Even with an earlier status request in flight, loss of audio must reach the room immediately.
-  let hold!: (route: Route) => void;
-  const pending = new Promise<Route>(resolve => { hold = resolve; });
-  await ben.page.route('**/api/status.php', hold, { times: 1 });
-  const poll = await pending;
+  const poll = await holdNext(ben.page, 'status');
   try {
     await suspendAudio(ben.page);
     await expect.poll(async () => currentRound(await lena.api.status(room)).earlyFinishAt, { timeout: 2_000 }).not.toBeNull();
@@ -647,6 +644,41 @@ async function holdNext(page: Page, endpoint: 'action' | 'status', trigger?: () 
   await trigger?.();
   return pending;
 }
+
+test('a poll distinguishes a lost reselection from a lost acknowledgement', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  await enterRoom(lena, ben);
+  await readyAndPreload(lena, ben);
+  const { page } = ben;
+  const status = tip(page).getByRole('status');
+  await expect(artist(page)).toBeEditable();
+  const poll = await holdNext(page, 'status');
+  const first = await holdNext(page, 'action', () => artist(page).fill('Band A'));
+  const accepted = await first.fetch();
+  expect((await accepted.json()).guess).toBe('saved');
+  const correction = await holdNext(page, 'action', () => artist(page).fill('Band B'));
+  const lost = await holdNext(page, 'action', () => artist(page).fill('Band A'));
+  await lost.abort('internetdisconnected');
+  const [checked] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/status.php')
+      && response.request().postDataJSON().pendingChangeId === lost.request().postDataJSON().changeId),
+    poll.continue(),
+  ]);
+  expect(await checked.json()).toMatchObject({ pendingChangeAccepted: false, state: { round: { myAnswers: { artist: 'Band A' } } } });
+  await expect(status).toContainText('unterbrochen');
+  await first.fulfill({ response: accepted });
+  await correction.continue();
+  await expect(tip(page)).toContainText('Zuletzt bestätigt: Keine Auswahl · Band B');
+  await expect(artist(page)).toHaveValue('Band A');
+  await expect(status).toContainText('unterbrochen');
+
+  // This time PHP receives the change, but the browser only gets its acknowledgement via status.
+  const last = await holdNext(page, 'action', () => artist(page).fill('Neonhafen'));
+  expect((await (await last.fetch()).json()).guess).toBe('saved');
+  await last.abort('internetdisconnected');
+  await expect(status).toHaveText('Gesichert');
+  await expect(artist(page)).toHaveValue('Neonhafen');
+});
 
 test('reloading during a countdown still allows the first edit while a silent poll is pending', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
@@ -880,10 +912,7 @@ test('the host can free an offline seat and an invite still admits a replacement
   // Ben returns while the dialog is open. Hold Lena's poll so she confirms the old view.
   await release.click();
   await expect(dialog).toBeVisible();
-  let hold!: (route: Route) => void;
-  const nextPoll = new Promise<Route>(resolve => { hold = resolve; });
-  await lena.page.route('**/api/status.php', hold, { times: 1 });
-  const poll = await nextPoll;
+  const poll = await holdNext(lena.page, 'status');
   try {
     expect((await ben.api.status(joined.code)).me).toBe(joined.me);
     const [late] = await Promise.all([

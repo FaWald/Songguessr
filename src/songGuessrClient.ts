@@ -65,6 +65,7 @@ function playbackRound(room: RoomState | null) {
 type Timer = ReturnType<typeof setTimeout>;
 type PendingGuess = {
   roundId: string;
+  changeId: string;
   answers: Answers;
   earlyEntry: boolean;
   sequence: number;
@@ -281,13 +282,13 @@ export class SongGuessrClient {
     // Timed changes are sent immediately, even while a previous save is in flight.
     if (this.pendingGuess && round.answerEndsAt === null) return;
     const earlyEntry = round.answerEndsAt === null && this.view.room?.phase === 'countdown';
-    const ticket: PendingGuess = { roundId: round.id, answers, earlyEntry, sequence: ++this.sequence };
+    const sequence = ++this.sequence;
+    const ticket: PendingGuess = { roundId: round.id, answers, earlyEntry, sequence, changeId: String(sequence) };
     this.pendingGuess = ticket;
     this.updatePlayback({ error: null, guessFeedback: null });
     // The first edit may overtake a poll sent before audio was enabled. Keep its ID across retries.
-    const changeId = String(ticket.sequence);
     const submit = () => this.api.action(
-      { action: 'guess', room: scope.code, roundId: round.id, answers, changeId, ...this.windowAudio() }, scope.abort.signal);
+      { action: 'guess', room: scope.code, roundId: round.id, answers, changeId: ticket.changeId, ...this.windowAudio() }, scope.abort.signal);
     try {
       let reply = await submit();
       const { state, guess } = reply.value;
@@ -449,8 +450,14 @@ export class SongGuessrClient {
     const sequence = ++this.sequence;
     let failed = false;
     try {
-      const reply = await this.api.status(scope.code, this.windowAudio(), scope.abort.signal);
+      const pending = this.pendingGuess;
+      const check = pending && this.view.room?.round?.answerEndsAt != null && pending.failure !== 'rejected'
+        ? { roundId: pending.roundId, pendingChangeId: pending.changeId } : undefined;
+      const reply = await this.api.status(scope.code, this.windowAudio(), scope.abort.signal, check);
       if (this.scope !== scope) return;
+      // An older A can have the exact same answers as a lost reselection A → B → A.
+      if (check && this.pendingGuess === pending && reply.value.pendingChangeAccepted
+        && reply.value.state.round?.id === check.roundId) this.pendingGuess = null;
       this.accept(scope, reply, sequence);
       if (this.clip?.report === 'retry' && (this.view.room?.phase === 'preload' || this.view.room?.round?.answerEndsAt != null)) {
         void this.reportClip(this.clip);
@@ -500,16 +507,12 @@ export class SongGuessrClient {
     const pending = this.pendingGuess;
     const prior = previous?.round?.myAnswers;
     const confirmed = next.round?.answerEndsAt != null ? next.round.myAnswers : null;
-    // An unchanged answer may belong to an earlier selection. A new save from another
-    // window supersedes an interrupted draft, but cannot cancel an edit still in flight.
+    // A new save from another window supersedes an interrupted draft only once its request has failed.
     if (changedRound) this.pendingGuess = null;
-    else if (pending && sequence >= pending.sequence && pending.failure !== 'rejected'
+    else if (pending && sequence >= pending.sequence && next.round?.savedInAnotherWindow
       && confirmed && (!prior || !sameAnswers(prior, confirmed))) {
-      if (sameAnswers(pending.answers, confirmed)) this.pendingGuess = null;
-      else if (next.round?.savedInAnotherWindow) {
-        pending.sawOtherSave = true;
-        if (pending.failure === 'interrupted') this.pendingGuess = null;
-      }
+      pending.sawOtherSave = true;
+      if (pending.failure === 'interrupted') this.pendingGuess = null;
     }
     if (changedRound || changedPhase) this.command = null;
 

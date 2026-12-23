@@ -114,7 +114,7 @@ function gameTestTimedWindows(Game $game, int &$now, array &$rooms, string $lena
         ]);
         $now = $round['startAt'];
         $first = $edit([], 'Erste Band')['state'];
-        $game->status($ben, $code, 'second', 1, true, 1);
+        $game->status($ben, $code, gameTestAudio(true, 1, 'second'));
         gameTestReject(fn() => $edit($second, 'Ohne Clip'), 409, 'window_not_ready');
         $game->action($ben, $second + ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'],
             'ok' => true, 'audioEnabled' => false, 'audioSequence' => 2]);
@@ -122,7 +122,7 @@ function gameTestTimedWindows(Game $game, int &$now, array &$rooms, string $lena
 
         $now += 8_500;
         $main = $edit([], 'Zweite Band');
-        $back = $game->status($ben, $code, 'second', 1, true, 3)['state'];
+        $back = $game->status($ben, $code, gameTestAudio(true, 3, 'second'))['state'];
         gameTestCheck($main['guess'] === 'saved' && $back['me'] === $first['me'] && $back['players'][1]['onlineWindows'] === 2
             && $back['round']['myAnswers']->artist === 'Zweite Band' && (array) $back['round']['options'] === (array) $round['options']
             && $back['round']['answerEndsAt'] - $back['serverTime'] === 6_500,
@@ -136,7 +136,7 @@ function gameTestTimedWindows(Game $game, int &$now, array &$rooms, string $lena
         $edit($later, 'Neonhafen');
         $now++;
         $late = $edit($earlier, 'Zu spät');
-        $reloaded = $game->status($ben, $code, 'second', 2, false, 1)['state'];
+        $reloaded = $game->status($ben, $code, gameTestAudio(false, 1, 'second', 2))['state'];
         foreach ([$late['state'], $reloaded] as $end) {
             gameTestCheck($late['guess'] === 'closed' && $end['phase'] === 'reveal' && $end['me'] === $first['me']
                 && $end['round']['myAnswers']->artist === 'Neonhafen' && array_column($end['players'], 'score') === [0, 2],

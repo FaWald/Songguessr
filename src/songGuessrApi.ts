@@ -109,8 +109,9 @@ export class SongGuessrApi {
     return this.pendingSession;
   }
 
-  status(room: string, audio: WindowAudio, signal: AbortSignal): Promise<Timed<RoomResponse>> {
-    return this.post('api/status.php', { room, ...audio }, signal, 4_000);
+  status(room: string, audio: WindowAudio, signal: AbortSignal,
+    check?: { roundId: string; pendingChangeId: string }): Promise<Timed<RoomResponse>> {
+    return this.post('api/status.php', { room, ...audio, ...check }, signal, 4_000);
   }
 
   action(payload: Action, signal: AbortSignal): Promise<Timed<RoomResponse>> {

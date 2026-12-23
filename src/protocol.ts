@@ -85,6 +85,7 @@ export interface RoomState {
 
 export interface RoomResponse {
   state: RoomState;
+  pendingChangeAccepted?: boolean; // Only on a status check for a particular edit in this window and round.
   guess?: 'saved' | 'wrong' | 'won' | 'closed';
 }
 

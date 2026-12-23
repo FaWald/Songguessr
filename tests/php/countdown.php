@@ -20,7 +20,7 @@ function gameTestInputWindows(Game $game, int &$now, array &$rooms, string $lena
     $now = $round['startAt'];
     $tip = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => ['year' => '2014']];
     $second = ['windowId' => 'second'];
-    $game->status($ben, $code, 'second', 1, true, 1);
+    $game->status($ben, $code, gameTestAudio(true, 1, 'second'));
     gameTestReject(fn() => $game->action($ben, $second + $tip), 409, 'window_not_ready');
     $game->action($ben, $second + ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'],
         'ok' => true, 'audioEnabled' => false, 'audioSequence' => 2]);
@@ -33,13 +33,13 @@ function gameTestInputWindows(Game $game, int &$now, array &$rooms, string $lena
     gameTestCheck($win['guess'] === 'won' && array_column($win['state']['players'], 'score') === [0, 1],
         'Only Ben’s own ready window may win the input round.');
     $late = $game->action($lena, $tip);
-    foreach ([$win, $game->status($ben, $code, 'second', 2)] as $reply) {
+    foreach ([$win, $game->status($ben, $code, ['windowId' => 'second', 'windowVersion' => 2])] as $reply) {
         $result = $reply['state']['round'];
         gameTestCheck((array) $result['myAnswers'] === ['year' => '2014'] && $result['myFeedback'] === 'correct'
             && !str_contains(json_encode($reply, JSON_THROW_ON_ERROR), '"2013"'),
             'Ben must see his winning entry after reload, without Lena’s wrong year.');
     }
-    foreach ([$late, $game->status($lena, $code, 'reloaded')] as $reply) {
+    foreach ([$late, $game->status($lena, $code, ['windowId' => 'reloaded'])] as $reply) {
         $result = $reply['state']['round'];
         gameTestCheck((array) $result['myAnswers'] === ['year' => '2013'] && $result['myFeedback'] === 'wrong',
             'Lena must see only her last accepted attempt, even after a late correction and reload.');
@@ -52,7 +52,7 @@ function gameTestCountdown(Game $game, int &$now, array &$rooms, string $lena, s
         ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $now, $rooms, $lena, $ben);
         $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'ok' => true,
             'audioEnabled' => true, 'audioSequence' => 2];
-        $game->status($ben, $code, 'second', 1, true, 1);
+        $game->status($ben, $code, gameTestAudio(true, 1, 'second'));
         $game->action($lena, $loaded);
         $failed = ['windowId' => 'second', 'ok' => false] + $loaded;
         if ($successFirst) {
@@ -83,7 +83,7 @@ function gameTestCountdown(Game $game, int &$now, array &$rooms, string $lena, s
     $game->action($ben, $clip + ['windowId' => 'second', 'audioSequence' => 1, 'ok' => false]);
     $game->action($lena, $clip + ['audioSequence' => 2, 'ok' => true]);
     // A status poll overtakes the successful retry, which in turn overtakes the original error.
-    $game->status($ben, $code, audioEnabled: true, audioSequence: 4);
+    $game->status($ben, $code, gameTestAudio(true, 4));
     $game->action($ben, $clip + ['audioSequence' => 3, 'ok' => true]);
     $game->action($ben, $clip + ['audioSequence' => 2, 'ok' => false]);
     $now += 9_999;
@@ -109,7 +109,7 @@ function gameTestCountdown(Game $game, int &$now, array &$rooms, string $lena, s
         gameTestCheck($announced['phase'] === 'countdown' && $start - $now >= 3_000, 'Expected a shared countdown.');
 
         $now = $offlineAt;
-        $extra = $game->status($lena, $code, 'late', 1, false, 1)['state'];
+        $extra = $game->status($lena, $code, gameTestAudio(false, 1, 'late'))['state'];
         gameTestCheck(!$extra['players'][1]['online'] && $extra['phase'] === $phase && $extra['round']['startAt'] === $start,
             'An offline guest and an additional window without audio cannot revoke or delay the start.');
         $back = $game->action($lena, $loaded + ['windowId' => 'late', 'audioEnabled' => true, 'audioSequence' => 3])['state'];

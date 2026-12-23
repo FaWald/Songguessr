@@ -20,6 +20,17 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $saved = $game->action($ben, $hit);
     gameTestCheck((array) $saved['state']['round']['myAnswers'] === $hit['answers'],
         'An early or invalid attempt must not consume the change ID.');
+    $check = ['pendingChangeId' => 'first-hit', 'roundId' => $round['id']];
+    $confirmed = $game->status($ben, $code, $check + $clear);
+    gameTestCheck(($confirmed['pendingChangeAccepted'] ?? null) === true
+        && (array) $confirmed['state']['round']['myAnswers'] === $hit['answers'] && !isset($confirmed['guess'])
+        && !str_contains(json_encode($confirmed, JSON_THROW_ON_ERROR), 'first-hit'),
+        'A poll can acknowledge this window’s specific edit without returning its ID or applying an action.');
+    foreach ([$check + ['windowId' => 'second'], ['pendingChangeId' => 'different-hit'] + $check,
+        ['roundId' => 'other-round'] + $check] as $other) {
+        gameTestCheck(empty($game->status($ben, $code, $other)['pendingChangeAccepted']),
+            'An acknowledgement cannot transfer across windows, edits or rounds.');
+    }
     $now++;
     $cleared = $game->action($ben, $clear)['state'];
     $now++;
@@ -33,7 +44,7 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $now++;
     $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'windowId' => 'second',
         'ok' => true, 'audioEnabled' => true, 'audioSequence' => 1];
-    $game->status($ben, $code, 'second');
+    $game->status($ben, $code, ['windowId' => 'second']);
     $game->action($ben, $loaded);
     $otherTab = $hit + ['windowId' => 'second'];
     $selected = $game->action($ben, $otherTab)['state'];
@@ -42,7 +53,7 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $now++;
     $game->action($lena, $hit);
     $now++;
-    $game->status($ben, $code, 'second', 2);
+    $game->status($ben, $code, ['windowId' => 'second', 'windowVersion' => 2]);
     $game->action($ben, ['windowVersion' => 2] + $loaded);
     $alias = ['title' => $title, 'artist' => 'Neon Hafen'];
     $edited = $game->action($ben, ['windowVersion' => 2, 'answers' => $alias] + $otherTab)['state'];

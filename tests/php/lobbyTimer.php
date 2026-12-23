@@ -8,8 +8,8 @@ function gameTestLobbyExpiry(Game $game, int &$now, array $lobby, array $windows
     gameTestCheck($lobby['phase'] === 'lobby' && $lobby['lobbyEndsAt'] === $deadline && $lobby['round'] === null,
         'Expected a fresh 15-second lobby timer.');
     $poll = static function (string|array $window) use ($game, $lobby): array {
-        [$identity, $id, $version] = is_string($window) ? [$window, null, 1] : $window;
-        return $game->status($identity, $lobby['code'], $id, $version)['state'];
+        [$identity, $windowId, $windowVersion] = is_string($window) ? [$window, null, 1] : $window;
+        return $game->status($identity, $lobby['code'], compact('windowId', 'windowVersion'))['state'];
     };
     // Every connected window needs a heartbeat before its ten-second timeout.
     $now += 7_500;
@@ -38,7 +38,7 @@ function gameTestLobbyTimer(PDO $db, Game $game, int &$now, array &$rooms): void
     $ben = bin2hex(random_bytes(32));
     $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
     $alone = gameTestReady($game, $lena, $code);
-    $tabs = $game->status($lena, $code, 'second', 1, true, 1)['state'];
+    $tabs = $game->status($lena, $code, gameTestAudio(true, 1, 'second'))['state'];
     $joined = $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben'])['state'];
     foreach ([$alone, $tabs, $joined] as $waiting) {
         gameTestCheck(array_key_exists('lobbyEndsAt', $waiting) && $waiting['lobbyEndsAt'] === null,

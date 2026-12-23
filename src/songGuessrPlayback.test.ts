@@ -761,12 +761,12 @@ describe('personal answers in a timed round', () => {
 
   it('recovers a lost confirmation from the personal status and ignores a superseded reply', async () => {
     const first = deferred<Response>();
-    let current = () => playing(6, 'y1');
-    const { game } = await startRound(({ year }) => {
+    let current = () => reply(playing(6, 'y1'));
+    const { game, calls } = await startRound(({ year }) => {
       if (year === 'y0') return first.promise;
-      current = () => playing(8, 'y2');
+      current = () => Response.json({ state: playing(8, 'y2'), pendingChangeAccepted: true });
       throw new TypeError('Lost reply');
-    }, () => reply(current()));
+    }, () => current());
     const change = game.client.guess({ year: 'y0' });
     await tick();
     const older = reply(playing(7, 'y0'), 'saved');
@@ -774,6 +774,9 @@ describe('personal answers in a timed round', () => {
     expect(game.view.answerStatus).toBe('interrupted');
 
     await tick(500);
+    const edits = calls.filter(call => call.body.action === 'guess');
+    expect(calls.filter(call => call.url === 'api/status.php').at(-1)?.body)
+      .toMatchObject({ roundId: ROUND, pendingChangeId: edits[1].body.changeId });
     expect(game.view.answerStatus).toBe('saved');
     first.resolve(older);
     await change;
@@ -791,7 +794,7 @@ describe('personal answers in a timed round', () => {
     await tick(500);
     expect(game.view).toMatchObject({ answerStatus: 'interrupted', pendingAnswers: { year: 'y2' } });
 
-    status = () => reply(playing(7, 'y2'));
+    status = () => Response.json({ state: playing(7, 'y2'), pendingChangeAccepted: true });
     game.client.wake();
     await tick();
     expect(game.view).toMatchObject({ answerStatus: 'saved', pendingAnswers: null, guessing: false });
@@ -800,7 +803,7 @@ describe('personal answers in a timed round', () => {
     expect(game.view).toMatchObject({ answerStatus: 'saved', connectionIssue: false, error: null });
   });
 
-  it('does not confirm a reselection from an older reply for the same option', async () => {
+  it.each(['direct', 'poll'])('does not confirm a reselection when the first A arrives by %s before B', async delivery => {
     const first = deferred<Response>();
     const second = deferred<Response>();
     const replies = [first.promise, second.promise, new Response(null, { status: 504 })];
@@ -810,6 +813,10 @@ describe('personal answers in a timed round', () => {
     const correction = game.client.guess({ year: 'y2' });
     await game.client.guess({ year: 'y0' });
     current = () => playing(7, 'y0');
+    if (delivery === 'poll') {
+      await tick(500);
+      expect(game.view).toMatchObject({ answerStatus: 'interrupted', pendingAnswers: { year: 'y0' } });
+    }
     first.resolve(reply(current(), 'saved'));
     await original;
     expect(game.view.answerStatus).toBe('interrupted');

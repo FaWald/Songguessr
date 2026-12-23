@@ -12,12 +12,12 @@ function gameTestClipRecovery(Game $game, int &$now, array &$rooms, string $lena
     $replace = ['action' => 'replace', 'room' => $code, 'roundId' => $round['id']];
     $report = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'audioEnabled' => true];
     $game->action($lena, $report + ['audioSequence' => 2, 'ok' => true]);
-    $game->status($ben, $code, audioEnabled: false, audioSequence: 2);
+    $game->status($ben, $code, gameTestAudio(false, 2));
     gameTestReject(fn() => $game->action($lena, $replace), 409, 'clip_not_replaceable');
 
     $failure = $report + ['audioSequence' => 3, 'ok' => false];
     $game->action($ben, $failure);
-    $game->status($ben, $code, audioEnabled: true, audioSequence: 4);
+    $game->status($ben, $code, gameTestAudio(true, 4));
     $game->action($ben, $failure);
     $first = $game->status($lena, $code)['state'];
     gameTestCheck(array_column($first['players'], 'clipStatus') === ['ready', 'error', 'waiting']

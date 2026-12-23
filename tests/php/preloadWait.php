@@ -45,14 +45,14 @@ function gameTestPreloadWait(Game $game, int &$now, array &$rooms, string $lena,
     $game->status($carla, $code);
     $now += 7_000;
     $game->status($lena, $code);
-    $game->status($lena, $code, 'second');
+    $game->status($lena, $code, ['windowId' => 'second']);
     $game->status($carla, $code);
 
     // Ben loses audio after the host has seen two prepared seats. Lena's two windows still count once.
-    $game->status($ben, $code, audioEnabled: false, audioSequence: 2);
+    $game->status($ben, $code, gameTestAudio(false, 2));
     gameTestReject(fn() => $game->action($lena, ['action' => 'startCountdown', 'room' => $code, 'roundId' => $round['id']]),
         409, 'players_not_ready');
-    $game->status($ben, $code, audioEnabled: true, audioSequence: 3);
+    $game->status($ben, $code, gameTestAudio(true, 3));
     $now += 8_000;
     $waiting = $game->status($lena, $code)['state'];
     gameTestCheck($waiting['phase'] === 'preload' && $waiting['round']['id'] === $round['id']
