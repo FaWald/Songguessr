@@ -145,6 +145,14 @@ final class Game
                 return [['state' => $this->state($room, $players, $me), 'guess' => 'closed'], false];
             }
 
+            // Preserve a timer already running when upgrading a room saved without its identity.
+            if ($room['lobby_ends_at'] !== null) {
+                $rules = self::decode($room['rules_json']);
+                if (!isset($rules['lobbyTimerRevision'])) {
+                    $rules['lobbyTimerRevision'] = (int) $room['revision'];
+                    $room['rules_json'] = self::encode($rules);
+                }
+            }
             $this->settleBeforeHeartbeat($room, $players, $now);
             // An obsolete start request can settle a due timer, but cannot report a window to another lobby.
             $reportsWindow = $action !== 'startGame' || self::matchesLobbyStart($room, $payload);
@@ -202,8 +210,11 @@ final class Game
                 if ($reportsWindow && $room['lobby_ends_at'] !== null && !$myWindows->currentAudioEnabled()) {
                     self::cancelLobbyTimer($room, "Bei {$players[$me]['nickname']} war der Ton nicht aktiv.");
                 }
-                $room['lobby_ends_at'] = $room['catalog_error'] === null && self::canStart($players, $now)
-                    ? ($room['lobby_ends_at'] ?? $now + self::LOBBY_TIMER_MS) : null;
+                if ($room['catalog_error'] === null && self::canStart($players, $now)) {
+                    self::armLobbyTimer($room, $now);
+                } else {
+                    $room['lobby_ends_at'] = null;
+                }
             }
             if ($room['phase'] === 'preload') {
                 $this->scheduleCountdown($room, $players, $now, $action === 'startCountdown');
@@ -215,7 +226,8 @@ final class Game
                 $myWindows->save($this->db, $code, $me);
             }
             // A failed input attempt is private until the reveal. Keep it out of the shared revision.
-            if ($guess === 'wrong') {
+            $privateInputChanged = $guess === 'wrong' && $room['round_json'] !== $beforeRoom['round_json'];
+            if ($privateInputChanged) {
                 $beforeRoom['round_json'] = $room['round_json'];
             }
             $visibleChange = $playerChanged || $room !== $beforeRoom
@@ -229,7 +241,7 @@ final class Game
             if ($visibleChange) {
                 $room['revision'] = (int) $room['revision'] + 1;
             }
-            if ($visibleChange || $guess === 'wrong') {
+            if ($visibleChange || $privateInputChanged) {
                 $this->saveRoom($room);
             } elseif ($cleanupDue) {
                 $this->query('UPDATE sg_rooms SET active_at = ? WHERE code = ?', [$now, $code]);
@@ -237,8 +249,9 @@ final class Game
             $window = $payload['windowId'] ?? '';
             $reply = ['state' => $this->state($room, $players, $me, is_string($window) ? $window : '')];
             if ($action === null && isset($payload['pendingChangeId']) && self::matchesRound($room, $payload)) {
-                $key = self::timedChangeKey($payload, 'pendingChangeId');
-                $reply['pendingChangeAccepted'] = isset(self::decode($room['round_json'])['acceptedChanges'][$me][$key]);
+                $key = self::answerChangeKey($payload, 'pendingChangeId');
+                $round = self::decode($room['round_json']);
+                $reply['pendingChangeAccepted'] = isset($round['answerEndsAt'], $round['acceptedChanges'][$me][$key]);
             }
             if ($guess !== null) {
                 $reply['guess'] = $guess;
@@ -326,6 +339,19 @@ final class Game
         }
     }
 
+    private static function armLobbyTimer(array &$room, int $now): void
+    {
+        if ($room['lobby_ends_at'] !== null) {
+            return;
+        }
+        $room['lobby_ends_at'] = $now + self::LOBBY_TIMER_MS;
+        // A restart in the same millisecond can have the same deadline. Use the revision
+        // creating this timer as its identity, and keep it through unrelated room changes.
+        $rules = self::decode($room['rules_json']);
+        $rules['lobbyTimerRevision'] = (int) $room['revision'] + 1;
+        $room['rules_json'] = self::encode($rules);
+    }
+
     private static function lobbyTimerNotice(array $room, array $players, int $now): string
     {
         if ($room['lobby_ends_at'] !== null) {
@@ -345,7 +371,7 @@ final class Game
         // Losing an unready seat or a silent tab can start the timer between requests.
         if ($room['lobby_ends_at'] === null) {
             if ($room['catalog_error'] === null && self::canStart($players, $now)) {
-                $room['lobby_ends_at'] = $now + self::LOBBY_TIMER_MS;
+                self::armLobbyTimer($room, $now);
             }
             return;
         }
@@ -376,9 +402,22 @@ final class Game
 
     private static function matchesLobbyStart(array $room, array $payload): bool
     {
-        return $room['phase'] === 'lobby' && $room['lobby_ends_at'] !== null
-            && (int) $room['lobby_ends_at'] === ($payload['lobbyEndsAt'] ?? null)
-            && (int) $room['revision'] === ($payload['revision'] ?? null);
+        if ($room['phase'] !== 'lobby' || $room['lobby_ends_at'] === null
+            || (int) $room['lobby_ends_at'] !== ($payload['lobbyEndsAt'] ?? null)) {
+            return false;
+        }
+        $timerRevision = self::lobbyTimerRevision($room);
+        if (array_key_exists('lobbyTimerRevision', $payload)) {
+            return $payload['lobbyTimerRevision'] === $timerRevision;
+        }
+        // Legacy clients send the revision of the lobby they saw, which can't predate this timer.
+        $revision = $payload['revision'] ?? null;
+        return is_int($revision) && $revision >= $timerRevision && $revision <= (int) $room['revision'];
+    }
+
+    private static function lobbyTimerRevision(array $room): int
+    {
+        return self::decode($room['rules_json'])['lobbyTimerRevision'] ?? (int) $room['revision'];
     }
 
     private function requestGameStart(array &$room, array $players, string $me, array $payload, int $now): ?GameError
@@ -437,7 +476,7 @@ final class Game
                 if ($settings === $previous) {
                     break;
                 }
-                $room['rules_json'] = self::encode($settings['rules'] + ['songSelection' => self::songSelection($room)]);
+                self::saveLobbyRules($room, $settings['rules'], self::songSelection($room));
                 // Remember the host's previous duration while text-only rules are active.
                 $room['answer_seconds'] = $settings['answerSeconds'] ?? $room['answer_seconds'];
                 $this->lobbySettingsChanged($room, $players, $settings['rules'] === $previous['rules']
@@ -451,7 +490,7 @@ final class Game
                 if ($selection === self::songSelection($room)) {
                     break;
                 }
-                $room['rules_json'] = self::encode(self::answerRules($room) + ['songSelection' => $selection]);
+                self::saveLobbyRules($room, self::answerRules($room), $selection);
                 $this->lobbySettingsChanged($room, $players, 'Die Songauswahl hat sich geändert.');
                 break;
 
@@ -548,7 +587,9 @@ final class Game
                 $rules = self::answerRules($room);
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
-                $changeKey = isset($round['answerEndsAt']) ? self::timedChangeKey($payload) : null;
+                $timed = isset($round['answerEndsAt']);
+                $changeKey = $timed || array_key_exists('changeId', $payload) ? self::answerChangeKey($payload) : null;
+                $alreadyAccepted = $changeKey !== null && isset($round['acceptedChanges'][$me][$changeKey]);
                 // A delayed draft may replace only the version the player edited. An already
                 // accepted ID is acknowledged against the current stand without applying it again.
                 if (array_key_exists('expectedAnswerRevision', $payload)) {
@@ -558,17 +599,23 @@ final class Game
                     }
                     $previous = $round['responses'][$me] ?? null;
                     $currentRevision = $previous === null ? 0 : ($previous['revision'] ?? null);
-                    if ($expected !== $currentRevision
-                        && ($changeKey === null || !isset($round['acceptedChanges'][$me][$changeKey]))) {
+                    if ($expected !== $currentRevision && !($timed && $alreadyAccepted)) {
                         return 'superseded';
                     }
                 }
-                if ($changeKey !== null) {
+                if ($timed) {
                     $choiceOnly = array_key_exists('choiceOnly', $payload) && self::boolean($payload, 'choiceOnly');
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
                         $changeKey, $payload['windowId'] ?? '', $this->catalog, choiceOnly: $choiceOnly);
                     $room['round_json'] = self::encode($round);
                     return 'saved';
+                }
+                if ($alreadyAccepted) {
+                    // This round is still open, so the accepted attempt was incomplete or wrong.
+                    return 'wrong';
+                }
+                if ($changeKey !== null) {
+                    $round['acceptedChanges'][$me][$changeKey] = true;
                 }
                 ['correctCategories' => $correct, 'complete' => $complete] = Catalog::evaluateTip($round, $rules, $answers, $this->catalog);
                 $round['responses'][$me] = [
@@ -922,6 +969,7 @@ final class Game
             'code' => $room['code'], 'phase' => $room['phase'], 'revision' => (int) $room['revision'],
             'serverTime' => $now, 'me' => $me, 'founderId' => $room['founder_id'], 'hostId' => $room['host_id'],
             'lobbyEndsAt' => $room['lobby_ends_at'] === null ? null : (int) $room['lobby_ends_at'],
+            'lobbyTimerRevision' => $room['lobby_ends_at'] === null ? null : self::lobbyTimerRevision($room),
             'rematchAt' => self::rematchAt($room),
             'catalogBlocked' => $room['catalog_error'] !== null,
             ...Catalog::gameRules($rules, (int) $room['answer_seconds']),
@@ -944,8 +992,14 @@ final class Game
     private static function answerRules(array $room): array
     {
         $rules = self::decode($room['rules_json']);
-        unset($rules['songSelection']);
+        unset($rules['songSelection'], $rules['lobbyTimerRevision']);
         return $rules;
+    }
+
+    private static function saveLobbyRules(array &$room, array $rules, array $selection): void
+    {
+        // Effective rule changes always cancel the current timer.
+        $room['rules_json'] = self::encode($rules + ['songSelection' => $selection]);
     }
 
     private static function songSelection(array $room): array
@@ -1188,7 +1242,7 @@ final class Game
         return $payload[$key];
     }
 
-    private static function timedChangeKey(array $payload, string $field = 'changeId'): string
+    private static function answerChangeKey(array $payload, string $field = 'changeId'): string
     {
         $id = $payload[$field] ?? null;
         if (!is_string($id) || !preg_match('/\A[A-Za-z0-9_-]{1,64}\z/', $id)) {

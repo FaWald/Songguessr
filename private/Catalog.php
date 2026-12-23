@@ -9,6 +9,7 @@ final class Catalog
     public const DEFAULT_ANSWER_SECONDS = 15;
     public const ALL_SONGS = ['mode' => 'all'];
     private const CATEGORIES = ['title', 'artist', 'year'];
+    private const SELECTION_FIELDS = ['genre' => 'genres', 'playlist' => 'playlists'];
     private const MIN_TYPO_LETTERS = 5;
 
     public function __construct(
@@ -55,7 +56,7 @@ final class Catalog
         // Lobby polls only need the labels. Clip eligibility is evaluated when preparing a pool.
         $rows = $this->readRows() ?? [];
         $options = [];
-        foreach (['genres', 'playlists'] as $field) {
+        foreach (self::SELECTION_FIELDS as $field) {
             $labels = [];
             foreach ($rows as $row) {
                 foreach (self::memberships($row, $field) as $label) {
@@ -79,8 +80,8 @@ final class Catalog
             throw $error;
         }
         $mode = $input['mode'] ?? null;
-        if ($mode === 'genre' || $mode === 'playlist') {
-            $field = $mode === 'genre' ? 'genres' : 'playlists';
+        if (is_string($mode) && isset(self::SELECTION_FIELDS[$mode])) {
+            $field = self::SELECTION_FIELDS[$mode];
             $label = $input['label'] ?? null;
             if (!in_array($label, $this->selectionOptions()[$field], true)) {
                 throw $error;
@@ -116,11 +117,11 @@ final class Catalog
             throw self::setupError('Der Musikkatalog ist nicht verfügbar.', $hint);
         }
 
-        $songs = $this->distinctSongs($rows, $selection);
+        [$songs, $catalogSongs] = $this->distinctSongs($rows, $selection);
         $choices = array_keys($rules, 'choice', true);
         $vocabulary = [];
         foreach (array_intersect($choices, ['title', 'artist']) as $category) {
-            foreach ($songs as $index => $song) {
+            foreach ($catalogSongs as $index => $song) {
                 $vocabulary[$category][$index] = [
                     'label' => $song[$category],
                     'keys' => self::choiceKeys($song, $category),
@@ -237,6 +238,7 @@ final class Catalog
         return is_array($rows) ? $rows : null;
     }
 
+    /** @return array{array, array} Selected pool and full catalog, each with distinct eligible recordings. */
     private function distinctSongs(array $rows, array $selection): array
     {
         $songs = $byKey = $mergedInto = [];
@@ -261,9 +263,7 @@ final class Catalog
             ];
 
             // Even an unselected excerpt can link two records of the same song.
-            if (self::matchesSelection($row, $selection)) {
-                $songs[$index] = $song;
-            }
+            $songs[$index] = $song;
             $first = $index;
             foreach ($keys as $key) {
                 $match = self::recordingGroup($byKey[$key] ?? $first, $mergedInto);
@@ -276,17 +276,23 @@ final class Catalog
             }
         }
 
-        $firstSelected = [];
-        foreach (array_keys($songs) as $index) {
+        $selected = $firstSelected = $catalog = [];
+        foreach ($songs as $index => $song) {
             $group = self::recordingGroup($index, $mergedInto);
+            $catalog[$group] ??= $index;
+            if (!self::matchesSelection($rows[$index], $selection)) {
+                continue;
+            }
             if (isset($firstSelected[$group])) {
                 self::reportRejection($index, $rows[$index], 'Zählt zusammen mit Eintrag ' . ($firstSelected[$group] + 1) . ' nur einmal.');
-                unset($songs[$index]);
-            } else {
-                $firstSelected[$group] = $index;
+                continue;
             }
+            $firstSelected[$group] = $index;
+            $selected[$index] = $song;
+            // Use the selected row's label and aliases when it represents this recording in the game.
+            $catalog[$group] = $index;
         }
-        return $songs;
+        return [$selected, array_intersect_key($songs, array_flip($catalog))];
     }
 
     private static function recordingGroup(int $index, array $mergedInto): int
@@ -357,10 +363,10 @@ final class Catalog
 
     private static function matchesSelection(mixed $row, array $selection): bool
     {
-        return match ($selection['mode']) {
+        $mode = $selection['mode'];
+        return match ($mode) {
             'all' => true,
-            'genre' => in_array($selection['label'], self::memberships($row, 'genres'), true),
-            'playlist' => in_array($selection['label'], self::memberships($row, 'playlists'), true),
+            'genre', 'playlist' => in_array($selection['label'], self::memberships($row, self::SELECTION_FIELDS[$mode]), true),
             'playlistMix' => array_intersect($selection['playlists'], self::memberships($row, 'playlists')) !== [],
             default => false,
         };
@@ -382,17 +388,21 @@ final class Catalog
         return $labels;
     }
 
-    private static function fold(string $value, int $form = Normalizer::FORM_D): ?string
+    private static function normalizeLabel(mixed $value, int $form = Normalizer::FORM_D): ?string
     {
-        $value = self::spacing(Normalizer::normalize($value, $form));
-        return $value === null ? null : mb_convert_case($value, MB_CASE_FOLD, 'UTF-8');
+        return is_string($value) ? self::spacing(Normalizer::normalize($value, $form)) : null;
     }
 
-    private static function textLabels(array $song, string $category): array
+    private static function fold(?string $value, int $mode = MB_CASE_FOLD): ?string
+    {
+        return $value === null ? null : mb_convert_case($value, $mode, 'UTF-8');
+    }
+
+    private static function normalizedTextLabels(array $song, string $category): array
     {
         $aliases = $song[$category . 'Aliases'] ?? [];
         return array_map(
-            static fn (mixed $label): ?string => is_string($label) ? self::fold($label) : null,
+            self::normalizeLabel(...),
             [$song[$category] ?? null, ...(is_array($aliases) ? $aliases : [])],
         );
     }
@@ -404,26 +414,23 @@ final class Catalog
         ?self $catalog,
         ?array &$vocabulary,
     ): bool {
-        $guess = self::fold($answer);
+        $normalizedAnswer = self::normalizeLabel($answer);
+        $guess = self::fold($normalizedAnswer);
         if ($guess === null || $guess === '') {
             return false;
         }
-        $labels = self::textLabels($song, $category);
-        if (in_array($guess, $labels, true)) {
+        $labels = self::normalizedTextLabels($song, $category);
+        $foldedLabels = array_map(self::fold(...), $labels);
+        if (in_array($guess, $foldedLabels, true)) {
             return true;
         }
-        $name = $labels[0];
-        if ($catalog === null || $name === null || $name === '') {
+        $name = $foldedLabels[0];
+        if ($catalog === null || $name === null || $name === '' || !self::hasTypoLength($normalizedAnswer)) {
             return false;
         }
-        $guessGraphemes = self::graphemes($guess);
-        if (count(array_filter($guessGraphemes, self::isLetter(...))) < self::MIN_TYPO_LETTERS) {
-            return false;
-        }
+        $guessGraphemes = self::typoGraphemes($normalizedAnswer);
         foreach ($labels as $label) {
-            $expected = self::graphemes($label ?? '');
-            if (self::oneLetterEdit($guessGraphemes, $expected)
-                && count(array_filter($expected, self::isLetter(...))) >= self::MIN_TYPO_LETTERS) {
+            if (self::hasTypoLength($label) && self::oneLetterEdit($guessGraphemes, self::typoGraphemes($label))) {
                 // Only a plausible edit needs the full catalog, shared by both text categories in this guess.
                 $vocabulary ??= $catalog->textVocabulary();
                 return self::unambiguousTypo($guess, $guessGraphemes, $name, $vocabulary[$category] ?? []);
@@ -441,8 +448,8 @@ final class Catalog
                 continue;
             }
             foreach (['title', 'artist'] as $category) {
-                $labels = self::textLabels($song, $category);
-                $name = $labels[0];
+                $labels = self::normalizedTextLabels($song, $category);
+                $name = self::fold($labels[0]);
                 foreach ($labels as $label) {
                     // Repeated recordings can share a name; an alias of different names is ambiguous.
                     $owner = $vocabulary[$category][$label] ?? $name;
@@ -459,7 +466,8 @@ final class Catalog
             if ($owner === $name) {
                 continue;
             }
-            if ((string) $label === $guess || self::oneLetterEdit($graphemes, self::graphemes((string) $label))) {
+            $spelling = (string) $label;
+            if (self::fold($spelling) === $guess || self::oneLetterEdit($graphemes, self::typoGraphemes($spelling))) {
                 return false;
             }
         }
@@ -477,10 +485,22 @@ final class Catalog
         return preg_match('/\A\p{L}[\p{L}\p{M}]*\z/u', $grapheme) === 1;
     }
 
+    private static function hasTypoLength(?string $normalizedLabel): bool
+    {
+        // Case folding can turn one letter into several, for example ß into ss.
+        return count(array_filter(self::graphemes($normalizedLabel ?? ''), self::isLetter(...))) >= self::MIN_TYPO_LETTERS;
+    }
+
+    private static function typoGraphemes(?string $label): array
+    {
+        // Compare case-insensitively without expanding a single letter before counting edits.
+        return self::graphemes(self::fold($label, MB_CASE_FOLD_SIMPLE) ?? '');
+    }
+
     private static function letterBase(string $grapheme): string
     {
         // A different accent or character width alone is not a mistyped letter.
-        return preg_replace('/\p{M}+/u', '', self::fold($grapheme, Normalizer::FORM_KD) ?? '') ?? '';
+        return preg_replace('/\p{M}+/u', '', self::fold(self::normalizeLabel($grapheme, Normalizer::FORM_KD)) ?? '') ?? '';
     }
 
     private static function oneLetterEdit(array $guess, array $expected): bool
@@ -529,7 +549,7 @@ final class Catalog
     private static function labelKey(string $label): string
     {
         // Recordings and choices share the stricter comparison; free text keeps punctuation and spacing.
-        $folded = self::fold($label, Normalizer::FORM_KD);
+        $folded = self::fold(self::normalizeLabel($label, Normalizer::FORM_KD));
         $key = preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', $folded);
         return $key !== '' ? $key : $folded;
     }

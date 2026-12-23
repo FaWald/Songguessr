@@ -10,7 +10,7 @@ export type MemberAction =
   | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
   | { action: 'songSelection'; songSelection: SongSelection }
   | { action: 'retryCatalog' }
-  | ({ action: 'startGame'; lobbyEndsAt: number; revision: number } & WindowAudio)
+  | ({ action: 'startGame'; lobbyEndsAt: number; lobbyTimerRevision: number; revision: number } & WindowAudio)
   | ({ action: 'ready'; ready: boolean; revision: number } & WindowAudio)
   | ({ action: 'audio' } & WindowAudio)
   | { action: 'removePlayer'; playerId: string; confirmedOfflineAt: number }
@@ -21,9 +21,10 @@ export type MemberAction =
   | { action: 'replace' | 'advance'; roundId: string }
   | ({
       action: 'guess'; roundId: string; answers: Answers; changeId: string;
-      choiceOnly?: true; // Confirm these choices without replacing any text.
-      expectedAnswerRevision?: number; // Automatic draft retries only; 0 means no prior draft.
-    } & Partial<WindowAudio>);
+    } & Partial<WindowAudio> & (
+      | { choiceOnly: true; expectedAnswerRevision?: never } // Confirm these choices without replacing any text.
+      | { choiceOnly?: never; expectedAnswerRevision?: number } // Automatic draft retry; 0 means no prior draft.
+    ));
 
 export type Action =
   | { action: 'create'; nickname: string }

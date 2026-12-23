@@ -152,6 +152,37 @@ afterEach(() => {
 });
 
 describe('multiplayer playback', () => {
+  it('starts the same lobby timer after a newer poll, but ignores a restarted timer with the same deadline', async () => {
+    const lobbyEndsAt = EPOCH + 15_000;
+    let lobby = { ...state('lobby', 5), lobbyEndsAt, lobbyTimerRevision: 5 };
+    const calls = serve(call => {
+      if (call.url === 'api/status.php') return reply(lobby);
+      if (call.body.action === 'startGame') return reply(state('preload', 9));
+      if (call.body.action === 'clipLoaded') return reply(state('preload', 9));
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    const original = game.view.room!;
+
+    lobby = { ...lobby, revision: 6, lobbyTimerRevision: 6 };
+    game.client.wake();
+    await tick();
+    await game.client.startGame(original);
+    expect(calls.filter(call => call.body.action === 'startGame')).toHaveLength(0);
+
+    const currentTimer = game.view.room!;
+    lobby = { ...lobby, revision: 8 };
+    game.client.wake();
+    await tick();
+    expect(game.view.room?.revision).toBe(8);
+    await game.client.startGame(currentTimer);
+    expect(calls.filter(call => call.body.action === 'startGame')).toMatchObject([
+      { body: { room: ROOM, lobbyEndsAt, lobbyTimerRevision: 6 } },
+    ]);
+    expect(game.view.room?.phase).toBe('preload');
+  });
+
   it.each([10, 15, 20, 30, 45, 60] as const)('closes the %i-second selection and its loop while status is stalled', async seconds => {
     const startAt = EPOCH + 3_500;
     const current = () => {

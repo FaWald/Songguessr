@@ -4,7 +4,7 @@ declare(strict_types=1);
 function gameTestStartRequest(array $lobby): array
 {
     return ['action' => 'startGame', 'room' => $lobby['code'],
-        'lobbyEndsAt' => $lobby['lobbyEndsAt'], 'revision' => $lobby['revision']];
+        'lobbyEndsAt' => $lobby['lobbyEndsAt'], 'lobbyTimerRevision' => $lobby['lobbyTimerRevision'], 'revision' => $lobby['revision']];
 }
 
 function gameTestLobbyStart(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
@@ -30,6 +30,40 @@ function gameTestLobbyStart(Game $game, int &$now, array &$rooms, string $lena, 
         && $countdown['round']['startAt'] === $now + 3_500 && $hostView['round']['startAt'] === $now + 3_500
         && $countdown['round']['answerEndsAt'] === $now + 18_500 && $hostView['round']['answerEndsAt'] === $now + 18_500,
         'After both clips load, both players must retain the shared countdown and the full answer time.');
+}
+
+function gameTestLobbyStartAfterSeatRemoval(
+    PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben, bool $oldRoom = false,
+): void
+{
+    $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
+    $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben']);
+    $carla = $game->action(bin2hex(random_bytes(32)), ['action' => 'join', 'room' => $code, 'nickname' => 'Carla'])['state']['me'];
+    gameTestStayOnline($game, $now, $code, $now + 10_000, $lena, $ben);
+    $second = gameTestAudio(true, 1, 'second');
+    $game->status($lena, $code, $second);
+    gameTestReady($game, $lena, $code);
+    $running = gameTestReady($game, $ben, $code);
+
+    $start = gameTestStartRequest($running);
+    if ($oldRoom) {
+        // Simulate an existing room and click from before per-timer identities were stored.
+        $db->prepare('UPDATE sg_rooms SET rules_json = ? WHERE code = ?')
+            ->execute([json_encode($running['rules'], JSON_THROW_ON_ERROR), $code]);
+        unset($start['lobbyTimerRevision']);
+    }
+
+    $now++;
+    $updated = $game->action($lena, $second + ['action' => 'removePlayer', 'room' => $code,
+        'playerId' => $carla, 'confirmedOfflineAt' => $now])['state'];
+    gameTestCheck(count($updated['players']) === 2 && $updated['revision'] > $running['revision']
+        && $running['lobbyEndsAt'] !== null && $updated['lobbyEndsAt'] === $running['lobbyEndsAt']
+        && $updated['lobbyTimerRevision'] === ($oldRoom ? $running['revision'] : $running['lobbyTimerRevision']),
+        'Removing the offline seat must change the revision without changing the ready lobby timer.');
+    $started = $game->action($lena, $start)['state'];
+    gameTestCheck($started['phase'] === 'preload' && $started['round']['number'] === 1
+        && $started['serverTime'] < $running['lobbyEndsAt'],
+        'A click for the active timer must start even after an unrelated revision.');
 }
 
 function gameTestLobbyStartRace(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
@@ -102,10 +136,20 @@ function gameTestLobbyStartReadiness(Game $game, array &$rooms, string $lena, st
         'The host’s current audio report must be considered before loading the first round.');
 
     $restored = $game->status($lena, $code, gameTestAudio(true, 3))['state'];
-    $oldClick = $game->action($lena, $start)['state'];
     gameTestCheck($restored['lobbyEndsAt'] === $running['lobbyEndsAt'] && $restored['lobbyEndsAt'] !== null
-        && $oldClick['revision'] === $restored['revision'] && $oldClick['round'] === null,
-        'A click for a cancelled timer cannot start a reconfirmed lobby even if both timers have the same timestamp.');
+        && $restored['lobbyTimerRevision'] !== $running['lobbyTimerRevision'],
+        'The timer identity distinguishes two timers with the same timestamp.');
+    $legacy = $start;
+    unset($legacy['lobbyTimerRevision']);
+    foreach ([$start, $legacy] as $request) {
+        $oldClick = $game->action($lena, $request)['state'];
+        gameTestCheck($oldClick['revision'] === $restored['revision'] && $oldClick['round'] === null,
+            'A click for a cancelled timer cannot start a reconfirmed lobby even if both timers have the same timestamp.');
+    }
+    $currentLegacy = gameTestStartRequest($restored);
+    unset($currentLegacy['lobbyTimerRevision']);
+    gameTestCheck($game->action($lena, $currentLegacy)['state']['phase'] === 'preload',
+        'An older client must still be able to start the current timer after a restart.');
 }
 
 function gameTestLobbyStartHandover(Game $game, int &$now, array &$rooms, string $lena, string $ben): void

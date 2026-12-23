@@ -267,6 +267,8 @@ try {
     gameTestRoomExpiry($game, $config, $now, $rooms, $lena, $ben);
     gameTestLobbyTimer($db, $game, $now, $rooms);
     gameTestLobbyStart($game, $now, $rooms, $lena, $ben);
+    gameTestLobbyStartAfterSeatRemoval($db, $game, $now, $rooms, $lena, $ben);
+    gameTestLobbyStartAfterSeatRemoval($db, $game, $now, $rooms, $lena, $ben, oldRoom: true);
     gameTestLobbyStartRace($db, $game, $now, $rooms, $lena, $ben);
     gameTestLobbyStartPermissions($game, $now, $rooms, $lena, $ben);
     gameTestLobbyStartReadiness($game, $rooms, $lena, $ben);
@@ -281,8 +283,10 @@ try {
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
     gameTestInputWindows($game, $now, $rooms, $lena, $ben);
     gameTestLastInputPoints($game, $now, $rooms, $lena, $ben);
+    gameTestInputRetries($game, $now, $rooms, $lena, $ben);
     gameTestPartialDeadline($db, $game, $now, $rooms, $lena, $ben);
     gameTestStableCatalogPoints($game, $now, $rooms, $lena, $ben, $catalogFile);
+    gameTestDiscardedChoiceKeepsHit($game, $now, $rooms, $lena, $ben, $catalogFile);
     gameTestLegacyTimedAnswers($db, $game, $now, $rooms, $lena, $ben);
     gameTestLegacyReveal($db, $game, $now, $rooms, $lena, $ben);
     gameTestAbandonedPartialInput($game, $now, $rooms, $lena, $ben);

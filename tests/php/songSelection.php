@@ -27,7 +27,7 @@ function gameTestSongSelection(PDO $db, Closure $clock, int &$now, array &$rooms
         $selection = ['mode' => 'genre', 'label' => 'Café Disco'];
         $change = ['action' => 'songSelection', 'room' => $code, 'songSelection' => $selection];
         gameTestReject(fn () => $game->action($ben, $change), 403, 'host_only');
-        foreach ([['mode' => 'unknown'], ['mode' => 'genre', 'label' => 'Abend'], ['mode' => 'genre', 'label' => []],
+        foreach ([['mode' => 'unknown'], ['mode' => [], 'label' => 'Abend'], ['mode' => 'genre', 'label' => 'Abend'], ['mode' => 'genre', 'label' => []],
             ['mode' => 'playlistMix', 'playlists' => ['Abend', 'Abend']], ['mode' => 'all', 'label' => 'Café Disco']] as $invalid) {
             gameTestReject(fn () => $game->action($lena, ['songSelection' => $invalid] + $change), 422, 'invalid_song_selection');
         }

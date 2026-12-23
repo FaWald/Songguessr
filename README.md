@@ -10,7 +10,7 @@ Der Host wählt in der Lobby für Songtitel, Interpret und Erscheinungsjahr jewe
 
 Beim Playlist-Mix zieht das Spiel zufällig aus dem gemeinsamen Songvorrat, ohne Quoten je Playlist. Ein Song in mehreren gewählten Playlists zählt nur einmal. Zum Start braucht ihr im gewählten Vorrat mindestens zehn verschiedene spielbare Songs; bei weniger bleibt ihr in der Lobby. Auch Ersatzclips stammen aus diesem Vorrat. Kein Song wird innerhalb einer Partie wiederholt.
 
-**Start:** Alle wählen „Ton testen & bereit“. Jedes verbundene Spielfenster braucht eine eigene Tonfreigabe. Sobald mindestens zwei Personen online und alle Anwesenden bereit sind, läuft der Starttimer automatisch **15 Sekunden**. Der aktuelle Host kann ihn mit „Jetzt starten“ überspringen. Bei Beitritt, Rückkehr, Neuladen, Regeländerung oder „Nicht mehr bereit“ beginnt er nach erneuter Bereitschaft von vorn. Ein Ausfall lässt ihn weiterlaufen, solange mindestens zwei Bereite bleiben. Ob nach Ablauf oder per Klick: Der Server prüft die Startvoraussetzungen und den Musikkatalog, bevor das Vorladen beginnt. Danach folgt der gemeinsame Countdown (3,5 Sekunden). Mit dem ersten Ton öffnen sich die Felder. Der Clip läuft in Schleife.
+**Start:** Alle wählen „Ton testen & bereit“. Jedes verbundene Spielfenster braucht eine eigene Tonfreigabe. Sobald mindestens zwei Personen online und alle Anwesenden bereit sind, läuft der Starttimer automatisch **15 Sekunden**. Der aktuelle Host kann ihn mit „Jetzt starten“ überspringen, auch wenn zwischenzeitlich ein Offline-Platz freigegeben wurde. Bei Beitritt, Rückkehr, Neuladen, Regeländerung oder „Nicht mehr bereit“ beginnt er nach erneuter Bereitschaft von vorn. Ein Ausfall lässt ihn weiterlaufen, solange mindestens zwei Bereite bleiben. Ob nach Ablauf oder per Klick: Der Server prüft die Startvoraussetzungen und den Musikkatalog, bevor das Vorladen beginnt. Danach folgt der gemeinsame Countdown (3,5 Sekunden). Mit dem ersten Ton öffnen sich die Felder. Der Clip läuft in Schleife.
 
 | Spielweise | So zählt euer Tipp |
 | --- | --- |
@@ -109,7 +109,7 @@ Demodaten und eigene Partien bleiben getrennt. Für jede Musikauswahl, mit der i
 
 Der [Demokatalog](./private/catalog.demo.json) enthält das Genre „Elektronik“ und die Playlists „Plattenclub“ und „Ausklang“. „Ausklang“ enthält absichtlich nur vier Songs. Im Playlist-Mix mit „Plattenclub“ ergeben beide Playlists zusammen zwölf verschiedene Songs.
 
-Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare Optionen aus den Aufnahmen der gewählten Musikauswahl. Die Prüfung berücksichtigt alle Aliase. Ein „é“ und ein „e“ mit getrenntem Akzent gelten bei Auswahl und eigener Eingabe als gleich. Bei der Auswahl ignoriert die Prüfung zusätzlich Satzzeichen, Wortabstände und Zeichenbreite.
+Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare Optionen. Falsche Antwortoptionen kommen aus den gültigen Aufnahmen des gesamten verwendeten Musikkatalogs; Clips und Ersatzclips kommen weiterhin aus der gewählten Musikauswahl. Die Prüfung berücksichtigt alle Aliase. Ein „é“ und ein „e“ mit getrenntem Akzent gelten bei Auswahl und eigener Eingabe als gleich. Bei der Auswahl ignoriert die Prüfung zusätzlich Satzzeichen, Wortabstände und Zeichenbreite.
 
 Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei verschiedene Nachbarjahre mit höchstens fünf Jahren Abstand. Keines der vier Jahre darf in der Zukunft liegen.
 

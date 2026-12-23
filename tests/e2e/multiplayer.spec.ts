@@ -854,15 +854,22 @@ test('Both browsers keep the same A/B/C/D options through a loop and re-entry at
   const { options } = currentRound(state);
   const startAt = await duringCountdown(lena, ben, code);
 
-  async function expectChoices(page: Page) {
+  async function expectChoices(page: Page, confirmedTitle?: string) {
     for (const [category, name] of fields) {
       const radios = tip(page).getByRole('group', { name, exact: true }).getByRole('radio');
       await expect(radios).toHaveCount(4);
-      await expect(radios.first()).toBeEnabled();
+      const locked = category === 'title' && confirmedTitle !== undefined;
       expect(options[category]).toHaveLength(4);
       for (const [index, { id, label }] of options[category]!.entries()) {
-        await expect(radios.nth(index)).toHaveAccessibleName(`${'ABCD'[index]} ${label}`);
-        await expect(radios.nth(index)).toHaveAttribute('value', id);
+        const radio = radios.nth(index);
+        await expect(radio).toHaveAccessibleName(`${'ABCD'[index]} ${label}`);
+        await expect(radio).toHaveValue(id);
+        if (locked) {
+          await expect(radio).toBeDisabled();
+          await expect(radio).toBeChecked({ checked: id === confirmedTitle });
+        } else {
+          await expect(radio).toBeEnabled();
+        }
       }
     }
   }
@@ -896,8 +903,7 @@ test('Both browsers keep the same A/B/C/D options through a loop and re-entry at
   } finally {
     await clip.continue();
   }
-  await expectChoices(ben.page);
-  await expect(choice).toBeChecked();
+  await expectChoices(ben.page, options.title![0].id);
   await expect(tip(ben.page).getByRole('status')).toHaveText('Gesichert');
   await expect(tip(ben.page).getByRole('timer')).toHaveText(/Noch [1-7] s/);
   await expectVisibleScores(ben.page, 0, 0);

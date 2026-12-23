@@ -97,6 +97,9 @@ $samt = $inputRounds['Straßen aus Samt'];
 catalogCheck($samt['options'] === [] && Catalog::correct($samt, $text, [
     'title' => " STRASSEN\u{2003}AUS  SAMT ", 'artist' => 'kreidewiese', 'year' => (string) $samt['song']['releaseYear'],
 ]), 'Text-only rounds need full Unicode case folding, without choice options.');
+catalogCheck(Catalog::correct($samt, $text, [
+    'title' => 'STRAXEN AUS SAMT', 'artist' => 'Kreidewiese', 'year' => (string) $samt['song']['releaseYear'],
+], $demo), 'Replacing ß in a long title is just one letter edit.');
 
 $moewe = $inputRounds['Möwenfunk'];
 catalogCheck(Catalog::correct($moewe, $text, [
@@ -200,6 +203,36 @@ withCatalogFixture(static function (array $config) use ($mixed): void {
     $bridge = [...$untaggedExcerpt, 'id' => 'bridge', 'clipFile' => $rows[4]['clipFile']];
     file_put_contents($config['catalogFile'], json_encode([...$rows, $bridge], JSON_THROW_ON_ERROR));
     catalogReject(static fn () => $catalog->prepare($mixed, $mix), 'catalog_unavailable', '9 Songs');
+});
+
+withCatalogFixture(static function (array $config): void {
+    $rows = json_decode(file_get_contents($config['catalogFile']), true, flags: JSON_THROW_ON_ERROR);
+    $playlist = 'Liveabend';
+    $selected = array_slice($rows, 3, 10);
+    foreach ($selected as &$row) {
+        $row['playlists'] = [$playlist];
+        $row['artist'] = 'Hausband';
+    }
+    unset($row);
+    $other = array_slice($rows, 13, 3);
+    // Tagged clips and an alternate row for a selected recording must not add distractors.
+    $duplicate = [...$selected[0], 'id' => 'same-clip', 'artist' => 'Nicht zählen', 'playlists' => []];
+    file_put_contents($config['catalogFile'], json_encode([...array_slice($rows, 0, 2), $duplicate, ...$selected, ...$other], JSON_THROW_ON_ERROR));
+
+    $catalog = new Catalog($config['catalogFile'], $config['clipDir']);
+    $selection = ['mode' => 'playlist', 'label' => $playlist];
+    $rules = ['title' => 'off', 'artist' => 'choice', 'year' => 'off'];
+    $rounds = $catalog->prepare($rules, $selection);
+    $actualIds = array_column(array_column($rounds, 'song'), 'id');
+    catalogCheck(count($rounds) === 10 && array_diff($actualIds, array_column($selected, 'id')) === [],
+        'The ten different clips from the selected playlist form the entire pool.');
+    $expectedLabels = ['Hausband', ...array_column($other, 'artist')];
+    foreach ($rounds as $round) {
+        $labels = array_column($round['options']['artist'], 'label', 'id');
+        catalogCheck(count($labels) === 4 && array_diff($expectedLabels, $labels) === []
+            && $labels[$round['correctOptions']['artist']] === 'Hausband',
+            'Only valid distinct recordings from the whole catalog provide the three distractors.');
+    }
 });
 
 $prefix = 'catalog-fixture-' . bin2hex(random_bytes(6)) . '-';
@@ -382,6 +415,9 @@ try {
         ['Ankunft', 'NEONHAFEN', [], []],
         ['Aha', 'Duo', [], []],
         ['Abendfahrt', 'Hafenorchester', ['Der Nacthbus'], ['Neon Hfaen']],
+        ['Maße', 'Massx', ['Grüße'], []],
+        ['Straßen aus Samt', 'Kreidewiese', [], []],
+        ['Strazen aus Samt', 'Saitenstaub', [], []],
     ] as $i => [$title, $artist, $titleAliases, $artistAliases]) {
         $similar[$i] = [...$similar[$i], ...compact('title', 'artist', 'titleAliases', 'artistAliases')];
     }
@@ -410,6 +446,26 @@ try {
     catalogCheck(!Catalog::correct($shortRound, $text, ['title' => 'Ahha'] + $shortSolution, $catalog)
         && !Catalog::correct($shortRound, $text, ['artist' => 'Duoo'] + $shortSolution, $catalog),
         'Short titles and artists are too ambiguous for typo tolerance.');
+
+    $foldedShortRound = $similarRounds['test-7'];
+    $foldedExact = ['title' => 'MASSE', 'artist' => 'MASSX', 'year' => '2000'];
+    catalogCheck(Catalog::correct($foldedShortRound, $text, $foldedExact, $catalog),
+        'An exact case-folded answer must count even for a four-letter title.');
+    catalogCheck(!Catalog::correct($foldedShortRound, $text, ['title' => 'Massx'] + $foldedExact, $catalog),
+        'The four-letter catalog title Maße cannot gain typo tolerance when ß folds to ss.');
+    catalogCheck(!Catalog::correct($foldedShortRound, $text, ['artist' => 'Maße'] + $foldedExact, $catalog),
+        'The four-letter guess Maße cannot gain typo tolerance when ß folds to ss.');
+    catalogCheck(Catalog::correct($foldedShortRound, $text, ['title' => 'GRÜẞX'] + $foldedExact, $catalog)
+        && Catalog::correct($foldedShortRound, $text, ['title' => 'GRÜSSE'] + $foldedExact, $catalog),
+        'A five-letter alias accepts a unique typo and still accepts exact full case folding.');
+
+    $strassen = $similarRounds['test-8'];
+    $strazen = $similarRounds['test-9'];
+    catalogCheck(Catalog::correct($strassen, $text, ['title' => 'STRASSEN AUS SAMT', 'artist' => 'Kreidewiese', 'year' => '2000'], $catalog),
+        'A nearby title must not veto an exact full case-fold match.');
+    catalogCheck(!Catalog::correct($strassen, $text, ['title' => 'Straxen aus Samt', 'artist' => 'Kreidewiese', 'year' => '2000'], $catalog)
+        && !Catalog::correct($strazen, $text, ['title' => 'Straxen aus Samt', 'artist' => 'Saitenstaub', 'year' => '2000'], $catalog),
+        'A guess one letter away from both Straßen and Strazen must not count for either title.');
 
     // Use the same literal JSON tokens as the packaging tests, including escapes and decimal points.
     $cases = json_decode(file_get_contents(dirname(__DIR__) . '/catalog-values.json'), true, flags: JSON_THROW_ON_ERROR);
