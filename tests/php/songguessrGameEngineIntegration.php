@@ -240,6 +240,7 @@ try {
     gameTestCatalogLock($db, $clock, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestTimedWindows($game, $now, $rooms, $lena, $ben);
+    gameTestNachtbusReveal($game, $now, $rooms, $lena, $ben);
     gameTestMixedContinuity($game, $now, $rooms, $lena, $ben);
     gameTestMixedFormats($game, $now, $rooms, $lena, $ben);
     gameTestTimedRetries($game, $now, $rooms, $lena, $ben);
