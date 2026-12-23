@@ -331,6 +331,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 .entry-fields { margin-block-start: 1.25rem; }
 .entry-actions { margin-block-start: .84rem; }
 .entry-actions .button { justify-content: space-between; }
+.entry-form :is(input, button) { scroll-margin-block: 1rem; }
 .entry-form > .help { margin-block-start: .65rem; }
 
 .howto { background: #281e34; }

@@ -139,7 +139,7 @@ function Landing({ controller }: { controller: Controller }) {
         <div>
           <p className="eyebrow eyebrow--line">Das Musikquiz für eure Runde</p>
           <h1 id="intro-title">Kennst du<br /><em>den Song?</em></h1>
-          <p className="intro-description">Ein Clip – alle hören ihn gleichzeitig. Wer den Song zuerst richtig errät, holt die Punkte.</p>
+          <p className="intro-description">Ihr hört denselben Clip in Schleife und ratet Titel, Interpret oder Jahr. Ein Rundensieg bringt einen Punkt pro aktiver Kategorie.</p>
           <div className="intro-tags">
             <span className="tag"><Icon name="people" size={16} /> 2–6 Personen</span>
             <span className="tag"><Icon name="lock" size={15} /> Privater Raum</span>
@@ -225,9 +225,9 @@ function Landing({ controller }: { controller: Controller }) {
           <p className="eyebrow">02 / Spielprinzip</p>
           <h2 id="howto-heading">So läuft’s</h2>
           <ol className="howto-list">
-            <li><span>01</span><div><strong>Hören</strong><p>Ein Clip läuft für alle in Schleife.</p></div></li>
-            <li><span>02</span><div><strong>Raten</strong><p>Gib Titel, Band oder Jahr als gemeinsamen Tipp ab.</p></div></li>
-            <li><span>03</span><div><strong>Punkten</strong><p>Der erste komplett richtige Tipp gewinnt.</p></div></li>
+            <li><span>01</span><div><strong>Ton testen</strong><p>Sind mindestens zwei Personen online und alle Anwesenden bereit, läuft der Starttimer automatisch 15 Sekunden.</p></div></li>
+            <li><span>02</span><div><strong>Zeitrunde</strong><p>Mit A/B/C/D könnt ihr auch Eingaben bis zum Ablauf ändern. Dann gewinnt, wer am längsten durchgehend richtig liegt.</p></div></li>
+            <li><span>03</span><div><strong>Eingaberunde</strong><p>Nur eigene Eingaben? Ihr habt beliebig viele Versuche ohne Zeitlimit. Der erste vollständig richtige Tipp gewinnt sofort.</p></div></li>
           </ol>
         </section>
       </div>
