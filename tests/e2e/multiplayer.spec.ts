@@ -1,8 +1,9 @@
-import type { Page, TestInfo } from '@playwright/test';
+import { setTimeout as delay } from 'node:timers/promises';
+import type { APIResponse, Page, Route, TestInfo } from '@playwright/test';
 import type { RoomResponse } from '../../src/protocol';
-import { currentRound, demoClips, expect, roomURL, scores, songForRound, test } from './game-fixture';
+import { currentRound, expect, roomURL, scores, songForClip, songForRound, test } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
-import { afterNaturalLoop, audioTrace, firstSound, stopped } from './web-audio';
+import { afterNaturalLoop, audioTrace, firstSound, stopped, suspendAudio } from './web-audio';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 const tip = (page: Page) => page.getByRole('form', { name: 'Dein Tipp' });
@@ -208,6 +209,126 @@ test('two tabs share Ben’s seat and score through reload, closing and rejoinin
   await expect(watchedSeat.getByText('Online', { exact: true })).toBeVisible();
 });
 
+test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
+  await readyBoth(lena, ben);
+  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const song = await songForRound(lena.api, state);
+  const target = await duringCountdown(lena, ben, code);
+
+  // Hold Lena's last countdown response across the start, within the normal request timeout.
+  const held: { route: Route; response: APIResponse }[] = [];
+  let released = false;
+  await lena.page.route('**/api/status.php', async route => {
+    if (released) return route.fallback();
+    const response = await route.fetch();
+    const { state } = await response.json() as RoomResponse;
+    if (target - state.serverTime > 1_500) return route.fulfill({ response });
+    held.push({ route, response });
+  });
+  const interval = async (phase: 'countdown' | 'playing') => {
+    const nextPoll = async () => {
+      const response = await ben.page.waitForResponse(async reply =>
+        reply.url().endsWith('/api/status.php') && (await reply.json()).state.phase === phase, { timeout: 3_000 });
+      return response.request().timing().startTime;
+    };
+    const first = await nextPoll();
+    return (await nextPoll()) - first;
+  };
+  const [countdown] = await Promise.all([
+    interval('countdown'), firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], target),
+  ]);
+  expect(countdown).toBeGreaterThan(500);
+  expect(held).toHaveLength(1);
+  const playing = await interval('playing');
+  expect(playing).toBeGreaterThanOrEqual(300);
+  expect(playing).toBeLessThanOrEqual(500);
+
+  await artist(lena.page).fill(song.artist);
+  expect((await submitTip(lena.page)).guess).toBe('won');
+  await expect(tip(lena.page)).toBeHidden();
+  expect(held).toHaveLength(1);
+  const [{ route, response }] = held;
+  released = true;
+  await route.fulfill({ response });
+  const delivered = await route.request().response();
+  expect(await delivered?.json()).toMatchObject({ state: { phase: 'countdown' } });
+  await stopped(lena.page, 0);
+  await expect(tip(lena.page)).toBeHidden();
+});
+
+test('a slow browser schedules the common start and keeps its loop when responses speed up', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  // Delay both legs of every clock sample, including the initial join and clip acknowledgement.
+  let delayed = true;
+  await ben.page.route('**/api/{action,status}.php', async route => {
+    if (!delayed) return route.fallback();
+    await delay(600);
+    const response = await route.fetch();
+    await delay(600);
+    await route.fulfill({ response });
+  });
+  const roundTrips = () => ben.page.evaluate(() => (performance.getEntriesByType('resource') as PerformanceResourceTiming[])
+    .filter(entry => entry.responseStart > 0 && /\/api\/(action|status)\.php$/.test(entry.name))
+    .map(entry => entry.responseStart - entry.startTime));
+
+  try {
+    const { code } = await enterRoom(lena, ben);
+    await readyBoth(lena, ben);
+    await clickAction(lena.page, 'Spiel starten', 'start');
+    const startAt = await duringCountdown(lena, ben, code);
+    await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], startAt);
+    const slow = await roundTrips();
+    expect(slow.length).toBeGreaterThan(0);
+    expect(Math.min(...slow)).toBeGreaterThan(1_100);
+
+    delayed = false;
+    await expect.poll(async () => Math.min(...await roundTrips())).toBeLessThan(1_000);
+    await afterNaturalLoop(ben.page, 0);
+  } finally {
+    await ben.page.unrouteAll({ behavior: 'wait' });
+  }
+});
+
+test('Both browsers keep the same A/B/C/D options through a loop and re-entry', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  const fields = [['title', 'Songtitel'], ['artist', 'Interpret / Band'], ['year', 'Erscheinungsjahr']] as const;
+  for (const [, name] of fields) {
+    const choice = lena.page.getByRole('group', { name, exact: true }).getByRole('radio', { name: 'A/B/C/D' });
+    await choice.click();
+    await expect(choice).toBeChecked();
+  }
+  await readyBoth(lena, ben);
+  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const { options } = currentRound(state);
+  await duringCountdown(lena, ben, code);
+
+  async function expectChoices(page: Page) {
+    for (const [category, name] of fields) {
+      const radios = tip(page).getByRole('group', { name, exact: true }).getByRole('radio');
+      await expect(radios).toHaveCount(4);
+      await expect(radios.first()).toBeEnabled();
+      expect(options[category]).toHaveLength(4);
+      for (const [index, { id, label }] of options[category]!.entries()) {
+        await expect(radios.nth(index)).toHaveAccessibleName(`${'ABCD'[index]} ${label}`);
+        await expect(radios.nth(index)).toHaveAttribute('value', id);
+      }
+    }
+  }
+
+  await Promise.all([lena, ben].map(async ({ page }) => {
+    await expectChoices(page);
+    await afterNaturalLoop(page, 0);
+    await expectChoices(page);
+  }));
+  await ben.page.reload();
+  await button(ben.page, 'Ton aktivieren').click();
+  await expectChoices(ben.page);
+});
+
 test('the host can free an offline seat and an invite still admits a replacement', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const joined = await enterRoom(lena, ben);
@@ -236,32 +357,24 @@ test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers 
     const [lena, ben] = await Promise.all([site.player(), site.player()]);
     expect(lena.api.csrf).not.toBe(ben.api.csrf);
 
-    const start = await test.step('Create through the UI and identify the real first clip before countdown', async () => {
-      const catalog = await demoClips();
-      expect([...catalog.values()].some(song => song.title === 'Nachtbus' && song.artist === 'Neonhafen')).toBe(true);
-      for (let attempt = 0; attempt < 40; attempt++) {
-        const lobby = await enterRoom(lena, ben);
-        expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
-        const held = site.holdClips(lobby.code);
-        try {
-          await readyBoth(lena, ben);
-          let { state } = await clickAction(lena.page, 'Spiel starten', 'start');
-          const candidates = catalog.size - state.totalRounds + 1;
-          for (let i = 0; i < candidates && state.phase === 'preload'; i++) {
-            const song = await songForRound(ben.api, state);
-            if (song.title === 'Nachtbus') return { state, song };
-            const { id } = currentRound(state);
-            held.discard(id);
-            // Use the ordinary pre-countdown replacement API while the catalog still has spare clips.
-            if (i + 1 < candidates) {
-              ({ state } = await lena.api.action({ action: 'replace', room: lobby.code, roundId: id }));
-            }
-          }
-        } finally {
-          held.release();
-        }
-      }
-      throw new Error('Nachtbus did not occur in the first playable rounds of 40 independent demo rooms');
+    const start = await test.step('Both browsers receive Nachtbus as the first clip', async () => {
+      const lobby = await enterRoom(lena, ben);
+      expect(lobby.rules).toEqual({ title: 'choice', artist: 'text', year: 'off' });
+      await readyBoth(lena, ben);
+      const [hostClip, guestClip, { state }] = await Promise.all([
+        lena.page.waitForResponse(/\/api\/clip\.php\?/),
+        ben.page.waitForResponse(/\/api\/clip\.php\?/),
+        clickAction(lena.page, 'Spiel starten', 'start'),
+      ]);
+      expect(currentRound(state).number).toBe(1);
+      const [song, guestSong] = await Promise.all([hostClip, guestClip].map(async response => {
+        expect(response.ok()).toBe(true);
+        return songForClip(await response.body());
+      }));
+      expect(song, 'Use tests/e2e/config.e2e.php on the isolated PHP site')
+        .toMatchObject({ title: 'Nachtbus', artist: 'Neonhafen', releaseYear: 2014 });
+      expect(guestSong).toEqual(song);
+      return { state, song };
     });
 
     const { code: room } = start.state;
@@ -395,3 +508,52 @@ test('Pure year mode keeps the same audio and editable year after multiple incor
     ]);
     for (const player of [lena, ben]) expectLocalClips(player, lobby.code, [currentRound(state).id]);
   });
+
+test('Ben restores audio while reconnecting without replaying the round Lena solved', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code: room, me } = await enterRoom(lena, ben);
+  await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
+  await readyBoth(lena, ben);
+  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const song = await songForRound(lena.api, state);
+  await ben.page.waitForResponse(async response => response.url().endsWith('/api/status.php')
+    && response.ok() && (await response.json()).state.phase === 'playing');
+  await expect(artist(ben.page)).toBeEditable();
+
+  await ben.page.context().setOffline(true);
+  await expect(ben.page.getByRole('alert')).toContainText('Verbindung ist unterbrochen');
+  await suspendAudio(ben.page);
+  const enable = button(ben.page, 'Ton aktivieren');
+  await expect(enable).toBeVisible();
+  await artist(lena.page).fill(song.artist);
+  expect((await submitTip(lena.page)).guess).toBe('won');
+
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await ben.page.route('**/api/status.php', async route => {
+    const response = await route.fetch();
+    await held;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await Promise.all([ben.page.waitForRequest('**/api/status.php'), ben.page.context().setOffline(false)]);
+    await enable.click();
+    await expect(enable).toBeHidden();
+    const trace = await audioTrace(ben.page);
+    expect(trace).toHaveLength(1);
+    expect(trace[0].contextState).toBe('running');
+    expect(trace[0].stops).toHaveLength(1);
+    await expect(artist(ben.page)).toBeDisabled();
+    await expect(button(ben.page, 'Tipp abgeben')).toBeDisabled();
+  } finally {
+    release();
+  }
+
+  await expectReveal(ben.page, song.title, song.artist, song.releaseYear, 1);
+  expect(await audioTrace(ben.page)).toHaveLength(1);
+  await ben.page.reload();
+  await expectReveal(ben.page, song.title, song.artist, song.releaseYear, 1);
+  expect((await ben.api.status(room)).me).toBe(me);
+  expectLocalClips(ben, room, [currentRound(state).id]);
+  expect(await audioTrace(ben.page)).toEqual([]);
+});

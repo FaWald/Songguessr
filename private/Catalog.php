@@ -2,13 +2,17 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/ClipInspector.php';
+
 final class Catalog
 {
+    public const DEFAULT_ANSWER_SECONDS = 15;
     private const CATEGORIES = ['title', 'artist', 'year'];
 
     public function __construct(
         private readonly string $catalogFile,
         private readonly string $clipDir,
+        private readonly ?Closure $orderSongs = null,
     ) {
     }
 
@@ -33,6 +37,16 @@ final class Catalog
         return $rules;
     }
 
+    /** @return array{rules: array, answerSeconds: ?int} Null means an untimed, text-only round. */
+    public static function gameRules(mixed $input, mixed $answerSeconds = self::DEFAULT_ANSWER_SECONDS): array
+    {
+        $rules = self::rules($input);
+        if (!in_array($answerSeconds, [10, 15, 20, 30, 45, 60], true)) {
+            throw new GameError(422, 'invalid_rules', 'Wähle als Antwortzeit 10, 15, 20, 30, 45 oder 60 Sekunden.');
+        }
+        return ['rules' => $rules, 'answerSeconds' => in_array('choice', $rules, true) ? $answerSeconds : null];
+    }
+
     public function prepare(array $rules): array
     {
         $rules = self::rules($rules);
@@ -48,13 +62,19 @@ final class Catalog
 
         $songs = [];
         $ids = $paths = [];
-        foreach ($rows as $row) {
+        foreach ($rows as $index => $row) {
             $song = self::song($row);
-            if ($song === null || isset($ids[$song['id']])) {
+            if ($song === null) {
+                self::reportRejection($index, $row, 'Ungültige oder unvollständige Songdaten.');
                 continue;
             }
-            $clip = $this->clip($song['clipFile']);
-            if ($clip === null) {
+            if (isset($ids[$song['id']])) {
+                continue;
+            }
+            try {
+                $clip = ClipInspector::inspect($this->clipDir, $song['clipFile']);
+            } catch (UnexpectedValueException $error) {
+                self::reportRejection($index, $row, $error->getMessage());
                 continue;
             }
             $path = DIRECTORY_SEPARATOR === '\\' ? strtolower($clip['path']) : $clip['path'];
@@ -92,9 +112,9 @@ final class Catalog
                 } else {
                     ['label' => $label, 'keys' => $keys] = $vocabulary[$category][$index];
                     $decoys = self::textDecoys($vocabulary[$category], $keys);
-                    if ($decoys === null) {
-                        continue 2;
-                    }
+                }
+                if ($decoys === null) {
+                    continue 2;
                 }
                 [$options[$category], $correctOptions[$category]] = self::board($label, $decoys);
             }
@@ -105,6 +125,9 @@ final class Catalog
                 'Nur %d Songs bieten vier eindeutige Optionen je A/B/C/D-Kategorie. Mindestens 10 sind nötig.',
                 count($pool),
             ));
+        }
+        if ($this->orderSongs !== null) {
+            return ($this->orderSongs)($pool);
         }
         shuffle($pool);
         return $pool;
@@ -162,48 +185,27 @@ final class Catalog
 
     public function clip(string $clipFile): ?array
     {
-        if (!preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,254}\z/', $clipFile) || str_ends_with($clipFile, '.')) {
-            return null;
-        }
-        $root = @realpath($this->clipDir);
-        if ($root === false || !is_dir($root)) {
-            return null;
-        }
-        $prefix = rtrim($root, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
-        $path = @realpath($prefix . $clipFile);
-        if ($path === false) {
-            return null;
-        }
-        $inside = DIRECTORY_SEPARATOR === '\\'
-            ? strncasecmp($path, $prefix, strlen($prefix)) === 0
-            : str_starts_with($path, $prefix);
-        if (!$inside || !is_file($path) || !is_readable($path)) {
-            return null;
-        }
-        $file = @fopen($path, 'rb');
-        if ($file === false) {
-            return null;
-        }
         try {
-            $size = fstat($file)['size'] ?? 0;
-            $header = fread($file, 12);
-            if ($header === false || strlen($header) !== 12) {
-                return null;
-            }
-            if (substr($header, 0, 4) === 'RIFF' && substr($header, 8, 4) === 'WAVE') {
-                $mime = self::wave($file, $header, $size) ? 'audio/wav' : null;
-            } else {
-                $mime = self::mp3($file, $header, $size) ? 'audio/mpeg' : null;
-            }
-            return $mime === null ? null : ['path' => $path, 'mime' => $mime];
-        } finally {
-            fclose($file);
+            return ClipInspector::inspect($this->clipDir, $clipFile);
+        } catch (UnexpectedValueException) {
+            return null;
         }
     }
 
     private static function setupError(string $message): GameError
     {
         return new GameError(503, 'catalog_unavailable', $message);
+    }
+
+    private static function reportRejection(int $index, mixed $row, string $reason): void
+    {
+        $source = ['entry' => $index + 1];
+        foreach (['id', 'clipFile'] as $key) {
+            if (is_string($row->$key ?? null)) {
+                $source[$key] = $row->$key;
+            }
+        }
+        error_log('[SongGuessr Katalog] ' . json_encode($source, JSON_UNESCAPED_UNICODE) . ': ' . $reason);
     }
 
     private static function song(mixed $row): ?array
@@ -249,9 +251,9 @@ final class Catalog
         return $value === null ? null : trim($value, ' ');
     }
 
-    private static function fold(string $value): ?string
+    private static function fold(string $value, int $form = Normalizer::FORM_D): ?string
     {
-        $value = self::spacing($value);
+        $value = self::spacing(Normalizer::normalize($value, $form));
         return $value === null ? null : mb_convert_case($value, MB_CASE_FOLD, 'UTF-8');
     }
 
@@ -273,9 +275,9 @@ final class Catalog
     {
         $keys = [];
         foreach ([$song[$category], ...$song[$category . 'Aliases']] as $label) {
-            $folded = self::fold($label);
-            // Punctuation, spacing and width variants are too similar to be separate choices.
-            $key = preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', mb_convert_kana($folded, 'as', 'UTF-8'));
+            // Only choices collapse width variants and ignore punctuation and spacing.
+            $folded = self::fold($label, Normalizer::FORM_KD);
+            $key = preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', $folded);
             $keys[$key !== '' ? $key : $folded] = true;
         }
         return $keys;
@@ -309,10 +311,13 @@ final class Catalog
         return null;
     }
 
-    private static function yearDecoys(int $year): array
+    private static function yearDecoys(int $year): ?array
     {
-        $latest = max($year, (int) gmdate('Y'));
-        $nearby = range(max(1000, $year - 5), min($latest, $year + 5, 9999));
+        $currentYear = (int) gmdate('Y');
+        if ($year > $currentYear) {
+            return null;
+        }
+        $nearby = range(max(1000, $year - 5), min($currentYear, $year + 5));
         $nearby = array_values(array_diff($nearby, [$year]));
         shuffle($nearby);
         return array_map('strval', array_slice($nearby, 0, 3));
@@ -346,105 +351,18 @@ final class Catalog
         }
         $host = strtolower($parts['host'] ?? '');
         $path = $parts['path'] ?? '';
-        if ($host === 'youtu.be' && preg_match('~\A/[A-Za-z0-9_-]{11}\z~', $path)) {
-            return 'https://youtu.be' . $path;
-        }
-        if (!in_array($host, ['youtube.com', 'www.youtube.com', 'm.youtube.com'], true)) {
+        if ($host === 'youtu.be') {
+            $videoId = substr($path, 1);
+        } elseif (!in_array($host, ['youtube.com', 'www.youtube.com', 'm.youtube.com'], true)) {
+            return null;
+        } elseif ($path === '/watch' && preg_match('/(?:\A|&)v=([^&]*)/', $parts['query'] ?? '', $match)) {
+            $videoId = $match[1];
+        } elseif (preg_match('~\A/(?:shorts|embed|live)/(.+)\z~', $path, $match)) {
+            $videoId = $match[1];
+        } else {
             return null;
         }
-        if ($path === '/watch' && preg_match('/(?:\A|&)v=([A-Za-z0-9_-]{11})(?:&|\z)/', $parts['query'] ?? '', $match)) {
-            return 'https://' . $host . '/watch?v=' . $match[1];
-        }
-        if (preg_match('~\A/(?:shorts|embed|live)/[A-Za-z0-9_-]{11}\z~', $path)) {
-            return 'https://' . $host . $path;
-        }
-        return null;
-    }
-
-    private static function wave($file, string $header, int $size): bool
-    {
-        $end = unpack('V', substr($header, 4, 4))[1] + 8;
-        if ($end > $size) {
-            return false;
-        }
-        $frameSize = $dataSize = 0;
-        for ($offset = 12, $chunks = 0; $offset + 8 <= $end && $chunks < 128; $chunks++) {
-            if (fseek($file, $offset) !== 0 || strlen($chunk = fread($file, 8) ?: '') !== 8) {
-                return false;
-            }
-            $length = unpack('V', substr($chunk, 4, 4))[1];
-            $offset += 8;
-            if ($length > $end - $offset) {
-                return false;
-            }
-            if (str_starts_with($chunk, 'fmt ')) {
-                if ($length < 16 || strlen($format = fread($file, min($length, 40)) ?: '') < 16) {
-                    return false;
-                }
-                $fmt = unpack('vtype/vchannels/Vrate/Vthroughput/vframe/vbits', $format);
-                if ($fmt['type'] === 0xfffe && strlen($format) === 40
-                    && substr($format, 26, 14) === "\0\0\0\0\x10\0\x80\0\0\xaa\0\x38\x9b\x71") {
-                    $fmt['type'] = unpack('v', substr($format, 24, 2))[1];
-                }
-                $bits = match ($fmt['type']) {
-                    1 => [8, 16, 24, 32],
-                    3 => [32, 64],
-                    default => [],
-                };
-                if ($fmt['channels'] < 1 || $fmt['rate'] < 1 || !in_array($fmt['bits'], $bits, true)
-                    || $fmt['frame'] !== $fmt['channels'] * intdiv($fmt['bits'], 8)
-                    || $fmt['throughput'] !== $fmt['rate'] * $fmt['frame']) {
-                    return false;
-                }
-                $frameSize = $fmt['frame'];
-            } elseif (str_starts_with($chunk, 'data')) {
-                $dataSize = $length;
-            }
-            if ($frameSize > 0 && $dataSize > 0) {
-                return $dataSize % $frameSize === 0;
-            }
-            $offset += $length + ($length & 1);
-        }
-        return false;
-    }
-
-    private static function mp3($file, string $header, int $size): bool
-    {
-        $offset = 0;
-        if (str_starts_with($header, 'ID3')) {
-            $version = ord($header[3]);
-            if ($version < 2 || $version > 4) {
-                return false;
-            }
-            $tagSize = 0;
-            for ($i = 6; $i < 10; $i++) {
-                $byte = ord($header[$i]);
-                if ($byte > 127) {
-                    return false;
-                }
-                $tagSize = ($tagSize << 7) | $byte;
-            }
-            $offset = 10 + $tagSize + ($version === 4 && (ord($header[5]) & 0x10) ? 10 : 0);
-            if ($offset + 4 > $size || fseek($file, $offset) !== 0
-                || strlen($header = fread($file, 4) ?: '') !== 4) {
-                return false;
-            }
-        }
-        $version = (ord($header[1]) >> 3) & 3;
-        $layer = (ord($header[1]) >> 1) & 3;
-        $bitrate = ord($header[2]) >> 4;
-        $rate = (ord($header[2]) >> 2) & 3;
-        if (ord($header[0]) !== 0xff || (ord($header[1]) & 0xe0) !== 0xe0
-            || $version === 1 || $layer !== 1 || $bitrate === 0 || $bitrate === 15 || $rate === 3) {
-            return false;
-        }
-        $rates = [44100, 48000, 32000];
-        $sampleRate = intdiv($rates[$rate], [4, 0, 2, 1][$version]);
-        $bitrates = $version === 3
-            ? [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
-            : [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160];
-        $frame = intdiv(($version === 3 ? 144000 : 72000) * $bitrates[$bitrate], $sampleRate)
-            + ((ord($header[2]) >> 1) & 1);
-        return $offset + $frame <= $size;
+        return preg_match('/\A[A-Za-z0-9_-]{11}\z/', $videoId)
+            ? 'https://www.youtube.com/watch?v=' . $videoId : null;
     }
 }

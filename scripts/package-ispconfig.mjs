@@ -23,19 +23,44 @@ for (const name of ['session.php', 'status.php', 'action.php', 'clip.php']) {
   await add(join('public', 'api', name), `web/api/${name}`);
 }
 for (const name of [
-  'config.example.php', 'GameError.php', 'Http.php', 'Game.php', 'PlayerWindows.php',
+  'config.example.php', 'GameError.php', 'Http.php', 'Game.php',
+  'PlayerWindows.php', 'ClipInspector.php',
   'Catalog.php', 'catalog.demo.json', 'catalog.example.json',
 ]) {
   await add(join('private', name), `private/${name}`);
 }
 
-const demo = JSON.parse(new TextDecoder().decode(files['private/catalog.demo.json']));
-const demoSongs = Array.isArray(demo) ? demo : demo.songs;
-if (!Array.isArray(demoSongs) || demoSongs.length < 12) {
+function catalog(name) {
+  // Match PHP's json_decode: malformed UTF-8 and a leading BOM must not be silently repaired.
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  const message = `${name} muss als lesbare JSON-Liste mit Songs vorliegen.`;
+  let rows;
+  try {
+    rows = JSON.parse(decoder.decode(files[`private/${name}`]));
+  } catch (cause) {
+    throw new Error(message, { cause });
+  }
+  if (!Array.isArray(rows) || !rows.length) throw new Error(message);
+  for (const [index, row] of rows.entries()) {
+    const year = row?.releaseYear;
+    if (!['id', 'title', 'artist', 'clipFile'].every(key => typeof row?.[key] === 'string' && row[key].trim())
+        || !['number', 'string'].includes(typeof year) || !/^[1-9][0-9]{3}$/.test(year)) {
+      throw new Error(`${name}: Ungültige Songdaten in Eintrag ${index + 1}.`);
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/.test(row.clipFile) || row.clipFile.endsWith('.')) {
+      throw new Error(`${name}: Ungültiger Dateiname in Eintrag ${index + 1}.`);
+    }
+  }
+  return rows;
+}
+
+catalog('catalog.example.json');
+const demoSongs = catalog('catalog.demo.json');
+if (demoSongs.length < 12) {
   throw new Error('Das Paket benötigt mindestens zwölf Democlips.');
 }
 for (const { clipFile } of demoSongs) {
-  if (typeof clipFile !== 'string' || !/^[a-zA-Z0-9][a-zA-Z0-9_-]*\.wav$/.test(clipFile)) {
+  if (!/\.(wav|mp3)$/i.test(clipFile)) {
     throw new Error('Ungültiger Demo-Dateiname.');
   }
   await add(join('private', 'demo-clips', clipFile), `private/demo-clips/${clipFile}`);

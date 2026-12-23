@@ -23,6 +23,7 @@ interface ClipTrace {
 declare global {
   interface Window {
     songGuessrAudioTrace: () => ClipTrace[];
+    suspendSongGuessrAudio: () => Promise<void>;
   }
 }
 
@@ -76,10 +77,16 @@ export async function installAudioProbe(context: BrowserContext) {
       contextTime: node.context.currentTime,
       contextState: node.context.state,
     }));
+    window.suspendSongGuessrAudio = async () => {
+      const audio = started.at(-1)?.node.context;
+      if (!(audio instanceof AudioContext)) throw new Error('No clip to suspend');
+      await audio.suspend();
+    };
   });
 }
 
 export const audioTrace = (page: Page) => page.evaluate(() => window.songGuessrAudioTrace());
+export const suspendAudio = (page: Page) => page.evaluate(() => window.suspendSongGuessrAudio());
 
 export interface ListeningPlayer {
   page: Page;
@@ -89,8 +96,10 @@ export interface ListeningPlayer {
 export async function firstSound(players: ListeningPlayer[], serverStartAt: number) {
   const times = await Promise.all(players.map(async ({ page, clipIndex }) => {
     const firstEditable = await page.waitForFunction(index => {
-      const fields = document.querySelectorAll('form[aria-label="Dein Tipp"] :is(input, button[type="submit"])');
-      if (fields.length < 2 || [...fields].some(field => field.matches(':disabled')
+      const fields = [...document.querySelectorAll(
+        'form[aria-label="Dein Tipp"] :is(input:not([type="hidden"]), button[type="submit"])',
+      )];
+      if (!fields.some(field => field.matches('input')) || fields.some(field => field.matches(':disabled, [readonly]')
         || field.closest('[aria-disabled="true"]'))) return null;
       return { clip: window.songGuessrAudioTrace()[index] };
     }, clipIndex, { timeout: 8_000 });

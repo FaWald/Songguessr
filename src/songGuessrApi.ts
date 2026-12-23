@@ -1,7 +1,7 @@
-import type { Answers, RoomResponse, Rules, SessionResponse } from './protocol';
+import type { Answers, AnswerSeconds, RoomResponse, Rules, SessionResponse } from './protocol';
 
 export type MemberAction =
-  | { action: 'rules'; rules: Rules }
+  | { action: 'rules'; rules: Rules; answerSeconds?: AnswerSeconds }
   | { action: 'ready'; ready: boolean }
   | { action: 'removePlayer'; playerId: string }
   | { action: 'start' | 'rematch' }

@@ -1,6 +1,8 @@
 export type Category = 'title' | 'artist' | 'year';
 export type RuleMode = 'off' | 'choice' | 'text';
 export type Rules = Record<Category, RuleMode>;
+export const ANSWER_SECONDS = [10, 15, 20, 30, 45, 60] as const;
+export type AnswerSeconds = typeof ANSWER_SECONDS[number];
 export type Answers = Partial<Record<Category, string>>;
 export type Phase = 'lobby' | 'preload' | 'countdown' | 'playing' | 'reveal' | 'finale';
 
@@ -45,6 +47,7 @@ export interface RoomState {
   me: string;
   hostId: string;
   rules: Rules;
+  answerSeconds: AnswerSeconds | null; // Text-only rounds have no time limit.
   players: Player[];
   round: Round | null;
   totalRounds: number;
