@@ -208,6 +208,7 @@ try {
     gameTestEarlyFinishHandover($game, $now, $rooms, $lena, $ben);
     gameTestClipRecovery($game, $now, $rooms, $lena, $ben);
     gameTestReplacementRace($db, $game, $now, $rooms, $lena, $ben);
+    gameTestFailedReplacement($game, $now, $rooms, $lena, $ben);
     gameTestMissingClip($db, $config, $clock, $now, $rooms);
     gameTestCatalogLock($db, $clock, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
@@ -666,6 +667,10 @@ try {
         && $newBen['players'][1]['score'] === 0 && !$newBen['players'][1]['consented'] && !$newBen['players'][1]['ready']
         && $newBen['round'] === null && $newBen['previousReveal'] === null,
         'A replacement in the rematch lobby must start with a fresh seat and no earlier results.');
+
+    $ten = array_slice($demo, 0, 10);
+    file_put_contents($catalogFile, json_encode($ten, JSON_THROW_ON_ERROR));
+    gameTestTenSongGame($game, $now, $rooms, $lena, $ben, $ten);
     echo "Game engine integration passed (two-process join, lobby expiry, clip replacement and scoring races included).\n";
 } finally {
     unlink($catalogFile);
