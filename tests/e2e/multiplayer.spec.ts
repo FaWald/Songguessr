@@ -108,6 +108,107 @@ async function recordStops(lena: PlayerBrowser, ben: PlayerBrowser, info: TestIn
   return traces.map(trace => trace[0]);
 }
 
+test('joining by code rejects empty, duplicate and overlong names without reserving a seat', async ({ site }) => {
+  const [lena, ben, carla] = await Promise.all([site.player(), site.player(), site.player()]);
+  const joined = await enterRoom(lena, ben);
+  expect(joined.code).toMatch(/^[A-Z0-9]{6}$/);
+  await button(lena.page, 'Link kopieren').click();
+  await expect(lena.page.getByText(/Einladungslink kopiert|Der Link ist markiert/)).toBeVisible();
+  await carla.page.goto(site.baseURL);
+  await carla.page.getByRole('textbox', { name: /^Raumcode/ }).fill(joined.code);
+  const nickname = carla.page.getByRole('textbox', { name: 'Spitzname' });
+  const join = button(carla.page, 'Beitreten');
+  await nickname.fill('   ');
+  await join.click();
+  await expect(nickname).toBeFocused();
+  await nickname.fill(' lena ');
+  await join.click();
+  await expect(carla.page.getByRole('alert')).toContainText('schon vergeben');
+  await nickname.fill('1234567890123456789012345');
+  await join.click();
+  await expect(carla.page.getByRole('alert')).toContainText('1 bis 24 Zeichen');
+  expect((await lena.api.status(joined.code)).players).toMatchObject([
+    { nickname: 'Lena', onlineWindows: 1 }, { nickname: 'Ben', onlineWindows: 1 },
+  ]);
+
+  await nickname.fill('   Carla     123456789012345678  ');
+  const { state } = await clickAction(carla.page, 'Beitreten', 'join');
+  expect(state.code).toBe(joined.code);
+  expect(state.players.map(p => p.nickname)).toEqual(['Lena', 'Ben', 'Carla 123456789012345678']);
+});
+
+test('two guests competing for the last seat leave exactly six people in the room', async ({ site }) => {
+  const [lena, ben, carla, dana, elif, finn, gabi] = await Promise.all(Array.from({ length: 7 }, () => site.player()));
+  const { code: room } = await enterRoom(lena, ben);
+  for (const [guest, nickname] of [[carla, 'Carla'], [dana, 'Dana'], [elif, 'Elif']] as const) {
+    await guest.api.action({ action: 'join', room, nickname });
+  }
+  const peer = await gabi.api.onRaceServer();
+  const replies = await Promise.all([
+    finn.api.rawAction({ action: 'join', room, nickname: 'Finn' }),
+    peer.rawAction({ action: 'join', room, nickname: 'Gabi' }),
+  ]);
+  expect(replies.map(reply => reply.status()).sort()).toEqual([200, 409]);
+  const denied = replies.findIndex(reply => !reply.ok());
+  expect(await replies[denied].json()).toMatchObject({ error: { code: 'room_full' } });
+  await Promise.all(replies.map(reply => reply.dispose()));
+  const seats = lena.page.getByRole('region', { name: 'Mitspielende' }).getByRole('listitem');
+  await expect(seats).toHaveCount(6);
+  await expect(seats.filter({ hasText: /Finn|Gabi/ })).toHaveCount(1);
+
+  const guest = [finn, gabi][denied].page;
+  await guest.goto(roomURL(site.baseURL, room));
+  await guest.getByRole('textbox', { name: 'Spitzname' }).fill('Gast');
+  await button(guest, 'Beitreten').click();
+  await expect(guest.getByRole('alert')).toContainText('bereits sechs Personen');
+});
+
+test('two tabs share Ben’s seat and score through reload, closing and rejoining', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const joined = await enterRoom(lena, ben);
+  const otherTab = await ben.page.context().newPage();
+  await otherTab.goto(roomURL(site.baseURL, joined.code));
+
+  for (const page of [otherTab, ben.page, lena.page]) {
+    const seats = page.getByRole('region', { name: 'Mitspielende' }).getByRole('listitem');
+    await expect(seats).toHaveCount(2);
+    const benSeat = seats.filter({ hasText: 'Ben' });
+    await expect(benSeat.getByText('Du', { exact: true })).toHaveCount(page === lena.page ? 0 : 1);
+    await expect(benSeat.getByText('0 Pkt.', { exact: true })).toBeVisible();
+    await expect(benSeat.getByText('2 Spielfenster', { exact: true })).toBeVisible();
+  }
+
+  const status = (page: Page) => page.waitForResponse(response =>
+    new URL(response.url()).pathname.endsWith('/api/status.php') && response.ok());
+  const beforeReload = (await status(otherTab)).request();
+  const [afterReload] = await Promise.all([status(otherTab), otherTab.reload()]);
+  const reloaded = (await afterReload.json() as RoomResponse).state;
+  expect(reloaded.me).toBe(joined.me);
+  expect(reloaded.players).toMatchObject([
+    { nickname: 'Lena', onlineWindows: 1 },
+    { nickname: 'Ben', onlineWindows: 2, online: true, score: 0 },
+  ]);
+  const stale = await ben.api.context.request.fetch(beforeReload);
+  expect(stale.status()).toBe(409);
+  expect(await stale.json()).toMatchObject({ error: { code: 'stale_window' } });
+  await stale.dispose();
+
+  const watchedSeat = lena.page.getByRole('listitem').filter({ hasText: 'Ben' });
+  await otherTab.close();
+  await expect(watchedSeat.getByText('2 Spielfenster')).toHaveCount(0, { timeout: 15_000 });
+  await expect(watchedSeat.getByText('Online', { exact: true })).toBeVisible();
+  await ben.page.close();
+  await expect(watchedSeat.getByText('Offline', { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  const reopened = await ben.api.context.newPage();
+  const [afterReturn] = await Promise.all([status(reopened), reopened.goto(roomURL(site.baseURL, joined.code))]);
+  const returned = (await afterReturn.json() as RoomResponse).state;
+  expect(returned.me).toBe(joined.me);
+  expect(returned.players).toHaveLength(2);
+  expect(returned.players[1]).toMatchObject({ nickname: 'Ben', onlineWindows: 1, online: true, score: 0 });
+  await expect(watchedSeat.getByText('Online', { exact: true })).toBeVisible();
+});
+
 test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);

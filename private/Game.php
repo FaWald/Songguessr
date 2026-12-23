@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'GameError.php';
 require_once __DIR__ . DIRECTORY_SEPARATOR . 'Catalog.php';
+require_once __DIR__ . DIRECTORY_SEPARATOR . 'PlayerWindows.php';
 
 final class Game
 {
@@ -10,10 +11,8 @@ final class Game
     private const CATEGORIES = ['title', 'artist', 'year'];
     private const TOTAL_ROUNDS = 10;
     private const MAX_PLAYERS = 6;
-    private const ONLINE_MS = 10_000;
     private const HOST_GRACE_MS = 25_000;
     private const START_DELAY_MS = 3_500;
-    private const HEARTBEAT_MS = 750;
     private const ACTIVITY_MS = 60_000;
     private const EXPIRY_MS = 86_400_000;
     private const ROOM_COLUMNS = 'code, phase, revision, host_id, rules_json, answer_seconds, round_id, round_number,
@@ -34,7 +33,7 @@ final class Game
     {
         $action = $payload['action'] ?? null;
         if ($action === 'create') {
-            return $this->create(self::sessionKey($identity), self::nickname($payload['nickname'] ?? null));
+            return $this->create(self::sessionKey($identity), $payload);
         }
         if (!in_array($action, ['join', 'rules', 'ready', 'removePlayer', 'start', 'clipLoaded',
             'replace', 'guess', 'advance', 'rematch'], true)) {
@@ -44,9 +43,9 @@ final class Game
         return $this->roomRequest($identity, self::code($payload['room'] ?? null), $payload);
     }
 
-    public function status(string $identity, string $code): array
+    public function status(string $identity, string $code, mixed $windowId = null, mixed $windowVersion = 1): array
     {
-        return $this->roomRequest($identity, self::code($code), []);
+        return $this->roomRequest($identity, self::code($code), compact('windowId', 'windowVersion'));
     }
 
     public function clip(string $identity, string $code, string $roundId): array
@@ -73,11 +72,13 @@ final class Game
         throw new GameError(404, 'clip_not_found', 'Für diese Runde ist kein Tonclip verfügbar.');
     }
 
-    private function create(string $sessionKey, string $nickname): array
+    private function create(string $sessionKey, array $payload): array
     {
+        $nickname = self::nickname($payload['nickname'] ?? null);
         for ($attempt = 0; $attempt < 8; $attempt++) {
             $now = $this->now();
-            $host = self::newPlayer($sessionKey, $nickname, 0, $now);
+            $host = self::newPlayer($sessionKey, $nickname, 0);
+            $host['windows']->heartbeat($payload, $now);
             $room = [
                 'code' => self::newCode(), 'phase' => 'lobby', 'revision' => 1,
                 'host_id' => $host['id'], 'rules_json' => self::encode(self::DEFAULT_RULES),
@@ -97,6 +98,7 @@ final class Game
                     throw $error;
                 }
                 $this->insertPlayer($room['code'], $host);
+                $host['windows']->save($this->db, $room['code'], $host['id']);
                 return ['state' => $this->state($room, [$host['id'] => $host], $host['id'])];
             });
             if ($reply !== null) {
@@ -124,15 +126,16 @@ final class Game
             $action = $payload['action'] ?? null;
             $players = [];
             $me = null;
+            $windows = PlayerWindows::inRoom($this->db, $code);
             foreach ($this->query(
-                'SELECT id, session_key, nickname, nickname_key, seat, is_ready, score, clip_status, last_seen_at
+                'SELECT id, session_key, nickname, nickname_key, seat, is_ready, score, clip_status
                  FROM sg_players WHERE room_code = ? ORDER BY seat',
                 [$code]
             )->fetchAll(PDO::FETCH_ASSOC) as $player) {
                 $id = $player['id'];
                 $player['is_ready'] = (int) $player['is_ready'];
                 $player['score'] = (int) $player['score'];
-                $player['last_seen_at'] = (int) $player['last_seen_at'];
+                $player['windows'] = $windows[$id] ?? new PlayerWindows();
                 $players[$id] = $player;
                 if ($player['session_key'] === $sessionKey) {
                     $me = $id;
@@ -148,7 +151,7 @@ final class Game
                     throw new GameError(409, 'room_full', 'In diesem Raum sind bereits sechs Personen.');
                 }
                 $seat = min(array_diff(range(0, self::MAX_PLAYERS - 1), array_column($players, 'seat')));
-                $player = self::newPlayer($sessionKey, self::nickname($payload['nickname'] ?? null), $seat, $now);
+                $player = self::newPlayer($sessionKey, self::nickname($payload['nickname'] ?? null), $seat);
                 foreach ($players as $existing) {
                     if ($existing['nickname_key'] === $player['nickname_key']) {
                         throw new GameError(409, 'nickname_taken', 'Dieser Spitzname ist im Raum schon vergeben.');
@@ -165,9 +168,7 @@ final class Game
             }
 
             // Presence is time-derived. Repeated polls do not constitute a new revision.
-            if ($now - $players[$me]['last_seen_at'] >= self::HEARTBEAT_MS) {
-                $players[$me]['last_seen_at'] = $now;
-            }
+            $players[$me]['windows']->heartbeat($payload, $now);
             $this->electHost($room, $players, $now);
             if ($room['phase'] === 'countdown' && $now >= (int) $room['start_at']) {
                 $room['phase'] = 'playing';
@@ -183,6 +184,7 @@ final class Game
             }
 
             $playerChanged = $this->savePlayers($code, $beforePlayers, $players);
+            $players[$me]['windows']->save($this->db, $code, $me);
             $visibleChange = $playerChanged || $room !== $beforeRoom;
             $cleanupDue = $now - (int) $room['active_at'] >= self::ACTIVITY_MS;
             if ($cleanupDue) {
@@ -416,6 +418,7 @@ final class Game
             'players' => array_values(array_map(static fn(array $player): array => [
                 'id' => $player['id'], 'nickname' => $player['nickname'], 'ready' => (bool) $player['is_ready'],
                 'online' => self::isOnline($player, $now), 'score' => $player['score'],
+                'onlineWindows' => $player['windows']->onlineCount($now),
                 'clipStatus' => $player['clip_status'],
             ], $players)),
             'round' => $round, 'totalRounds' => $totalRounds, 'notice' => $room['notice'],
@@ -424,7 +427,7 @@ final class Game
 
     private function electHost(array &$room, array $players, int $now): void
     {
-        if ($now - $players[$room['host_id']]['last_seen_at'] < self::HOST_GRACE_MS) {
+        if ($now - $players[$room['host_id']]['windows']->lastSeenAt() < self::HOST_GRACE_MS) {
             return;
         }
         foreach ($players as $player) {
@@ -437,7 +440,7 @@ final class Game
 
     private static function isOnline(array $player, int $now): bool
     {
-        return $now - $player['last_seen_at'] <= self::ONLINE_MS;
+        return $player['windows']->onlineCount($now) > 0;
     }
 
     private static function onlinePlayers(array $players, int $now): array
@@ -445,22 +448,21 @@ final class Game
         return array_filter($players, static fn(array $player): bool => self::isOnline($player, $now));
     }
 
-    private static function newPlayer(string $sessionKey, string $nickname, int $seat, int $now): array
+    private static function newPlayer(string $sessionKey, string $nickname, int $seat): array
     {
         return [
             'id' => self::opaqueId(), 'session_key' => $sessionKey, 'nickname' => $nickname,
             'nickname_key' => hash('sha256', mb_convert_case($nickname, MB_CASE_FOLD, 'UTF-8')),
-            'seat' => $seat, 'is_ready' => 0, 'score' => 0, 'clip_status' => 'waiting', 'last_seen_at' => $now,
+            'seat' => $seat, 'is_ready' => 0, 'score' => 0, 'clip_status' => 'waiting', 'windows' => new PlayerWindows(),
         ];
     }
 
     private function insertPlayer(string $code, array $player): void
     {
         $this->query(
-            'INSERT INTO sg_players (room_code, id, session_key, nickname, nickname_key, seat, last_seen_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?)',
-            [$code, $player['id'], $player['session_key'], $player['nickname'], $player['nickname_key'],
-                $player['seat'], $player['last_seen_at']]
+            'INSERT INTO sg_players (room_code, id, session_key, nickname, nickname_key, seat)
+             VALUES (?, ?, ?, ?, ?, ?)',
+            [$code, $player['id'], $player['session_key'], $player['nickname'], $player['nickname_key'], $player['seat']]
         );
     }
 
@@ -477,9 +479,9 @@ final class Game
                 $visibleChange = true;
             } elseif ($before[$id] !== $player) {
                 $this->query(
-                    'UPDATE sg_players SET is_ready = ?, score = ?, clip_status = ?, last_seen_at = ?
+                    'UPDATE sg_players SET is_ready = ?, score = ?, clip_status = ?
                      WHERE room_code = ? AND id = ?',
-                    [$player['is_ready'], $player['score'], $player['clip_status'], $player['last_seen_at'], $code, $id]
+                    [$player['is_ready'], $player['score'], $player['clip_status'], $code, $id]
                 );
                 $visibleChange = $visibleChange || $before[$id]['is_ready'] !== $player['is_ready']
                     || $before[$id]['score'] !== $player['score'] || $before[$id]['clip_status'] !== $player['clip_status'];
@@ -610,7 +612,7 @@ final class Game
 
     private static function nickname(mixed $input): string
     {
-        $nickname = is_string($input) && strlen($input) <= 256
+        $nickname = is_string($input)
             ? trim(preg_replace('/[\p{Z}\s]+/u', ' ', $input) ?? '')
             : '';
         if ($nickname === '' || mb_strlen($nickname, 'UTF-8') > 24 || preg_match('/[\p{Cc}\p{Cf}]/u', $nickname)) {

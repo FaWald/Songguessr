@@ -11,6 +11,7 @@ export interface Player {
   nickname: string;
   ready: boolean;
   online: boolean;
+  onlineWindows: number;
   score: number;
   clipStatus: 'waiting' | 'ready' | 'error';
 }

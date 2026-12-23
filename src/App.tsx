@@ -160,7 +160,6 @@ function Landing({ controller }: { controller: Controller }) {
                   ref={nicknameInput}
                   autoComplete="nickname"
                   placeholder="z. B. Lena"
-                  maxLength={24}
                   required
                   value={nickname}
                   onChange={(event) => {
@@ -419,6 +418,7 @@ function People({ room, controller }: { room: RoomState; controller: Controller 
               </div>
               <div className="person-status">
                 <span className={`presence${player.online ? ' presence--online' : ''}`}>{player.online ? 'Online' : 'Offline'}</span>
+                {player.onlineWindows > 1 && <span>{player.onlineWindows} Spielfenster</span>}
                 {room.phase === 'lobby' && <span>{player.ready ? 'Bereit' : 'Nicht bereit'}</span>}
                 {room.phase === 'preload' && (
                   <span className={player.clipStatus === 'error' ? 'clip-error' : ''}>{CLIP_STATUS[player.clipStatus]}</span>

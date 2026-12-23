@@ -24,7 +24,7 @@ for (const name of ['session.php', 'status.php', 'action.php', 'clip.php']) {
 }
 for (const name of [
   'config.example.php', 'GameError.php', 'Http.php', 'Game.php',
-  'ClipInspector.php',
+  'PlayerWindows.php', 'ClipInspector.php',
   'Catalog.php', 'catalog.demo.json', 'catalog.example.json',
 ]) {
   await add(join('private', name), `private/${name}`);
