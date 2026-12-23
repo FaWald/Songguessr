@@ -107,6 +107,43 @@ async function recordStops(lena: PlayerBrowser, ben: PlayerBrowser, info: TestIn
   return traces.map(trace => trace[0]);
 }
 
+test('Both browsers keep the same A/B/C/D options through a loop and re-entry', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  const fields = [['title', 'Songtitel'], ['artist', 'Interpret / Band'], ['year', 'Erscheinungsjahr']] as const;
+  for (const [, name] of fields) {
+    const choice = lena.page.getByRole('group', { name, exact: true }).getByRole('radio', { name: 'A/B/C/D' });
+    await choice.click();
+    await expect(choice).toBeChecked();
+  }
+  await readyBoth(lena, ben);
+  const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+  const { options } = currentRound(state);
+  await duringCountdown(lena, ben, code);
+
+  async function expectChoices(page: Page) {
+    for (const [category, name] of fields) {
+      const radios = tip(page).getByRole('group', { name, exact: true }).getByRole('radio');
+      await expect(radios).toHaveCount(4);
+      await expect(radios.first()).toBeEnabled();
+      expect(options[category]).toHaveLength(4);
+      for (const [index, { id, label }] of options[category]!.entries()) {
+        await expect(radios.nth(index)).toHaveAccessibleName(`${'ABCD'[index]} ${label}`);
+        await expect(radios.nth(index)).toHaveAttribute('value', id);
+      }
+    }
+  }
+
+  await Promise.all([lena, ben].map(async ({ page }) => {
+    await expectChoices(page);
+    await afterNaturalLoop(page, 0);
+    await expectChoices(page);
+  }));
+  await ben.page.reload();
+  await button(ben.page, 'Ton aktivieren').click();
+  await expectChoices(ben.page);
+});
+
 test('the host can free an offline seat and an invite still admits a replacement', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const joined = await enterRoom(lena, ben);
