@@ -1,7 +1,7 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
-import { advanceRoomTime, clickAction, enterRoom, expect, lobbyTimer, readyAndPreload, readyBoth, test as base } from './game-fixture';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { catalogTest } from './catalog-fixture';
+import { advanceRoomTime, clickAction, enterRoom, expect, lobbyTimer, readyAndPreload, readyBoth } from './game-fixture';
 import type { PlayerBrowser } from './game-fixture';
 
 interface CatalogFixture {
@@ -10,39 +10,30 @@ interface CatalogFixture {
   setSize(size: number): Promise<void>;
 }
 
-const test = base.extend<{ catalog: CatalogFixture }>({
-  catalog: async ({ site }, use) => {
-    const [lena, ben] = await Promise.all([site.player(), site.player()]);
-    const directory = await mkdtemp(join(tmpdir(), 'songguessr-catalog-'));
-    try {
-      const songs = Array.from({ length: 40 }, (_, i) => ({
-        id: `private-${i + 1}`, clipFile: `clip-${i + 1}.wav`, title: `Aufnahme ${i + 1}`,
-        artist: `Testband ${i + 1}`, releaseYear: 2000, titleAliases: [] as string[],
-      }));
-      songs[2].titleAliases = songs.slice(3).map(song => song.title);
-      // Use the demo PCM header with distinct test tones. The first two clips disclose metadata.
-      const header = (await readFile(new URL('../../private/demo-clips/clip-001.wav', import.meta.url))).subarray(0, 44);
-      const rate = header.readUInt32LE(24);
-      await Promise.all(songs.map(({ clipFile }, index) => {
-        const data = Buffer.alloc(Math.round(rate / 10) * 2);
-        const hz = 200 + 10 * index;
-        for (let i = 0; i < data.length / 2; i++) {
-          data.writeInt16LE(Math.round(2000 * Math.sin(2 * Math.PI * hz * i / rate)), 2 * i);
-        }
-        const tag = index > 1 ? '' : `${index ? 'IART' : 'INAM'}\x06\0\0\0Test!\0`;
-        const wave = Buffer.concat([header, data, Buffer.from(tag)]);
-        wave.writeUInt32LE(wave.length - 8, 4);
-        wave.writeUInt32LE(data.length, 40);
-        return writeFile(join(directory, clipFile), wave);
-      }));
-      await Promise.all([lena, ben].map(({ api }) => api.context.addCookies([
-        { name: 'SongGuessrTestCatalog', value: basename(directory), url: site.baseURL },
-      ])));
-      const setSize = (size: number) => writeFile(join(directory, 'catalog.json'), JSON.stringify(songs.slice(0, size)));
-      await use({ lena, ben, setSize });
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+const test = catalogTest.extend<{ catalog: CatalogFixture }>({
+  catalog: async ({ catalogFiles }, use) => {
+    const { directory, players: [lena, ben], write } = catalogFiles;
+    const songs = Array.from({ length: 40 }, (_, i) => ({
+      id: `private-${i + 1}`, clipFile: `clip-${i + 1}.wav`, title: `Aufnahme ${i + 1}`,
+      artist: `Testband ${i + 1}`, releaseYear: 2000, titleAliases: [] as string[],
+    }));
+    songs[2].titleAliases = songs.slice(3).map(song => song.title);
+    // Use the demo PCM header with distinct test tones. The first two clips disclose metadata.
+    const header = (await readFile(new URL('../../private/demo-clips/clip-001.wav', import.meta.url))).subarray(0, 44);
+    const rate = header.readUInt32LE(24);
+    await Promise.all(songs.map(({ clipFile }, index) => {
+      const data = Buffer.alloc(Math.round(rate / 10) * 2);
+      const hz = 200 + 10 * index;
+      for (let i = 0; i < data.length / 2; i++) {
+        data.writeInt16LE(Math.round(2000 * Math.sin(2 * Math.PI * hz * i / rate)), 2 * i);
+      }
+      const tag = index > 1 ? '' : `${index ? 'IART' : 'INAM'}\x06\0\0\0Test!\0`;
+      const wave = Buffer.concat([header, data, Buffer.from(tag)]);
+      wave.writeUInt32LE(wave.length - 8, 4);
+      wave.writeUInt32LE(data.length, 40);
+      return writeFile(join(directory, clipFile), wave);
+    }));
+    await use({ lena, ben, setSize: size => write(songs.slice(0, size)) });
   },
 });
 
