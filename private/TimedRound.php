@@ -17,7 +17,8 @@ final class TimedRound
         int $revision,
         string $changeKey,
         string $windowId,
-        bool $choiceOnly,
+        ?Catalog $catalog = null,
+        bool $choiceOnly = false,
     ): void {
         if ($answers === null) {
             throw new GameError(422, 'invalid_answers', 'Der Antwortstand ist ungültig.');
@@ -48,7 +49,7 @@ final class TimedRound
             $answers += $previous['answers'] ?? [];
         }
         // The locked room revision orders new hits accepted in the same millisecond.
-        $hit = Catalog::correct($round, $rules, $answers)
+        $hit = Catalog::correct($round, $rules, $answers, $catalog)
             ? ($previous['hit'] ?? [$now, $revision])
             : null;
         $response = $choiceOnly && $previous !== null

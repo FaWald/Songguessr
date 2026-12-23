@@ -509,13 +509,13 @@ final class Game
                 if ($changeKey !== null) {
                     $choiceOnly = array_key_exists('choiceOnly', $payload) && self::boolean($payload, 'choiceOnly');
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
-                        $changeKey, $payload['windowId'] ?? '', $choiceOnly);
+                        $changeKey, $payload['windowId'] ?? '', $this->catalog, choiceOnly: $choiceOnly);
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }
                 $round['responses'][$me] = ['answers' => array_intersect_key($answers ?? [], array_diff($rules, ['off']))];
                 $room['round_json'] = self::encode($round);
-                if (!Catalog::correct($round, $rules, $answers)) {
+                if (!Catalog::correct($round, $rules, $answers, $this->catalog)) {
                     return 'wrong';
                 }
                 self::reveal($room, $players, $me, $now);

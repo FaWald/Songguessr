@@ -97,6 +97,36 @@ function gameTestInput(array $snapshot): array
     ];
 }
 
+function gameTestTypoAnswers(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    foreach (['text', 'choice'] as $yearMode) {
+        $rules = ['title' => 'text', 'artist' => 'text', 'year' => $yearMode];
+        $start = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
+        ['code' => $code, 'round' => $round] = $start;
+        $answers = ['title' => 'Nachtbuss', 'artist' => 'Neonhfen', 'year' => $yearMode === 'text' ? '2014'
+            : array_column($round['options']->year, 'id', 'label')['2014']];
+        $now = $round['startAt'];
+        $reply = $game->action($lena, ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'],
+            'changeId' => 'nachtbus-typos', 'answers' => $answers]);
+        if ($yearMode === 'choice') {
+            $guest = $game->status($ben, $code)['state'];
+            gameTestCheck($reply['guess'] === 'saved' && $reply['state']['phase'] === 'playing'
+                && $reply['state']['round']['reveal'] === null && !isset($reply['state']['round']['myFeedback'])
+                && $guest['round']['reveal'] === null && $guest['round']['myAnswers'] === null,
+                'A time round must save typos privately without revealing whether they count.');
+            $now = $round['answerEndsAt'];
+            $end = $game->status($lena, $code)['state'];
+        } else {
+            gameTestCheck($reply['guess'] === 'won', 'A complete typo-tolerant input guess must win immediately.');
+            $end = $reply['state'];
+        }
+        gameTestCheck($end['phase'] === 'reveal' && $end['round']['reveal']['winnerId'] === $start['hostId']
+            && $end['round']['reveal']['title'] === 'Nachtbus' && $end['round']['reveal']['artist'] === 'Neonhafen'
+            && (array) $end['round']['myAnswers'] === $answers,
+            "Expected a win with typos in both text fields when the year is $yearMode.");
+    }
+}
+
 function gameTestSimultaneous(
     PDO $db,
     array $identities,
@@ -249,6 +279,7 @@ try {
     gameTestFailedReplacement($game, $now, $rooms, $lena, $ben);
     gameTestMissingClip($db, $config, $clock, $now, $rooms);
     gameTestCatalogLock($db, $clock, $now, $rooms, $lena, $ben);
+    gameTestTypoAnswers($game, $now, $rooms, $lena, $ben);
     gameTestFirstTimedChoices($db, $game, $now, $rooms, $lena, $ben);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestTimedWindows($game, $now, $rooms, $lena, $ben);
