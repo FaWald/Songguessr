@@ -1,4 +1,4 @@
-import type { Answers, Phase, RoomResponse, RoomState, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Phase, RoomResponse, RoomState, Rules } from './protocol';
 import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
 import type { Action, MemberAction, Timed } from './songGuessrApi';
 import { AudioUnavailable, SongGuessrAudio } from './songGuessrAudio';
@@ -172,8 +172,8 @@ export class SongGuessrClient {
     return this.enter({ action: 'join', nickname, room: normalizeCode(code) });
   }
 
-  updateRules(rules: Rules): Promise<void> {
-    return this.memberCommand('lobby', () => ({ action: 'rules', rules }));
+  updateRules(rules: Rules, answerSeconds?: AnswerSeconds): Promise<void> {
+    return this.memberCommand('lobby', () => ({ action: 'rules', rules, answerSeconds }));
   }
 
   removePlayer(playerId: string): Promise<void> {
