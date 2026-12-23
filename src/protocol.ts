@@ -83,6 +83,12 @@ export interface RoomState {
   notice: string | null;
 }
 
+export function earlyFinishDecision(room: RoomState) {
+  const round = room.round;
+  if (round?.earlyFinishAt == null || round.earlyFinishTarget == null || room.serverTime < round.earlyFinishAt) return null;
+  return { roundId: round.id, earlyFinishAt: round.earlyFinishAt, earlyFinishTarget: round.earlyFinishTarget };
+}
+
 export interface RoomResponse {
   state: RoomState;
   pendingChangeAccepted?: boolean; // Only on a status check for a particular edit in this window and round.

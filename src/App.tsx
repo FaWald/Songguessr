@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { ANSWER_SECONDS } from './protocol';
+import { ANSWER_SECONDS, earlyFinishDecision } from './protocol';
 import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules, Standing } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
 
@@ -27,9 +27,17 @@ const PHASE_LABELS = {
   preload: 'Vorladen',
   countdown: 'Countdown',
   playing: 'Hören & raten',
+  expired: 'Zeit abgelaufen',
   reveal: 'Auflösung',
   finale: 'Finale',
 };
+
+type DisplayPhase = keyof typeof PHASE_LABELS;
+
+function displayPhase(room: RoomState, controller: Controller): DisplayPhase {
+  if (controller.answerSecondsLeft === 0) return 'expired';
+  return room.phase === 'countdown' && controller.canGuess ? 'playing' : room.phase;
+}
 
 const iconPaths = {
   wave: <path d="M4 10v4m4-8v12m4-16v20m4-16v12m4-8v4" />,
@@ -546,9 +554,9 @@ function AudioMessage({ room, controller }: { room: RoomState; controller: Contr
 function EarlyFinish({ room, controller }: { room: RoomState; controller: Controller }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const disabled = controller.busy || controller.guessing || controller.connectionIssue;
-  if (room.round?.earlyFinishAt == null || room.round.earlyFinishTarget == null
-    || room.serverTime < room.round.earlyFinishAt) return null;
-  const toLobby = room.round.earlyFinishTarget === 'lobby';
+  const decision = earlyFinishDecision(room);
+  if (!decision || !room.round) return null;
+  const toLobby = decision.earlyFinishTarget === 'lobby';
 
   function confirm() {
     dialog.current?.close();
@@ -763,15 +771,16 @@ function LastConfirmedAnswers({ room, categories }: { room: RoomState; categorie
   return <p className="personal-tip">Zuletzt bestätigt: <strong>{labels.join(' · ')}</strong></p>;
 }
 
-function RoundDeck({ room, controller }: { room: RoomState; controller: Controller }) {
+type GameProps = { room: RoomState; controller: Controller; phase: DisplayPhase };
+
+function RoundDeck({ room, controller, phase }: GameProps) {
   const [draft, setDraft] = useState<Answers>({});
   const timed = room.round?.answerEndsAt != null;
   const answers = timed ? controller.pendingAnswers ?? room.round?.myAnswers ?? {} : draft;
   const categories = CATEGORIES.filter((category) => room.rules[category] !== 'off');
-  const open = controller.canGuess;
-  const expired = controller.answerSecondsLeft === 0;
-  if (room.phase === 'preload') return <Preload room={room} controller={controller} />;
-  if (room.phase === 'countdown' && !open && !expired) return <Countdown seconds={controller.countdownSeconds} />;
+  const open = phase === 'playing' && controller.canGuess;
+  if (phase === 'preload') return <Preload room={room} controller={controller} />;
+  if (phase === 'countdown') return <Countdown seconds={controller.countdownSeconds} />;
 
   function change(category: Category, value: string) {
     if (!open) return;
@@ -794,7 +803,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
   return (
     <div className="stage-stack">
       <section className="panel stage-panel playing-banner" aria-labelledby="playing-heading">
-        {expired ? (
+        {phase === 'expired' ? (
           <div>
             <h1 id="playing-heading">Antwortzeit abgelaufen</h1>
             <p className="muted">Die Auflösung folgt …</p>
@@ -992,9 +1001,8 @@ function Finale({ room, controller }: { room: RoomState; controller: Controller 
   );
 }
 
-function Game({ room, controller }: { room: RoomState; controller: Controller }) {
-  const phase = room.phase === 'countdown' && controller.canGuess ? 'playing' : room.phase;
-  const phaseLabel = controller.answerSecondsLeft === 0 ? 'Zeit abgelaufen' : PHASE_LABELS[phase];
+function Game({ room, controller, phase }: GameProps) {
+  const phaseLabel = PHASE_LABELS[phase];
   const reveal = room.round?.reveal;
   const outcome = reveal?.winnerNickname ? `${reveal.winnerNickname} gewinnt die Runde.` : 'Kein Treffer.';
   return (
@@ -1014,7 +1022,7 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
       <div className="room-messages">
         <ConnectionMessages controller={controller} />
         {room.notice && room.notice !== controller.error && <Message warning={room.catalogBlocked} text={room.notice} />}
-        {phase !== 'lobby' && controller.answerSecondsLeft !== 0 && <AudioMessage room={room} controller={controller} />}
+        {phase !== 'lobby' && phase !== 'expired' && <AudioMessage room={room} controller={controller} />}
         <EarlyFinish key={room.round?.id} room={room} controller={controller} />
       </div>
       <div className="room-grid">
@@ -1024,7 +1032,7 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
               : phase === 'reveal' ? (
                 reveal ? <RevealPanel reveal={reveal} room={room} controller={controller} />
                   : <section className="panel stage-panel"><h1>Auflösung</h1><p className="muted">Die Rundendaten werden geladen.</p></section>
-              ) : <RoundDeck key={room.round?.id} room={room} controller={controller} />}
+              ) : <RoundDeck key={room.round?.id} room={room} controller={controller} phase={phase} />}
           {phase === 'lobby' && room.previousStandings && (
             <details className="panel stage-panel previous-result" aria-label="Rangliste der letzten Partie">
               <summary>Rangliste der letzten Partie</summary>
@@ -1047,8 +1055,9 @@ function Game({ room, controller }: { room: RoomState; controller: Controller })
 
 export default function App() {
   const controller = useSongGuessr();
-  const { room, demo, canGuess } = controller;
-  const hasTipDock = room?.phase === 'playing' || (room?.phase === 'countdown' && canGuess);
+  const { room, demo } = controller;
+  const phase = room && displayPhase(room, controller);
+  const hasTipDock = phase === 'playing' || phase === 'expired';
 
   return (
     <div className={`app${hasTipDock ? ' app--tip-dock' : ''}`}>
@@ -1063,7 +1072,7 @@ export default function App() {
         </div>
       </header>
       <main id="inhalt" tabIndex={-1} className={`shell ${room ? 'room-page' : 'landing-page'}`}>
-        {room ? <Game key={room.code} room={room} controller={controller} /> : <Landing controller={controller} />}
+        {room && phase ? <Game key={room.code} room={room} controller={controller} phase={phase} /> : <Landing controller={controller} />}
       </main>
       <footer className="shell site-footer">
         <span>SONGGUESSR</span>

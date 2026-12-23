@@ -1,4 +1,5 @@
 import type { Answers, AnswerSeconds, Category, ClipStatus, Phase, RoomResponse, RoomState, Rules } from './protocol';
+import { earlyFinishDecision } from './protocol';
 import { SongGuessrApi, RequestError, isRequestConnectionIssue } from './songGuessrApi';
 import type { Action, MemberAction, Timed, WindowAudio } from './songGuessrApi';
 import { AudioUnavailable, SongGuessrAudio } from './songGuessrAudio';
@@ -228,11 +229,10 @@ export class SongGuessrClient {
 
   finishEarly(): Promise<void> {
     const { room } = this.view;
-    if (room?.round?.earlyFinishAt == null || room.round.earlyFinishTarget == null
-      || room.serverTime < room.round.earlyFinishAt) return Promise.resolve();
-    const { id: roundId, earlyFinishAt, earlyFinishTarget } = room.round;
+    const decision = room && earlyFinishDecision(room);
+    if (!decision) return Promise.resolve();
     return this.memberCommand(room.phase, () => ({
-      action: 'finishEarly', roundId, earlyFinishAt, earlyFinishTarget, ...this.windowAudio(),
+      action: 'finishEarly', ...decision, ...this.windowAudio(),
     }));
   }
 
