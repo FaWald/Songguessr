@@ -511,9 +511,13 @@ final class Game
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }
-                $round['responses'][$me] = ['answers' => array_intersect_key($answers ?? [], array_diff($rules, ['off']))];
+                ['correctCategories' => $correct, 'complete' => $complete] = Catalog::evaluateTip($round, $rules, $answers, $this->catalog);
+                $round['responses'][$me] = [
+                    'answers' => array_intersect_key($answers ?? [], array_diff($rules, ['off'])),
+                    'correctCategories' => $correct,
+                ];
                 $room['round_json'] = self::encode($round);
-                if (!Catalog::correct($round, $rules, $answers, $this->catalog)) {
+                if (!$complete) {
                     return 'wrong';
                 }
                 self::reveal($room, $players, $me, $now);
@@ -583,14 +587,29 @@ final class Game
 
     private static function reveal(array &$room, array &$players, ?string $winnerId, int $now): void
     {
+        $round = self::decode($room['round_json']);
+        $rules = self::decode($room['rules_json']);
+        $active = array_keys(array_diff($rules, ['off']));
+        $scoredCategories = [];
+        foreach ($players as $id => &$player) {
+            $last = $round['responses'][$id] ?? [];
+            $correct = $last['correctCategories'] ?? null;
+            if ($correct === null) {
+                // Old open rounds can prove a full hit or an exact category match from the saved round alone.
+                $correct = isset($last['hit']) ? $active
+                    : Catalog::evaluateTip($round, $rules, $last['answers'] ?? null)['correctCategories'];
+            }
+            $scoredCategories[$id] = $correct;
+            $player['score'] += count($correct);
+        }
+        unset($player);
+
+        $round['scoredCategories'] = $scoredCategories;
+        $room['round_json'] = self::encode($round);
         $room['phase'] = 'reveal';
         $room['ended_at'] = $now; // The reveal becomes available on this request, even after a gap in polling.
         $room['winner_id'] = $winnerId;
-        $room['award'] = 0;
-        if ($winnerId !== null) {
-            $room['award'] = count(array_diff(self::decode($room['rules_json']), ['off']));
-            $players[$winnerId]['score'] += $room['award'];
-        }
+        $room['award'] = count($scoredCategories[$winnerId] ?? []);
     }
 
     private function preload(array &$room, array $pool, int $number, int $startedAt, bool $isReplacement = false): void
@@ -743,17 +762,24 @@ final class Game
     {
         $room['previous_reveal_json'] = self::encode([
             'roundId' => $room['round_id'], 'roundNumber' => (int) $room['round_number'],
-            ...self::publicReveal($room, $players, self::decode($room['round_json'])['song']),
+            ...self::publicReveal($room, $players, self::decode($room['round_json'])),
         ]);
     }
 
-    private static function publicReveal(array $room, array $players, array $song): array
+    private static function publicReveal(array $room, array $players, array $snapshot): array
     {
+        $song = $snapshot['song'];
         $reveal = [
             'winnerId' => $room['winner_id'], 'winnerNickname' => $players[$room['winner_id']]['nickname'] ?? null,
             'points' => (int) $room['award'], 'title' => $song['title'],
             'artist' => $song['artist'], 'releaseYear' => (int) $song['releaseYear'],
         ];
+        if (isset($snapshot['scoredCategories'])) {
+            $reveal['awards'] = array_values(array_map(static fn(array $player): array => [
+                'id' => $player['id'], 'nickname' => $player['nickname'],
+                'points' => count($snapshot['scoredCategories'][$player['id']]),
+            ], $players));
+        }
         if (isset($song['youtubeUrl'])) {
             $reveal['youtubeUrl'] = $song['youtubeUrl'];
         }
@@ -810,7 +836,7 @@ final class Game
                 'earlyFinishAsHost' => $finish['asHost'] ?? false,
                 'myAnswers' => $personal === null ? null : (object) $personal['answers'],
                 'options' => (object) $options,
-                'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
+                'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot) : null,
             ];
             if (isset($personal['revision'])) {
                 $round['myAnswerRevision'] = $personal['revision'];
@@ -827,6 +853,9 @@ final class Game
             }
             if ($round['reveal'] !== null) {
                 $round['myFeedback'] = self::personalFeedback($rules, $personal, $room['winner_id'] === $me);
+                if (isset($snapshot['scoredCategories'][$me])) {
+                    $round['myCorrectCategories'] = $snapshot['scoredCategories'][$me];
+                }
             }
         }
 

@@ -111,38 +111,40 @@ final class Catalog
     /** A catalog is needed to check whether a possible typo also names another solution. */
     public static function correct(array $round, array $rules, mixed $answers, ?self $catalog = null): bool
     {
+        return self::evaluateTip($round, $rules, $answers, $catalog)['complete'];
+    }
+
+    /** @return array{correctCategories: list<string>, complete: bool} */
+    public static function evaluateTip(array $round, array $rules, mixed $answers, ?self $catalog = null): array
+    {
+        $noMatch = ['correctCategories' => [], 'complete' => false];
         if (!is_array($answers) || !is_array($round['song'] ?? null)) {
-            return false;
+            return $noMatch;
         }
         try {
-            $rules = self::rules($rules);
+            $active = array_diff(self::rules($rules), ['off']);
         } catch (GameError) {
-            return false;
+            return $noMatch;
         }
 
         $song = $round['song'];
         $vocabulary = null;
-        foreach ($rules as $category => $mode) {
-            if ($mode === 'off') {
-                continue;
-            }
+        $correctCategories = [];
+        foreach ($active as $category => $mode) {
             $answer = $answers[$category] ?? null;
             if (!is_string($answer)) {
-                return false;
+                continue;
             }
-            if ($mode === 'choice') {
-                if ($answer !== ($round['correctOptions'][$category] ?? null)) {
-                    return false;
-                }
-            } elseif ($category === 'year') {
-                if (!preg_match('/\A[0-9]{4}\z/', $answer) || $answer !== (string) ($song['releaseYear'] ?? '')) {
-                    return false;
-                }
-            } elseif (!self::matchesText($song, $category, $answer, $catalog, $vocabulary)) {
-                return false;
+            $matches = match (true) {
+                $mode === 'choice' => $answer === ($round['correctOptions'][$category] ?? null),
+                $category === 'year' => preg_match('/\A[0-9]{4}\z/', $answer) && $answer === (string) ($song['releaseYear'] ?? ''),
+                default => self::matchesText($song, $category, $answer, $catalog, $vocabulary),
+            };
+            if ($matches) {
+                $correctCategories[] = $category;
             }
         }
-        return true;
+        return ['correctCategories' => $correctCategories, 'complete' => count($correctCategories) === count($active)];
     }
 
     /** Check whether a file validated at game setup still exists without scanning every MP3 frame on each poll. */

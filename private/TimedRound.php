@@ -36,12 +36,12 @@ final class TimedRound
             return;
         }
         $round['acceptedChanges'][$playerId][$changeKey] = true;
+        ['correctCategories' => $correct, 'complete' => $complete] = Catalog::evaluateTip($round, $rules, $answers, $catalog);
         // The locked room revision orders new hits accepted in the same millisecond.
-        $hit = Catalog::correct($round, $rules, $answers, $catalog)
-            ? ($round['responses'][$playerId]['hit'] ?? [$now, $revision])
-            : null;
+        $hit = $complete ? ($round['responses'][$playerId]['hit'] ?? [$now, $revision]) : null;
         $round['responses'][$playerId] = [
             'answers' => $answers, 'hit' => $hit, 'windowId' => $windowId, 'revision' => $revision,
+            'correctCategories' => $correct,
         ];
     }
 

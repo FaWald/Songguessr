@@ -1042,7 +1042,7 @@ for (const [edit, winner] of [['Andere Band', 'Lena'], ['Neon Hafen', 'Ben']] as
     for (const { page } of [lena, ben]) {
       const reveal = page.getByRole('region', { name: 'Treffer!' });
       await expect(reveal).toContainText(`${winner} gewinnt die Runde.`);
-      await expectVisibleScores(page, winner === 'Lena' ? 2 : 0, winner === 'Ben' ? 2 : 0);
+      await expectVisibleScores(page, 2, 2);
     }
   });
 }
@@ -1147,7 +1147,8 @@ for (const [benBand, verdict, feedback] of [
       }));
     });
 
-    const { result, lateEdit } = await test.step('A late edit and reload preserve the 2:0 result without replaying Nachtbus', async () => {
+    const guestPoints = verdict === 'late' ? 2 : 1;
+    const { result, lateEdit } = await test.step('A late edit and reload preserve both scores without replaying Nachtbus', async () => {
       await atSecond(ben.page, 13);
       const edit = await holdNext(ben.page, 'action', () => artist(ben.page).fill('Neonhafen'));
       const lateEdit = edit.request().postDataJSON();
@@ -1179,7 +1180,7 @@ for (const [benBand, verdict, feedback] of [
       expect(guest.myFeedback).toBe(verdict);
       expect(host.myAnswers).toEqual({ title: nachtbus.id, artist: ' neonhafen ' });
       expect(host.myFeedback).toBe('correct');
-      expect(scores(late.state)).toEqual({ Lena: 2, Ben: 0 });
+      expect(scores(late.state)).toEqual({ Lena: 2, Ben: guestPoints });
 
       const [clips] = await Promise.all([
         recordStops(lena, ben, info),
@@ -1223,13 +1224,13 @@ for (const [benBand, verdict, feedback] of [
       const stale = await ben.api.action(lateEdit);
       expect(stale.guess).toBe('closed');
       expect(stale.state.previousReveal).toEqual(state.previousReveal);
-      expect(scores(stale.state)).toEqual({ Lena: 2, Ben: 0 });
+      expect(scores(stale.state)).toEqual({ Lena: 2, Ben: guestPoints });
       expect(currentRound(stale.state)).toMatchObject({ id: second.id, startAt: scheduled, myAnswers: null, reveal: null });
       expect(currentRound(stale.state).myFeedback).toBeUndefined();
       await Promise.all([lena, ben].map(async ({ page }) => {
         await expect(artist(page)).toHaveValue('');
         await expect(titles(page).getByRole('radio', { checked: true })).toHaveCount(0);
-        await expectVisibleScores(page, 2, 0);
+        await expectVisibleScores(page, 2, guestPoints);
       }));
       for (const player of [lena, ben]) expectLocalClips(player, room, [round.id, second.id]);
       const [hostTrace, guestTrace] = await Promise.all([audioTrace(lena.page), audioTrace(ben.page)]);
@@ -1284,6 +1285,7 @@ test('Ben can read a missed reveal while guessing the next song without replayin
   expect(playing.previousReveal).toEqual({
     roundId, roundNumber: 1, winnerId: hostId, winnerNickname: 'Lena', points: 1,
     title: 'Nachtbus', artist: 'Neonhafen', releaseYear: 2014,
+    awards: [{ id: hostId, nickname: 'Lena', points: 1 }, { id: playing.me, nickname: 'Ben', points: 0 }],
   });
   expect(currentRound(playing)).toMatchObject({ number: 2, reveal: null, advanceAt: null });
   expect(JSON.stringify(playing)).not.toMatch(/Kreisellicht|Lot & Leinen|clipFile|correctOptions|artistAliases/);

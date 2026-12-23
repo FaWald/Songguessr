@@ -207,7 +207,7 @@ test('Ben can read a missed finale in the rematch lobby; Carla and a replacement
   await expect(lena.page.getByText('Falsch', { exact: true })).toBeVisible();
   await lena.page.getByRole('button', { name: 'Partie vorzeitig beenden' }).click();
   const { state: finale } = await clickAction(lena.page, 'Zum Finale', 'finishEarly');
-  expect(scores(finale)).toEqual({ Lena: 0, Ben: 2 });
+  expect(scores(finale)).toEqual({ Lena: 1, Ben: 2 });
   await advanceRoomTime(room, 10_000, [lena.api], [ben.api, ...newcomers]);
   const { state: lobby } = await clickAction(lena.page, 'Revanche', 'rematch');
   expect(lobby).toMatchObject({ code: room, round: null, answerSeconds: 10, lobbyEndsAt: null });
@@ -218,7 +218,7 @@ test('Ben can read a missed finale in the rematch lobby; Carla and a replacement
   const standings = ben.page.getByRole('group', { name: 'Rangliste der letzten Partie' });
   await expect(standings).toBeVisible();
   await standings.getByText('Rangliste der letzten Partie').click();
-  await expect(standings.getByRole('listitem')).toHaveText([/Platz 1\s*Ben\s*Du.*2 Pkt\./, /Platz 2\s*Lena.*0 Pkt\./]);
+  await expect(standings.getByRole('listitem')).toHaveText([/Platz 1\s*Ben\s*Du.*2 Pkt\./, /Platz 2\s*Lena.*1 Pkt\./]);
   const back = await ben.api.status(room);
   expect(back).toMatchObject({ me: benId, previousReveal: { roundId: first.id, winnerId: benId } });
   expect(JSON.stringify([lobby, back])).not.toMatch(/Mein privater Tipp|Neon Hafen|myAnswers|myFeedback/);
@@ -226,7 +226,9 @@ test('Ben can read a missed finale in the rematch lobby; Carla and a replacement
   const reveal = ben.page.getByRole('group', { name: 'Letzte Auflösung' });
   await reveal.getByText('Letzte Auflösung · Runde 1').click();
   await expect(reveal.getByRole('definition')).toHaveText(['Nachtbus', 'Neonhafen', '2014']);
-  await expect(reveal).toContainText('Ben gewinnt die Runde. +2 Punkte');
+  await expect(reveal).toContainText('Ben gewinnt die Runde.');
+  await expect(reveal.getByRole('list', { name: 'Punkte dieser Runde' }).getByRole('listitem'))
+    .toHaveText([/Lena\s*\+1 Punkt/, /Ben\s*\+2 Punkte/]);
 
   async function join({ page, api }: PlayerBrowser, nickname: string) {
     await page.goto(invite);

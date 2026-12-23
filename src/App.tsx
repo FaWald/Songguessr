@@ -147,7 +147,7 @@ function Landing({ controller }: { controller: Controller }) {
         <div>
           <p className="eyebrow eyebrow--line">Das Musikquiz für eure Runde</p>
           <h1 id="intro-title">Kennst du<br /><em>den Song?</em></h1>
-          <p className="intro-description">Ihr hört denselben Clip in Schleife und ratet Titel, Interpret oder Jahr. Ein Rundensieg bringt einen Punkt pro aktiver Kategorie.</p>
+          <p className="intro-description">Ihr hört denselben Clip in Schleife und ratet Titel, Interpret oder Jahr. Für jede richtige Kategorie gibt es einen Punkt.</p>
           <div className="intro-tags">
             <span className="tag"><Icon name="people" size={16} /> 2–6 Personen</span>
             <span className="tag"><Icon name="lock" size={15} /> Privater Raum</span>
@@ -812,7 +812,7 @@ function RoundDeck({ room, controller, phase }: GameProps) {
           <div>
             <p className="eyebrow"><Icon name="repeat" size={17} /> {open ? 'Clip läuft in Schleife' : 'Audio wird vorbereitet'}</p>
             <h1 id="playing-heading">Hören &amp; raten</h1>
-            <p className="muted">{timed ? 'Du kannst deinen Tipp bis zum Ablauf der Antwortzeit ändern.' : 'Nur der erste komplett richtige Tipp punktet.'}</p>
+            <p className="muted">{timed ? 'Du kannst deinen Tipp bis zum Ablauf der Antwortzeit ändern.' : 'Die Runde endet beim ersten vollständig richtigen Tipp.'}</p>
           </div>
         )}
         <div className="bars" aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /></div>
@@ -874,17 +874,41 @@ function RoundDeck({ room, controller, phase }: GameProps) {
   );
 }
 
+function roundPointsLabel(points: number) {
+  return `${points > 0 ? '+' : ''}${points} ${points === 1 ? 'Punkt' : 'Punkte'}`;
+}
+
 function PersonalTip({ room }: { room: RoomState }) {
   const { round } = room;
   if (!round?.myFeedback) return null;
   const hit = round.myFeedback === 'correct' || round.myFeedback === 'late';
+  const correct = round.myCorrectCategories;
   return (
     <div className="personal-tip" role="group" aria-labelledby="personal-tip-heading">
       <p className="eyebrow" id="personal-tip-heading">Nur für dich</p>
       <p>Dein Tipp: <strong><Icon name={hit ? 'check' : 'alert'} size={17} /> {TIP_FEEDBACK[round.myFeedback]}</strong></p>
+      {correct && <p>Deine Punkte: <strong>{roundPointsLabel(correct.length)}</strong></p>}
       {CATEGORIES.filter(category => room.rules[category] !== 'off').map(category => (
-        <p key={category}>{CATEGORY_LABELS[category]}: <strong>{answerLabel(room, category)}</strong></p>
+        <p key={category}>
+          {CATEGORY_LABELS[category]}: <strong>{answerLabel(room, category)}</strong>
+          {correct && <> · {roundPointsLabel(correct.includes(category) ? 1 : 0)}</>}
+        </p>
       ))}
+    </div>
+  );
+}
+
+function RoundAwards({ reveal }: { reveal: Reveal }) {
+  if (!reveal.awards) return <p className="winner-line">{roundPointsLabel(reveal.points)}</p>;
+
+  return (
+    <div className="round-awards">
+      <p className="eyebrow" id="round-awards-heading">Punkte dieser Runde</p>
+      <ul aria-labelledby="round-awards-heading">
+        {reveal.awards.map(({ id, nickname, points }) => (
+          <li key={id}><strong>{nickname}</strong>{' '}<span>{roundPointsLabel(points)}</span></li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -914,9 +938,9 @@ function PreviousRevealPanel({ reveal }: { reveal: PreviousReveal }) {
     <details className="panel stage-panel previous-result" aria-label="Letzte Auflösung">
       <summary>Letzte Auflösung · Runde {reveal.roundNumber}</summary>
       <p className="winner-line">
-        {reveal.winnerNickname ? <><strong>{reveal.winnerNickname}</strong> gewinnt die Runde.</> : 'Kein Treffer.'}{' '}
-        +{reveal.points} {reveal.points === 1 ? 'Punkt' : 'Punkte'}
+        {reveal.winnerNickname ? <><strong>{reveal.winnerNickname}</strong> gewinnt die Runde.</> : 'Kein Treffer.'}
       </p>
+      <RoundAwards reveal={reveal} />
       <Solution reveal={reveal} />
     </details>
   );
@@ -934,8 +958,8 @@ function RevealPanel({ reveal, room, controller }: { reveal: Reveal; room: RoomS
           <h1 id="reveal-heading">{winnerNickname ? 'Treffer!' : 'Kein Treffer'}</h1>
           {winnerNickname && <p className="winner-line"><strong>{winnerNickname}</strong> gewinnt die Runde.</p>}
         </div>
-        <div className="points-chip"><strong>{reveal.points > 0 && '+'}{reveal.points}</strong> {reveal.points === 1 ? 'Punkt' : 'Punkte'}</div>
       </div>
+      <RoundAwards reveal={reveal} />
       <PersonalTip room={room} />
       <Solution reveal={reveal}>
         {room.me === room.hostId ? (

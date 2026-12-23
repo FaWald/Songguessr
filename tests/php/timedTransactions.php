@@ -87,7 +87,7 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
 
     $now = $round['answerEndsAt'];
     $result = $game->status($lena, $code)['state'];
-    gameTestCheck($result['round']['myFeedback'] === 'late' && array_column($result['players'], 'score') === [0, 2],
+    gameTestCheck($result['round']['myFeedback'] === 'late' && array_column($result['players'], 'score') === [2, 2],
         'The retry must preserve Ben’s uninterrupted hit before Lena’s independent change.');
 }
 
@@ -141,8 +141,8 @@ function gameTestTimedTies(PDO $db, Game $game, int &$now, array &$rooms, string
                 && $end['reveal']['winnerId'] === $first['me'] && $end['reveal']['points'] === 2
                 && (array) $end['myAnswers'] === $hit['answers']
                 && $end['myFeedback'] === ($state['me'] === $first['me'] ? 'correct' : 'late')
-                && array_column($state['players'], 'score') === ($firstIsLena ? [2, 0] : [0, 2]),
-                'Every worker and reload must see one reveal and a single award for the first accepted hit.');
+                && array_column($state['players'], 'score') === [2, 2],
+                'Every worker and reload must see one reveal with the first hit winning and both hits scoring once.');
         }
     }
 }
