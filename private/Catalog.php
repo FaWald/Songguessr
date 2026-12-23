@@ -116,11 +116,11 @@ final class Catalog
             throw self::setupError('Der Musikkatalog ist nicht verfügbar.', $hint);
         }
 
-        $songs = $this->distinctSongs($rows, $selection);
+        [$songs, $catalogSongs] = $this->distinctSongs($rows, $selection);
         $choices = array_keys($rules, 'choice', true);
         $vocabulary = [];
         foreach (array_intersect($choices, ['title', 'artist']) as $category) {
-            foreach ($songs as $index => $song) {
+            foreach ($catalogSongs as $index => $song) {
                 $vocabulary[$category][$index] = [
                     'label' => $song[$category],
                     'keys' => self::choiceKeys($song, $category),
@@ -237,6 +237,7 @@ final class Catalog
         return is_array($rows) ? $rows : null;
     }
 
+    /** @return array{array, array} Selected pool and full catalog, each with distinct eligible recordings. */
     private function distinctSongs(array $rows, array $selection): array
     {
         $songs = $byKey = $mergedInto = [];
@@ -261,9 +262,7 @@ final class Catalog
             ];
 
             // Even an unselected excerpt can link two records of the same song.
-            if (self::matchesSelection($row, $selection)) {
-                $songs[$index] = $song;
-            }
+            $songs[$index] = $song;
             $first = $index;
             foreach ($keys as $key) {
                 $match = self::recordingGroup($byKey[$key] ?? $first, $mergedInto);
@@ -276,17 +275,23 @@ final class Catalog
             }
         }
 
-        $firstSelected = [];
-        foreach (array_keys($songs) as $index) {
+        $selected = $firstSelected = $catalog = [];
+        foreach ($songs as $index => $song) {
             $group = self::recordingGroup($index, $mergedInto);
+            $catalog[$group] ??= $index;
+            if (!self::matchesSelection($rows[$index], $selection)) {
+                continue;
+            }
             if (isset($firstSelected[$group])) {
                 self::reportRejection($index, $rows[$index], 'Zählt zusammen mit Eintrag ' . ($firstSelected[$group] + 1) . ' nur einmal.');
-                unset($songs[$index]);
-            } else {
-                $firstSelected[$group] = $index;
+                continue;
             }
+            $firstSelected[$group] = $index;
+            $selected[$index] = $song;
+            // Use the selected row's label and aliases when it represents this recording in the game.
+            $catalog[$group] = $index;
         }
-        return $songs;
+        return [$selected, array_intersect_key($songs, array_flip($catalog))];
     }
 
     private static function recordingGroup(int $index, array $mergedInto): int

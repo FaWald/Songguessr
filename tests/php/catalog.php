@@ -205,6 +205,36 @@ withCatalogFixture(static function (array $config) use ($mixed): void {
     catalogReject(static fn () => $catalog->prepare($mixed, $mix), 'catalog_unavailable', '9 Songs');
 });
 
+withCatalogFixture(static function (array $config): void {
+    $rows = json_decode(file_get_contents($config['catalogFile']), true, flags: JSON_THROW_ON_ERROR);
+    $playlist = 'Liveabend';
+    $selected = array_slice($rows, 3, 10);
+    foreach ($selected as &$row) {
+        $row['playlists'] = [$playlist];
+        $row['artist'] = 'Hausband';
+    }
+    unset($row);
+    $other = array_slice($rows, 13, 3);
+    // Tagged clips and an alternate row for a selected recording must not add distractors.
+    $duplicate = [...$selected[0], 'id' => 'same-clip', 'artist' => 'Nicht zählen', 'playlists' => []];
+    file_put_contents($config['catalogFile'], json_encode([...array_slice($rows, 0, 2), $duplicate, ...$selected, ...$other], JSON_THROW_ON_ERROR));
+
+    $catalog = new Catalog($config['catalogFile'], $config['clipDir']);
+    $selection = ['mode' => 'playlist', 'label' => $playlist];
+    $rules = ['title' => 'off', 'artist' => 'choice', 'year' => 'off'];
+    $rounds = $catalog->prepare($rules, $selection);
+    $actualIds = array_column(array_column($rounds, 'song'), 'id');
+    catalogCheck(count($rounds) === 10 && array_diff($actualIds, array_column($selected, 'id')) === [],
+        'The ten different clips from the selected playlist form the entire pool.');
+    $expectedLabels = ['Hausband', ...array_column($other, 'artist')];
+    foreach ($rounds as $round) {
+        $labels = array_column($round['options']['artist'], 'label', 'id');
+        catalogCheck(count($labels) === 4 && array_diff($expectedLabels, $labels) === []
+            && $labels[$round['correctOptions']['artist']] === 'Hausband',
+            'Only valid distinct recordings from the whole catalog provide the three distractors.');
+    }
+});
+
 $prefix = 'catalog-fixture-' . bin2hex(random_bytes(6)) . '-';
 $name = static fn (string $leaf): string => $prefix . $leaf;
 $path = static fn (string $leaf): string => __DIR__ . DIRECTORY_SEPARATOR . $name($leaf);

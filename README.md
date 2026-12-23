@@ -109,7 +109,7 @@ Demodaten und eigene Partien bleiben getrennt. Für jede Musikauswahl, mit der i
 
 Der [Demokatalog](./private/catalog.demo.json) enthält das Genre „Elektronik“ und die Playlists „Plattenclub“ und „Ausklang“. „Ausklang“ enthält absichtlich nur vier Songs. Im Playlist-Mix mit „Plattenclub“ ergeben beide Playlists zusammen zwölf verschiedene Songs.
 
-Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare Optionen aus den Aufnahmen der gewählten Musikauswahl. Die Prüfung berücksichtigt alle Aliase. Ein „é“ und ein „e“ mit getrenntem Akzent gelten bei Auswahl und eigener Eingabe als gleich. Bei der Auswahl ignoriert die Prüfung zusätzlich Satzzeichen, Wortabstände und Zeichenbreite.
+Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare Optionen. Falsche Antwortoptionen kommen aus den gültigen Aufnahmen des gesamten verwendeten Musikkatalogs; Clips und Ersatzclips kommen weiterhin aus der gewählten Musikauswahl. Die Prüfung berücksichtigt alle Aliase. Ein „é“ und ein „e“ mit getrenntem Akzent gelten bei Auswahl und eigener Eingabe als gleich. Bei der Auswahl ignoriert die Prüfung zusätzlich Satzzeichen, Wortabstände und Zeichenbreite.
 
 Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei verschiedene Nachbarjahre mit höchstens fünf Jahren Abstand. Keines der vier Jahre darf in der Zukunft liegen.
 
