@@ -203,6 +203,9 @@ try {
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
     gameTestPreloadWait($game, $now, $rooms, $lena, $ben);
     gameTestEarlyFinish($db, $game, $now, $rooms, $lena, $ben);
+    gameTestBlockedStart($game, $now, $rooms, $lena, $ben);
+    gameTestBlockedAfterReveal($game, $now, $rooms, $lena, $ben);
+    gameTestEarlyFinishHandover($game, $now, $rooms, $lena, $ben);
     gameTestClipRecovery($game, $now, $rooms, $lena, $ben);
     gameTestReplacementRace($db, $game, $now, $rooms, $lena, $ben);
     gameTestMissingClip($db, $config, $clock, $now, $rooms);

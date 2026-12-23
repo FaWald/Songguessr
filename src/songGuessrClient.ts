@@ -225,9 +225,12 @@ export class SongGuessrClient {
 
   finishEarly(): Promise<void> {
     const { room } = this.view;
-    if (room?.round?.earlyFinishAt == null || room.serverTime < room.round.earlyFinishAt) return Promise.resolve();
-    const { id: roundId, earlyFinishAt } = room.round;
-    return this.memberCommand(room.phase, () => ({ action: 'finishEarly', roundId, earlyFinishAt, ...this.windowAudio() }));
+    if (room?.round?.earlyFinishAt == null || room.round.earlyFinishTarget == null
+      || room.serverTime < room.round.earlyFinishAt) return Promise.resolve();
+    const { id: roundId, earlyFinishAt, earlyFinishTarget } = room.round;
+    return this.memberCommand(room.phase, () => ({
+      action: 'finishEarly', roundId, earlyFinishAt, earlyFinishTarget, ...this.windowAudio(),
+    }));
   }
 
   rematch(): Promise<void> {
