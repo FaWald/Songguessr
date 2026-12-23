@@ -59,11 +59,12 @@ function gameTestPartialDeadline(PDO $db, Game $game, int &$now, array &$rooms, 
     $guest = $game->action($ben, $tip + ['changeId' => 'guest', 'answers' => ['title' => $titles['Nachtbus'], 'artist' => 'Privater Irrtum']]);
     gameTestCheck($guest['guess'] === 'saved', 'Der Tipp muss auch bei späterer Abwesenheit des Platzes zählen.');
     $now += 6_000;
-    $draft = ['title' => $decoy, 'artist' => 'NEON HAFEN', 'year' => '2015'];
+    $draft = ['artist' => 'NEON HAFEN', 'year' => '2015'];
     $saved = $game->action($lena, $tip + ['changeId' => 'draft', 'answers' => $draft])['state'];
+    $game->action($lena, $tip + ['changeId' => 'choice', 'choiceOnly' => true, 'answers' => ['title' => $decoy]]);
     $now = $round['answerEndsAt'] - 1;
     $last = $game->action($lena, $tip + [
-        'changeId' => 'last', 'answers' => ['year' => '2014'] + $draft,
+        'changeId' => 'last', 'answers' => ['title' => $titles['Nachtbus'], 'year' => '2014'] + $draft,
         'expectedAnswerRevision' => $saved['round']['myAnswerRevision'],
     ]);
     $open = $last['state'];
@@ -83,7 +84,8 @@ function gameTestPartialDeadline(PDO $db, Game $game, int &$now, array &$rooms, 
         gameTestCheck($state['phase'] === 'reveal' && $state['revision'] === $open['revision'] + 1
             && $end['answerEndsAt'] === $now && $end['advanceAt'] === $now + 5_000
             && $end['reveal'] === $result && $result['winnerId'] === null && !$state['players'][1]['online']
-            && $end['myCorrectCategories'] === ['artist', 'year'] && ((array) $end['myAnswers'])['year'] === '2014'
+            && $end['myCorrectCategories'] === ['artist', 'year']
+            && (array) $end['myAnswers'] == ['title' => $decoy, 'artist' => 'NEON HAFEN', 'year' => '2014']
             && array_column($state['players'], 'score') === [2, 1],
             'Genau eine Auflösung vergibt je richtige Kategorie einen Punkt, auch für den Offline-Platz und ohne Rundensieger.');
     }
@@ -110,6 +112,8 @@ function gameTestStableCatalogPoints(Game $game, int &$now, array &$rooms, strin
         gameTestCheck($guest['guess'] === ($timed ? 'saved' : 'wrong'), 'Bens angenommener Tipp ist noch unvollständig.');
         $firstHit = $tip + ['changeId' => 'hit', 'answers' => $hit];
         if ($timed) {
+            $game->action($lena, $tip + ['changeId' => 'band', 'answers' => ['artist' => 'Neonhfen']]);
+            $firstHit = $tip + ['changeId' => 'hit', 'choiceOnly' => true, 'answers' => ['year' => $year]];
             gameTestCheck($game->action($lena, $firstHit)['guess'] === 'saved', 'Ein rechtzeitiger Treffer beendet die Zeitrunde nicht.');
         }
 

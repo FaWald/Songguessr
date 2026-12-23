@@ -20,7 +20,8 @@ export type MemberAction =
   | { action: 'replace' | 'advance'; roundId: string }
   | ({
       action: 'guess'; roundId: string; answers: Answers; changeId: string;
-      expectedAnswerRevision?: number; // Automatic retries only; 0 means no prior answer.
+      choiceOnly?: true; // Confirm these choices without replacing any text.
+      expectedAnswerRevision?: number; // Automatic draft retries only; 0 means no prior draft.
     } & Partial<WindowAudio>);
 
 export type Action =

@@ -1230,6 +1230,7 @@ for (const [benBand, verdict, feedback] of [
       await Promise.all([lena, ben].map(async ({ page }) => {
         await expect(artist(page)).toHaveValue('');
         await expect(titles(page).getByRole('radio', { checked: true })).toHaveCount(0);
+        await expect(titles(page).getByRole('radio').first()).toBeEnabled();
         await expectVisibleScores(page, 2, guestPoints);
       }));
       for (const player of [lena, ben]) expectLocalClips(player, room, [round.id, second.id]);

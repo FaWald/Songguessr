@@ -1,6 +1,58 @@
 <?php
 declare(strict_types=1);
 
+function gameTestFirstTimedChoices(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'choice'];
+    ['code' => $code, 'round' => $round] = gameTestCountdownWithRules($game, $now, $rooms, $lena, $ben, $rules, 10);
+    $tip = ['action' => 'guess', 'room' => $code, 'roundId' => $round['id']];
+    [$titleA, $titleB] = array_column($round['options']->title, 'id');
+    $year = $round['options']->year[0]['id'];
+    $now = $round['startAt'];
+    $game->action($ben, ['action' => 'clipLoaded', 'ok' => true] + gameTestAudio(true, 1, 'second') + $tip);
+    gameTestReject(fn() => $game->action($ben, $tip + ['changeId' => 'invalid', 'answers' => ['title' => 'invalid']]),
+        422, 'invalid_answers');
+    $game->action($ben, $tip + ['changeId' => 'blank', 'answers' => ['title' => '']]);
+
+    $racing = gameTestSimultaneous($db, [$ben, $ben], $tip + ['changeId' => 'first'], $now, [
+        ['answers' => ['title' => $titleA]],
+        ['windowId' => 'second', 'answers' => ['title' => $titleB]],
+    ]);
+    $locked = $game->status($ben, $code)['state']['round']['myAnswers']->title;
+    gameTestCheck(in_array($locked, [$titleA, $titleB], true), 'One of the competing titles must be saved.');
+    foreach ($racing as $reply) {
+        gameTestCheck($reply['guess'] === 'saved' && $reply['state']['round']['myAnswers'] === ['title' => $locked],
+            'Both workers must return the first title accepted for this seat.');
+    }
+
+    $other = $locked === $titleA ? $titleB : $titleA;
+    $otherSeat = $game->action($lena, $tip + ['changeId' => 'first', 'answers' => ['title' => $other]])['state'];
+    gameTestCheck($otherSeat['round']['myAnswers']->title === $other, 'Each seat can make its own choice.');
+
+    $band = $game->action($ben, $tip + ['changeId' => 'text', 'answers' => ['title' => $other, 'artist' => 'Andere Band']]);
+    gameTestCheck($band['guess'] === 'saved' && (array) $band['state']['round']['myAnswers'] ==
+        ['title' => $locked, 'artist' => 'Andere Band'], 'A competing title must not prevent a text edit.');
+    $chooseYear = $tip + ['changeId' => 'year', 'choiceOnly' => true, 'answers' => ['year' => $year]];
+    gameTestReject(fn() => $game->action($ben, ['answers' => ['year' => $year, 'artist' => 'Ben']] + $chooseYear),
+        422, 'invalid_answers');
+    $updated = $game->action($ben, $chooseYear + ['windowId' => 'second']);
+    gameTestCheck($updated['guess'] === 'saved' && (array) $updated['state']['round']['myAnswers'] ==
+        ['title' => $locked, 'year' => $year, 'artist' => 'Andere Band'], 'A new choice must leave the confirmed text intact.');
+
+    $now = $round['answerEndsAt'] - 1;
+    $clear = $tip + ['changeId' => 'clear', 'answers' => ['title' => ''],
+        'expectedAnswerRevision' => $band['state']['round']['myAnswerRevision']];
+    $last = $game->action($ben, $clear);
+    gameTestCheck($last['guess'] === 'saved' && $last['state']['phase'] === 'playing'
+        && (array) $last['state']['round']['myAnswers'] == ['title' => $locked, 'year' => $year],
+        'A new choice must not invalidate a guarded text edit, and blank or omitted choices cannot be cleared.');
+    $new = $game->action($ben, $tip + ['changeId' => 'last', 'answers' => ['artist' => 'Letzte Band']]);
+    $replayed = $game->action($ben, $clear);
+    gameTestCheck($replayed['guess'] === 'saved' && $replayed['state']['revision'] === $new['state']['revision']
+        && (array) $replayed['state']['round']['myAnswers'] == ['title' => $locked, 'year' => $year, 'artist' => 'Letzte Band'],
+        'A repeated guarded edit must return the actual answer stand without deleting newer text.');
+}
+
 function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $rules = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
@@ -48,20 +100,21 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     }
     $now++;
     $cleared = $game->action($ben, $clear + ['expectedAnswerRevision' => $saveRevision])['state'];
-    gameTestCheck((array) $cleared['round']['myAnswers'] === [], 'The guarded correction is still current.');
+    $titleOnly = ['title' => $title];
+    gameTestCheck((array) $cleared['round']['myAnswers'] === $titleOnly, 'The guarded text deletion is still current.');
     $obsolete = $game->action($ben, $delayed + ['expectedAnswerRevision' => $saveRevision]);
-    gameTestCheck($obsolete['guess'] === 'superseded' && (array) $obsolete['state']['round']['myAnswers'] === [],
+    gameTestCheck($obsolete['guess'] === 'superseded' && (array) $obsolete['state']['round']['myAnswers'] === $titleOnly,
         'An edit waiting for the clip confirmation must not undo a different window’s correction.');
     $retried = $game->action($ben, $delayed + ['expectedAnswerRevision' => 0]);
-    gameTestCheck($retried['guess'] === 'superseded' && (array) $retried['state']['round']['myAnswers'] === [],
-        'A saved deletion is also newer than a countdown retry.');
+    gameTestCheck($retried['guess'] === 'superseded' && (array) $retried['state']['round']['myAnswers'] === $titleOnly,
+        'A saved text deletion is also newer than a countdown retry.');
     $now++;
     gameTestReject(fn() => $game->action($ben, $tip + ['answers' => $hit['answers']]), 400, 'invalid_payload');
     $retry = $game->action($ben, $hit);
     gameTestCheck($retry['guess'] === 'saved' && $retry['state']['revision'] === $cleared['revision']
         && $retry['state']['round']['myAnswerRevision'] === $cleared['revision']
-        && (array) $retry['state']['round']['myAnswers'] === [],
-        'Retrying an accepted change must return the current cleared answer without restoring the hit.');
+        && (array) $retry['state']['round']['myAnswers'] === $titleOnly,
+        'Retrying an accepted change must return the locked choice without restoring the cleared text.');
 
     // A second tab and another player can both use the same local change ID.
     $now++;
@@ -72,7 +125,7 @@ function gameTestTimedRetries(Game $game, int &$now, array &$rooms, string $lena
     $otherTab = $hit + ['windowId' => 'second'];
     $selected = $game->action($ben, $otherTab)['state'];
     gameTestCheck((array) $selected['round']['myAnswers'] === $hit['answers'],
-        'Ben must be able to select the same answer again from another window.');
+        'Ben must be able to enter the band again from another window without losing the choice.');
     $now++;
     $game->action($lena, $hit);
     $now++;

@@ -100,9 +100,10 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
         $saved = $change($ben, $correct);
         gameTestCheck($saved['guess'] === 'saved' && $saved['state']['phase'] === 'playing'
             && $saved['state']['round']['reveal'] === null && !isset($saved['state']['round']['myFeedback']),
-            'A complete hit at the start must remain private and editable.');
+            'A complete hit at the start must remain private.');
         $now += 500;
-        $change($ben, $wrong);
+        gameTestCheck((array) $change($ben, $wrong)['state']['round']['myAnswers'] === $correct,
+            'Trying a different option must not interrupt a correct choice.');
         $now += 500;
         $change($lena, $correct);
         $now += 500;
@@ -117,11 +118,11 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
         $now++;
         $late = $change($ben, $wrong);
         $end = $game->status($lena, $code)['state'];
-        gameTestCheck($late['guess'] === 'closed' && $end['round']['reveal']['winnerId'] === $state['hostId']
+        gameTestCheck($late['guess'] === 'closed' && $end['round']['reveal']['winnerNickname'] === 'Ben'
             && $end['round']['reveal']['points'] === $points && array_column($end['players'], 'score') === [$points, $points]
             && $late['state']['round']['reveal'] === $end['round']['reveal'],
-            "Lena wins by being continuously correct from the first second. Both accepted hits earn $points.");
-        gameTestCheck($end['round']['myFeedback'] === 'correct' && $late['state']['round']['myFeedback'] === 'late'
+            "Ben's first choice keeps his earliest hit, and both accepted hits earn $points.");
+        gameTestCheck($end['round']['myFeedback'] === 'late' && $late['state']['round']['myFeedback'] === 'correct'
             && (array) $late['state']['round']['myAnswers'] === $correct,
             'Each player must see their own verdict and the late change must not replace the accepted answer.');
     }

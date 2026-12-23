@@ -531,8 +531,8 @@ final class Game
                 $answers = self::answers($payload['answers'] ?? null);
                 $round = self::decode($room['round_json']);
                 $changeKey = isset($round['answerEndsAt']) ? self::timedChangeKey($payload) : null;
-                // Countdown retries require an unanswered seat (0). A correction delayed by the
-                // clip report may replace only the answer the player actually edited.
+                // A delayed draft may replace only the version the player edited. An already
+                // accepted ID is acknowledged against the current stand without applying it again.
                 if (array_key_exists('expectedAnswerRevision', $payload)) {
                     $expected = $payload['expectedAnswerRevision'];
                     if (!is_int($expected) || $expected < 0) {
@@ -540,13 +540,15 @@ final class Game
                     }
                     $previous = $round['responses'][$me] ?? null;
                     $currentRevision = $previous === null ? 0 : ($previous['revision'] ?? null);
-                    if ($expected !== $currentRevision) {
+                    if ($expected !== $currentRevision
+                        && ($changeKey === null || !isset($round['acceptedChanges'][$me][$changeKey]))) {
                         return 'superseded';
                     }
                 }
                 if ($changeKey !== null) {
+                    $choiceOnly = array_key_exists('choiceOnly', $payload) && self::boolean($payload, 'choiceOnly');
                     TimedRound::save($round, $rules, $me, $answers, $now, (int) $room['revision'] + 1,
-                        $changeKey, $payload['windowId'] ?? '', $this->catalog);
+                        $changeKey, $payload['windowId'] ?? '', $this->catalog, choiceOnly: $choiceOnly);
                     $room['round_json'] = self::encode($round);
                     return 'saved';
                 }

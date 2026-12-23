@@ -512,7 +512,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
   transform: translateY(-50%);
 }
 
-.radio-tile > input:disabled { cursor: not-allowed; }
+.radio-tile > input:is(:disabled, [aria-disabled="true"]) { cursor: not-allowed; }
 
 .segment-surface, .choice-surface {
   display: flex;
@@ -756,7 +756,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 .radio-tile > input:checked + .choice-surface .choice-letter { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 .radio-tile > input:checked + .choice-surface .choice-mark { border: .22rem solid var(--accent-light); }
 .answer-text input { padding-block: .7rem; }
-.clear-choice { margin-block-start: .5rem; min-height: 2.6rem; padding: .45rem .75rem; font-size: .85rem; }
+.choice-status { margin-block-start: .5rem; color: var(--muted); font-size: .85rem; }
 .answer-clock { color: var(--accent-light); font-size: 1.2rem; font-variant-numeric: tabular-nums; }
 .answer-status { display: flex; align-items: center; gap: .4rem; }
 
