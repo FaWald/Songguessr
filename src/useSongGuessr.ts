@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Answers, AnswerSeconds, Category, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Category, RoomState, Rules } from './protocol';
 import { initialSongGuessrView, inviteFromSearch, SongGuessrClient } from './songGuessrClient';
 import type { SongGuessrView } from './songGuessrClient';
 
@@ -11,6 +11,7 @@ export interface SongGuessr extends SongGuessrView {
   join(nickname: string, code: string): Promise<void>;
   updateRules(rules: Rules, answerSeconds?: AnswerSeconds): Promise<void>;
   retryCatalog(): Promise<void>;
+  startGame(lobby: RoomState): Promise<void>;
   removePlayer(playerId: string, confirmedOfflineAt: number): Promise<void>;
   retryClip(): Promise<void>;
   startCountdown(): Promise<void>;
@@ -67,6 +68,7 @@ export function useSongGuessr(): SongGuessr {
     join: async (nickname, code) => { await client.current?.join(nickname, code); },
     updateRules: async (rules, answerSeconds) => { await client.current?.updateRules(rules, answerSeconds); },
     retryCatalog: async () => { await client.current?.retryCatalog(); },
+    startGame: async lobby => { await client.current?.startGame(lobby); },
     removePlayer: async (playerId, confirmedOfflineAt) => { await client.current?.removePlayer(playerId, confirmedOfflineAt); },
     retryClip: async () => { await client.current?.retryClip(); },
     startCountdown: async () => { await client.current?.startCountdown(); },
