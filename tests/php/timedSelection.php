@@ -9,16 +9,53 @@ function gameTestChoiceCountdown(Game $game, array &$rooms, string $lena, string
         $game->action($who, ['action' => $action, 'room' => $code] + $data);
     $act($ben, 'join', ['nickname' => 'Ben']);
     $act($lena, 'rules', ['rules' => $rules, 'answerSeconds' => $seconds]);
-    $act($lena, 'ready', ['ready' => true]);
-    $act($ben, 'ready', ['ready' => true]);
+    gameTestReady($game, $lena, $code);
+    gameTestReady($game, $ben, $code);
     $preload = $act($lena, 'start')['state'];
     $loaded = ['roundId' => $preload['round']['id'], 'ok' => true];
     $act($lena, 'clipLoaded', $loaded);
     return $act($ben, 'clipLoaded', $loaded)['state'];
 }
 
+function gameTestEarlyGuesses(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
+{
+    foreach (['choice', 'text'] as $mode) {
+        $rules = ['title' => 'off', 'artist' => 'off', 'year' => $mode];
+        $start = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $rules, 15);
+        $round = $start['round'];
+        $timed = $mode === 'choice';
+        $answer = $timed ? array_column($round['options']->year, 'id', 'label')['2014'] : '2014';
+        $tip = ['action' => 'guess', 'room' => $start['code'], 'roundId' => $round['id'], 'answers' => ['year' => $answer]];
+        foreach ([200, 1] as $lead) {
+            $now = $round['startAt'] - $lead;
+            $early = $game->action($ben, $tip);
+            gameTestCheck($early['guess'] === 'closed' && $early['state']['phase'] === 'countdown'
+                && $early['state']['round']['id'] === $round['id'] && $early['state']['round']['myAnswers'] === null
+                && $early['state']['round']['reveal'] === null && array_column($early['state']['players'], 'score') === [0, 0],
+                "An answer sent $lead ms before the start must remain unscored and unsaved ($mode).");
+        }
+
+        $now = $round['startAt'];
+        if ($timed) {
+            gameTestCheck($game->action($lena, $tip)['guess'] === 'saved', 'Lena must be able to answer at the exact start.');
+            $now++;
+        }
+        $retry = $game->action($ben, $tip);
+        gameTestCheck($retry['guess'] === ($timed ? 'saved' : 'won'), 'The rejected tip must be eligible for resubmission.');
+        if ($timed) {
+            $now = $round['answerEndsAt'];
+        }
+        $end = $game->action($ben, $tip);
+        gameTestCheck($end['guess'] === 'closed' && $end['state']['phase'] === 'reveal'
+            && (!$timed || $end['state']['round']['myFeedback'] === 'late')
+            && array_column($end['state']['players'], 'score') === ($timed ? [1, 0] : [0, 1]),
+            "Only the first accepted hit can score, once, regardless of Ben's early attempts ($mode).");
+    }
+}
+
 function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
+    gameTestEarlyGuesses($game, $now, $rooms, $lena, $ben);
     $year = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
     foreach ([10, 15, 20, 30, 45, 60] as $seconds) {
         ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $year, $seconds);

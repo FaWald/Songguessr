@@ -6,6 +6,7 @@ import type { PlayerBrowser } from './game-fixture';
 import { afterNaturalLoop, audioTrace, firstSound, stopped, suspendAudio } from './web-audio';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
+const benInLobby = (page: Page) => page.getByRole('region', { name: 'Mitspielende' }).getByRole('listitem').filter({ hasText: 'Ben' });
 const tip = (page: Page) => page.getByRole('form', { name: 'Dein Tipp' });
 const titles = (page: Page) => tip(page).getByRole('group', { name: 'Songtitel' });
 const artist = (page: Page) => tip(page).getByRole('textbox', { name: 'Interpret / Band' });
@@ -44,7 +45,8 @@ async function enterRoom(lena: PlayerBrowser, ben: PlayerBrowser) {
   return joined;
 }
 
-async function readyBoth(lena: PlayerBrowser, ben: PlayerBrowser) {
+async function readyBoth(lena: PlayerBrowser, ben: PlayerBrowser, modes = ['A/B/C/D', 'Eingabe', 'Aus']) {
+  await expect(ben.page.getByRole('definition')).toHaveText(modes);
   const replies = await Promise.all([lena, ben].map(({ page }) =>
     clickAction(page, 'Ton testen & bereit', 'ready')));
   for (const { state } of replies) {
@@ -209,11 +211,78 @@ test('two tabs share Ben’s seat and score through reload, closing and rejoinin
   await expect(watchedSeat.getByText('Online', { exact: true })).toBeVisible();
 });
 
+test('Ben needs working audio and fresh consent after reloading the lobby', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code, me } = await enterRoom(lena, ben);
+  await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
+
+  await ben.page.addInitScript(() => {
+    const NativeAudio = window.AudioContext;
+    window.AudioContext = new Proxy(NativeAudio, {
+      construct() {
+        window.AudioContext = NativeAudio;
+        throw new DOMException('Audio blocked', 'NotAllowedError');
+      },
+    });
+  });
+  await ben.page.reload();
+  for (const page of [ben.page, lena.page]) {
+    await expect(benInLobby(page).getByText('Nicht bereit', { exact: true })).toBeVisible();
+  }
+  await expect(button(ben.page, 'Ton aktivieren')).toBeVisible();
+  await button(ben.page, 'Ton testen & bereit').click();
+  await expect(ben.page.getByRole('status').filter({ hasText: 'Ton aktivieren' })).toBeVisible();
+  await button(ben.page, 'Ton aktivieren').click();
+  await expect(button(ben.page, 'Ton aktivieren')).toBeHidden();
+  expect((await lena.api.status(code)).players).toMatchObject([
+    { nickname: 'Lena' }, { id: me, nickname: 'Ben', onlineWindows: 1, ready: false },
+  ]);
+  await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
+});
+
+test('Ben consents once, needs audio in both tabs and stays unready after closing the tab that withdrew', async ({ site }) => {
+  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const { code } = await enterRoom(lena, ben);
+  await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  const second = await ben.page.context().newPage();
+  await second.goto(roomURL(site.baseURL, code));
+  for (const page of [second, ben.page, lena.page]) {
+    await expect(benInLobby(page).getByText('2 Spielfenster')).toBeVisible();
+    await expect(benInLobby(page).getByText('Nicht bereit', { exact: true })).toBeVisible();
+  }
+  await expect(button(ben.page, 'Nicht mehr bereit')).toBeEnabled();
+  await button(second, 'Ton aktivieren').click();
+  for (const page of [second, ben.page, lena.page]) {
+    await expect(benInLobby(page).getByText('Bereit', { exact: true })).toBeVisible();
+  }
+
+  await suspendAudio(second);
+  await expect(button(second, 'Ton aktivieren')).toBeVisible();
+  await expect(button(ben.page, 'Ton aktivieren')).toBeHidden();
+  for (const page of [second, ben.page, lena.page]) {
+    await expect(benInLobby(page).getByText('Ton fehlt')).toBeVisible();
+    await expect(benInLobby(page).getByText('Nicht bereit', { exact: true })).toBeVisible();
+  }
+  await button(second, 'Ton aktivieren').click();
+  await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
+
+  await clickAction(second, 'Nicht mehr bereit', 'ready');
+  await second.close();
+  for (const page of [lena.page, ben.page]) {
+    await expect(benInLobby(page).getByText('2 Spielfenster')).toHaveCount(0, { timeout: 15_000 });
+    await expect(benInLobby(page).getByText('Nicht bereit', { exact: true })).toBeVisible();
+  }
+  await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
+});
+
 test('polling speeds up at first sound and a pending countdown response cannot block a winning tip', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code } = await enterRoom(lena, ben);
   await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben);
+  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
   const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
   const song = await songForRound(lena.api, state);
   const target = await duringCountdown(lena, ben, code);
@@ -301,7 +370,7 @@ test('Both browsers keep the same A/B/C/D options through a loop and re-entry', 
     await choice.click();
     await expect(choice).toBeChecked();
   }
-  await readyBoth(lena, ben);
+  await readyBoth(lena, ben, ['A/B/C/D', 'A/B/C/D', 'A/B/C/D']);
   const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
   const { options } = currentRound(state);
   await duringCountdown(lena, ben, code);
@@ -385,9 +454,8 @@ test('the host can free an offline seat and an invite still admits a replacement
   await expect(seat.getByText('Online', { exact: true })).toBeVisible();
   await expect(release).toHaveCount(0);
 
-  await clickAction(ben.page, 'Ton testen & bereit', 'ready');
-  const last = await ben.api.status(joined.code);
-  expect(last.players[1].ready).toBe(true);
+  const { state: last } = await clickAction(ben.page, 'Ton testen & bereit', 'ready');
+  expect(last.players[1]).toMatchObject({ consented: true, ready: true });
   await ben.page.close();
   await expect(release).toBeVisible({ timeout: 15_000 });
   expect((await lena.api.status(joined.code)).serverTime - last.serverTime).toBeGreaterThanOrEqual(10_000);
@@ -435,7 +503,7 @@ test('the host can free an offline seat and an invite still admits a replacement
   const { state: refilled } = await clickAction(carla.page, 'Beitreten', 'join');
   expect(refilled.players.map(player => player.nickname)).toEqual(['Lena', 'Carla']);
   expect(refilled.me).not.toBe(joined.me);
-  expect(refilled.players[1]).toMatchObject({ id: refilled.me, score: 0, ready: false });
+  expect(refilled.players[1]).toMatchObject({ id: refilled.me, score: 0, consented: false, ready: false });
   expect(refilled).toMatchObject({ round: null, previousReveal: null });
   await expect(lobby.getByText('Carla', { exact: true })).toBeVisible();
 });
@@ -553,7 +621,7 @@ test('Ben can read a missed reveal while guessing the next song without replayin
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code: room, hostId } = await enterRoom(lena, ben);
   await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben);
+  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
   const { state: first } = await clickAction(lena.page, 'Spiel starten', 'start');
   const { id: roundId } = currentRound(first);
   await expect(artist(ben.page)).toBeEditable();
@@ -623,7 +691,7 @@ test('Pure year mode keeps the same audio and editable year after multiple incor
     await expect(lena.page.getByText('Mindestens eine Kategorie muss aktiv bleiben.', { exact: true })).toBeVisible();
     await expect(rule('Erscheinungsjahr', 'Eingabe')).toBeChecked();
 
-    await readyBoth(lena, ben);
+    await readyBoth(lena, ben, ['Aus', 'Aus', 'Eingabe']);
     const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
     expect(state.rules).toEqual({ title: 'off', artist: 'off', year: 'text' });
     const song = await songForRound(ben.api, state);
@@ -672,7 +740,7 @@ test('Only a complete title, artist and year in a single input guess win three p
       await input.click();
       await expect(input).toBeChecked();
     }
-    await readyBoth(lena, ben);
+    await readyBoth(lena, ben, ['Eingabe', 'Eingabe', 'Eingabe']);
     const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
     expect(state.rules).toEqual({ title: 'text', artist: 'text', year: 'text' });
     const song = await songForRound(ben.api, state);
@@ -713,7 +781,7 @@ test('Ben restores audio while reconnecting without replaying the round Lena sol
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const { code: room, me } = await enterRoom(lena, ben);
   await lena.page.getByRole('group', { name: 'Songtitel' }).getByRole('radio', { name: 'Aus' }).click();
-  await readyBoth(lena, ben);
+  await readyBoth(lena, ben, ['Aus', 'Eingabe', 'Aus']);
   const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
   const song = await songForRound(lena.api, state);
   await ben.page.waitForResponse(async response => response.url().endsWith('/api/status.php')
