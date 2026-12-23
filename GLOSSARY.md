@@ -32,7 +32,7 @@ Die Phase vor einer **Partie**, in der die Gruppe zusammenkommt, der **Host** di
 Die persönliche Zusage zu den aktuellen Regeln für den gesamten **Platz**, wirksam bei aktivem Ton in allen verbundenen **Spielfenstern**. „Nicht mehr bereit“ zieht die Zusage bis zur erneuten Bestätigung zurück, auch wenn das betreffende Fenster anschließend geschlossen wird.
 
 **Starttimer**:
-Die Wartezeit von 15 Sekunden vor dem ersten **Vorladen** einer **Partie**, die automatisch beginnt, sobald mindestens zwei Personen online und alle Anwesenden bereit sind. Sie läuft bei einem Ausfall mit mindestens zwei verbleibenden Bereiten weiter und beginnt nach Beitritt, Rückkehr, Neuladen, Rücknahme der **Bereitschaft** oder Regeländerung bei erneuter Bereitschaft von vorn.
+Die automatische Wartezeit von 15 Sekunden vor dem ersten **Vorladen** einer **Partie**, sobald mindestens zwei Personen online und alle Anwesenden bereit sind; der **Host** kann sie dann mit „Jetzt starten“ überspringen. Sie läuft bei einem Ausfall mit mindestens zwei verbleibenden Bereiten weiter und beginnt nach Beitritt, Rückkehr, Neuladen, Rücknahme der **Bereitschaft** oder Regeländerung bei erneuter Bereitschaft von vorn.
 
 ### Spielablauf
 
@@ -65,13 +65,13 @@ Die Art, wie eine aktive **Kategorie** beantwortet wird: Auswahl aus vier Mögli
 Das **Antwortformat** A/B/C/D für das Erscheinungsjahr. Die drei Alternativen sind unterschiedliche Jahre im Abstand von höchstens fünf Jahren zur Lösung, dürfen im **Musikkatalog** fehlen und liegen höchstens im laufenden Jahr.
 
 **Tipp**:
-Die zusammen gewerteten Antworten einer Person auf alle aktiven **Kategorien** einer **Runde**. Ein unvollständiger oder nur teilweise richtiger Tipp erhält null Punkte.
+Die zusammen gewerteten Antworten einer Person auf die aktiven **Kategorien** einer **Runde**. Ein Tipp kann unvollständig oder nur teilweise richtig sein.
 
 **Antwortstand**:
-Die zuletzt rechtzeitig bestätigte Kombination aus Auswahl und Eingaben einer Person in einer **Zeitrunde**. Sie bleibt bei einer Unterbrechung erhalten und zählt bei Ablauf auch während der Abwesenheit der Person.
+Die zuletzt rechtzeitig angenommene Kombination aus Auswahl und Eingaben eines **Platzes** in einer **Zeitrunde**. Sie bleibt bei einer Unterbrechung erhalten und zählt bei Ablauf der **Antwortzeit** als **Tipp**, auch wenn die Person dann **offline** ist.
 
 **Zeitrunde**:
-Eine **Runde** mit mindestens einer **Kategorie** im Format A/B/C/D, auch in Kombination mit eigener Eingabe. Erst am Ende der vollen **Antwortzeit** zählt der letzte **Antwortstand** automatisch als einziger **Tipp** der jeweiligen Person.
+Eine bis zum Ende der vollen **Antwortzeit** laufende **Runde** mit mindestens einer **Kategorie** im Format A/B/C/D. Je **Platz** und **Kategorie** ist die erste angenommene A/B/C/D-Wahl verbindlich; eigene Eingaben bleiben bis zum Fristende änderbar.
 
 **Antwortzeit**:
 Die für alle gemeinsame Zeit vom **Rundenstart** bis zum Ende einer **Zeitrunde**. Der **Host** wählt in der **Lobby** 10, 15, 20, 30, 45 oder 60 Sekunden aus, voreingestellt sind 15 Sekunden.
@@ -80,10 +80,13 @@ Die für alle gemeinsame Zeit vom **Rundenstart** bis zum Ende einer **Zeitrunde
 Eine **Runde**, in der alle aktiven **Kategorien** per eigener Eingabe beantwortet werden. Bis zum ersten vollständig richtigen **Tipp** sind beliebig viele Versuche ohne Zeitlimit möglich.
 
 **Trefferzeitpunkt**:
-In der **Eingaberunde** der Zeitpunkt der Annahme eines vollständig richtigen **Tipps**. In der **Zeitrunde** der Beginn des letzten ununterbrochen richtigen **Antwortstands**, der bis zum Ende der **Antwortzeit** Bestand hat.
+In der **Eingaberunde** der Zeitpunkt der Annahme eines vollständig richtigen **Tipps**. In der **Zeitrunde** der Beginn des ununterbrochen vollständig richtigen **Antwortstands**, der am Ende der **Antwortzeit** noch gilt.
 
 **Rundensieg**:
-Der früheste **Trefferzeitpunkt** entscheidet über den alleinigen Sieg und bringt einen Punkt je aktiver **Kategorie**. Ohne vollständigen Treffer bleibt die **Runde** ohne Sieger und Punkte.
+Der Sieg der Person mit dem frühesten **Trefferzeitpunkt**; bei Gleichstand entscheidet die Annahmereihenfolge. Der Rundensieg bringt keine zusätzlichen **Punkte**.
+
+**Punkte**:
+Die Wertung bei regulärer **Auflösung**: ein Punkt je richtiger aktiver **Kategorie** des zuletzt angenommenen **Tipps** jedes **Platzes**. Punkte sind auch bei unvollständigem Tipp und ohne **Rundensieg** möglich.
 
 **Auflösung**:
 Die gemeinsame Anzeige von Songtitel, Interpret, Erscheinungsjahr, Rundenergebnis und Zwischenstand für mindestens fünf Sekunden, bevor der **Host** weiterschalten kann. Den eigenen **Tipp** und die persönliche Rückmeldung sieht jeweils nur die betreffende Person.
@@ -108,11 +111,17 @@ Der Ausschnitt eines **Songs**, den alle während einer **Runde** in einer Schle
 **Musikkatalog**:
 Die Sammlung von **Songs** mit ihren **Clips**, Lösungen und zulässigen alternativen Schreibweisen.
 
+**Musikauswahl**:
+Die Regel, mit der der **Host** in der **Lobby** den **Songvorrat** der **Partie** festlegt: ein Genre, eine Playlist, ein Playlist-Mix aus mindestens zwei gewählten Playlists oder „Mix aus allen“ als Voreinstellung.
+
+**Songvorrat**:
+Die Menge unterschiedlicher **spielbarer Songs**, die zur gewählten **Musikauswahl** gehören und für die **Partie** samt **Ersatzclips** zur Verfügung stehen. Beim Mix mehrerer Playlists ist das deren gemeinsamer Vorrat ohne feste Anteile je Playlist.
+
 **Spielbarer Song**:
 Ein **Song** mit vollständigen Angaben, lesbarem **Clip** ohne eingebettete Titel-, Künstler- oder Coverdaten und vier unterscheidbaren Optionen je **Kategorie** im Format A/B/C/D. Für den Beginn einer **Partie** müssen nach dem Aussortieren ungeeigneter Aufnahmen mindestens zehn verschiedene Songs übrig sein.
 
 **Katalogprüfung**:
-Die Prüfung, ob der **Musikkatalog** für die gewählten Regeln genügend **spielbare Songs** enthält. Bei einem Mangel bleibt der **Starttimer** bis zur Regeländerung oder erneuten Prüfung durch den **Host** gesperrt; nach der Korrektur bestätigen alle ihre **Bereitschaft** erneut.
+Die Prüfung, ob der **Songvorrat** für die gewählten Regeln mindestens zehn verschiedene **spielbare Songs** enthält. Bei einem Mangel bleibt der Start der **Partie** bis zur Regeländerung oder erneuten Prüfung durch den **Host** gesperrt; nach der Korrektur bestätigen alle ihre **Bereitschaft** erneut.
 
 **Vorladen**:
 Die Vorbereitung einer **Runde**, in der die Geräte den **Clip** laden und die Wiedergabebereitschaft bestätigen. Bleibt eine Bestätigung 15 Sekunden aus, darf der **Host** weiter warten oder mit mindestens zwei spielbereiten Personen den **Countdown** starten.
