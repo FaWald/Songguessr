@@ -19,6 +19,16 @@ async function enterPlaying(lena: GameApi, ben: GameApi, preload: RoomState) {
   return { roundId, year: String(song.releaseYear), clipFile: song.clipFile };
 }
 
+async function advanceAfterReveal(host: GameApi, reveal: RoomState) {
+  const { code: room } = reveal;
+  const { id: roundId, advanceAt } = currentRound(reveal);
+  if (advanceAt === null) throw new Error('Missing reveal deadline');
+  await expect.poll(async () => (await host.status(room)).serverTime, {
+    intervals: [1_000], timeout: 8_000,
+  }).toBeGreaterThanOrEqual(advanceAt);
+  return host.action({ action: 'advance', room, roundId });
+}
+
 async function expectNotMember(request: Promise<APIResponse>) {
   const response = await request;
   try {
@@ -65,7 +75,7 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
       expect(scores(outside)).toEqual({ Cora: 0 });
     });
 
-    const scoreboard = await test.step('Submit both correct tips without waiting for either reply', async () => {
+    const firstReveal = await test.step('Submit both correct tips without waiting for either reply', async () => {
       const entries = await Promise.all([lena.api.action(correct), guestRaceApi.action(correct)]);
       expect(entries.map(entry => entry.guess).sort()).toEqual(['closed', 'won']);
       const accepted = entries.find(entry => entry.guess === 'won')!;
@@ -81,9 +91,10 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
         expect(currentRound(state).reveal).toEqual(currentRound(accepted.state).reveal);
         expect(scores(state)).toEqual(winnerScore);
       }
-      return winnerScore;
+      return accepted.state;
     });
 
+    const scoreboard = scores(firstReveal);
     await test.step('Both players reload the same one-point result', async () => {
       const winner = scoreboard.Lena === 1 ? 'Lena' : 'Ben';
       await Promise.all([lena, ben].map(async ({ page, api }) => {
@@ -99,7 +110,7 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
       }));
     });
 
-    const next = await lena.api.action({ action: 'advance', room, roundId: first.roundId });
+    const next = await advanceAfterReveal(lena.api, firstReveal);
     let active = await enterPlaying(lena.api, ben.api, next.state);
     await test.step('An old round ID cannot score even with a correct answer for the new round', async () => {
       expect(active.roundId).not.toBe(first.roundId);
@@ -121,7 +132,7 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
           action: 'guess', room, roundId: active.roundId, answers: { year: active.year },
         });
         expect(reply.guess).toBe('won');
-        const { state } = await lena.api.action({ action: 'advance', room, roundId: active.roundId });
+        const { state } = await advanceAfterReveal(lena.api, reply.state);
         if (number === initial.totalRounds) {
           expect(state.phase).toBe('finale');
           expect(state.round).toBeNull();
