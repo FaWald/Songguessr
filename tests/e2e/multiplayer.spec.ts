@@ -385,18 +385,16 @@ test('Only a complete title, artist and year in a single input guess win three p
     const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
     expect(state.rules).toEqual({ title: 'text', artist: 'text', year: 'text' });
     const song = await songForRound(ben.api, state);
+    expect(song).toMatchObject({ title: 'Nachtbus', artist: 'Neonhafen', releaseYear: 2014 });
     const scheduled = await duringCountdown(lena, ben, code);
     await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], scheduled);
 
     const title = tip(lena.page).getByRole('textbox', { name: 'Songtitel' });
-    const titleAlias = song.titleAliases?.at(-1) ?? song.title;
-    const artistAlias = song.artistAliases?.[0] ?? song.artist;
-    const release = String(song.releaseYear);
     for (const [name, band, value] of [
-      [titleAlias, '', ''],
-      ['', artistAlias, release],
-      [titleAlias, artistAlias, release.slice(-2)],
-      [titleAlias, artistAlias, String(song.releaseYear - 1)],
+      ['Nacht Bus', '', ''],
+      ['', 'Neon Hafen', '2014'],
+      ['Nacht Bus', 'Neon Hafen', '14'],
+      ['Nacht Bus', 'Neon Hafen', '2013'],
     ]) {
       await title.fill(name);
       await artist(lena.page).fill(band);
@@ -409,12 +407,12 @@ test('Only a complete title, artist and year in a single input guess win three p
       await expect(wrongTip(ben.page)).toBeHidden();
     }
 
-    await year(lena.page).fill(release);
+    await year(lena.page).fill('2014');
     const [submission, result] = await Promise.all([
       lena.page.waitForRequest('**/api/action.php'),
       submitTip(lena.page),
     ]);
-    expect(submission.postDataJSON().answers).toEqual({ title: titleAlias, artist: artistAlias, year: release });
+    expect(submission.postDataJSON().answers).toEqual({ title: 'Nacht Bus', artist: 'Neon Hafen', year: '2014' });
     expect(result.guess).toBe('won');
     expect(scores(result.state)).toEqual({ Lena: 3, Ben: 0 });
     await expectInputWin(lena, ben, info, song, 3);
