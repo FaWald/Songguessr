@@ -205,10 +205,63 @@ describe('multiplayer playback', () => {
     expect(clip.stop).not.toHaveBeenCalled();
   });
 
-  it('resumes a live rejoin at the current loop offset and relocks on context suspension', async () => {
+  it('keeps a solved round silent when Ben restores audio before the first status after reconnecting', async () => {
+    const startAt = EPOCH - 1_000;
+    const playing = state('playing', 8, startAt);
+    playing.rules.title = 'text';
+    playing.me = 'ben';
+    playing.players[0].nickname = 'Lena';
+    playing.players.push({ ...playing.players[0], id: 'ben', nickname: 'Ben' });
+    const fresh = deferred<Response>();
+    let status = () => Promise.resolve(reply(playing));
+    const calls = serve(call => {
+      if (call.url === 'api/status.php') return status();
+      if (call.body.action === 'clipLoaded') return reply(playing);
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    await game.client.enableAudio();
+    expect(game.view.canGuess).toBe(true);
+
+    status = () => Promise.reject(new TypeError('Offline'));
+    game.client.wake();
+    await tick();
+    expect(game.view).toMatchObject({ connectionIssue: true, canGuess: false });
+    game.context.setState('suspended');
+    expect(game.view.audioIssue).toContain('Ton aktivieren');
+
+    status = () => fresh.promise;
+    game.client.wake();
+    await tick();
+    expect(await game.client.enableAudio()).toBe(true);
+    expect(game.context.sources).toHaveLength(1);
+    expect(game.view.canGuess).toBe(false);
+
+    const reveal = state('reveal', 9, startAt);
+    reveal.me = playing.me;
+    reveal.rules = playing.rules;
+    reveal.players = [{ ...playing.players[0], score: 2 }, playing.players[1]];
+    reveal.round!.reveal!.winnerNickname = 'Lena';
+    fresh.resolve(reply(reveal));
+    await tick();
+    expect(game.view).toMatchObject({ connectionIssue: false, canGuess: false, room: reveal });
+    expect(game.context.sources).toHaveLength(1);
+    expect(calls.filter(call => call.url.startsWith('api/clip.php'))).toHaveLength(1);
+  });
+
+  it.each(['before', 'during'])('resumes a live rejoin at the current offset despite a poll sent %s suspension', async when => {
     const startAt = EPOCH - 8_500;
-    const calls = serve(call => call.url === 'api/status.php' || call.body.action === 'clipLoaded'
-      ? reply(state('playing', 8, startAt)) : undefined);
+    const playing = state('playing', 8, startAt);
+    playing.round!.number = 4;
+    playing.players[0].score = 3;
+    const current = () => reply({ ...playing, serverTime: serverNow() });
+    const inFlight = deferred<Response>();
+    let hold = false;
+    const calls = serve(call => {
+      if (call.url === 'api/status.php') return hold ? inFlight.promise : current();
+      if (call.body.action === 'clipLoaded') return current();
+    });
     const game = makeClient();
     game.client.followInvite(ROOM);
     await tick();
@@ -226,19 +279,39 @@ describe('multiplayer playback', () => {
     expect(game.context.gains[0].gain.value).toBe(0);
     expect(game.view.canGuess).toBe(true);
 
-    game.context.setState('suspended');
+    await tick(50);
+    if (when === 'during') game.context.setState('suspended');
+    hold = true;
+    game.client.wake();
+    await tick();
+    const stale = current();
+    if (when === 'before') game.context.setState('suspended');
     expect(game.view).toMatchObject({ canGuess: false, audioEnabled: false });
     expect(first.stop).toHaveBeenCalledTimes(1);
-    await tick(250);
+    await tick(200);
     expect(await game.client.enableAudio()).toBe(true);
-    expect(game.context.sources[1].start).toHaveBeenCalledExactlyOnceWith(0, 0.75);
+    expect(game.view.canGuess).toBe(false);
+    inFlight.resolve(stale);
+    await tick();
+    expect(game.context.sources).toEqual([first]);
+    expect(game.view.canGuess).toBe(false);
+
+    hold = false;
+    game.client.wake();
+    await tick();
+    expect(game.view).toMatchObject({ canGuess: true, room: { me: 'p1', players: [{ id: 'p1', score: 3 }] } });
+    expect(game.context.sources[1].start).toHaveBeenCalledExactlyOnceWith(0.05, 0.75);
     expect(calls.filter(call => call.url.startsWith('api/clip.php'))).toHaveLength(1);
   });
 
-  it('invalidates a pending decode on reveal and never downloads a revealed clip after reload', async () => {
-    let phase: Phase = 'playing';
-    const calls = serve(call => call.url === 'api/status.php'
-      ? reply(state(phase, phase === 'playing' ? 8 : 9, EPOCH - 1_000)) : undefined);
+  it.each(['before', 'after'])('invalidates a pending decode that finishes %s the reveal on return', async when => {
+    const startAt = EPOCH - 1_000;
+    const reveal = deferred<void>();
+    let solved = false;
+    const calls = serve(call => {
+      if (call.url !== 'api/status.php' && call.body.action !== 'clipLoaded') return;
+      return solved ? reveal.promise.then(() => reply(state('reveal', 9, startAt))) : reply(state('playing', 8, startAt));
+    });
     const game = makeClient();
     const decoding = deferred<AudioBuffer>();
     game.context.decodeAudioData.mockReturnValueOnce(decoding.promise);
@@ -247,19 +320,38 @@ describe('multiplayer playback', () => {
     await game.client.enableAudio();
     expect(game.context.decodeAudioData).toHaveBeenCalledTimes(1);
 
-    phase = 'reveal';
-    await tick(375);
-    decoding.resolve(buffer);
+    game.context.setState('suspended');
+    await tick(50);
+    game.client.wake(); // A playing snapshot arrives while audio is still suspended.
+    await tick();
+    solved = true;
+    game.client.wake();
+    await tick();
+    await game.client.enableAudio();
+    if (when === 'before') {
+      decoding.resolve(buffer);
+      await tick();
+      expect(game.context.sources).toHaveLength(0);
+      expect(game.view.canGuess).toBe(false);
+    }
+    reveal.resolve();
     await tick();
     expect(game.view.room?.phase).toBe('reveal');
+    if (when === 'after') {
+      decoding.resolve(buffer);
+      await tick();
+      expect(calls.find(call => call.body.action === 'clipLoaded')).toBeUndefined();
+    }
+    expect(game.view.canGuess).toBe(false);
     expect(game.context.sources).toHaveLength(0);
-    expect(calls.find(call => call.body.action === 'clipLoaded')).toBeUndefined();
 
     game.client.dispose();
     const reloaded = makeClient();
     reloaded.client.followInvite(ROOM);
     await tick();
+    await reloaded.client.enableAudio();
     expect(reloaded.view.room?.phase).toBe('reveal');
+    expect(reloaded.context.sources).toHaveLength(0);
     expect(calls.filter(call => call.url.startsWith('api/clip.php'))).toHaveLength(1);
   });
 

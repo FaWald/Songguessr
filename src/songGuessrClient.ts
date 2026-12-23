@@ -60,6 +60,7 @@ type Scope = {
   polling: boolean;
   lastSuccess: number;
   lastHealth: number;
+  resumeAfterSequence?: number;
 };
 type Clip = {
   scope: Scope;
@@ -384,6 +385,9 @@ export class SongGuessrClient {
       return;
     }
 
+    if (scope.resumeAfterSequence !== undefined && sequence > scope.resumeAfterSequence && this.audio.enabled) {
+      scope.resumeAfterSequence = undefined;
+    }
     scope.roomReceivedAt = reply.receivedAt;
     const round = clipRound(next);
     let load: Clip | null = null;
@@ -430,10 +434,9 @@ export class SongGuessrClient {
       this.loseMembership(scope, sequence, error);
       return;
     }
-    this.publish({
-      ...this.health(scope, sequence, polling || isRequestConnectionIssue(error)),
-      ...(show ? { error: messageOf(error) } : {}),
-    });
+    const health = this.health(scope, sequence, polling || isRequestConnectionIssue(error));
+    if (health.connectionIssue && this.clip) scope.resumeAfterSequence = this.sequence;
+    this.updatePlayback({ ...health, ...(show ? { error: messageOf(error) } : {}) });
   }
 
   private async unlockAudio(current: () => boolean, shouldTest: () => boolean): Promise<boolean> {
@@ -469,8 +472,15 @@ export class SongGuessrClient {
         ? room.serverTime + Math.max(0, now - receivedAt)
         : null);
     const clip = this.clip;
+    const audioEnabled = this.audio.enabled;
+    const suspended = this.view.audioEnabled && !audioEnabled;
+    const restored = !this.view.audioEnabled && audioEnabled && clip?.scope.resumeAfterSequence !== undefined;
+    if (clip && (suspended || restored)) {
+      // Requests sent before or during the interruption cannot authorize a restart.
+      clip.scope.resumeAfterSequence = this.sequence;
+    }
 
-    if (!round || !this.audio.enabled) {
+    if (!round || !audioEnabled || this.scope?.resumeAfterSequence !== undefined) {
       this.audio.stop();
     } else if (serverNow !== null && clip?.roundId === round.id && clip.result && !this.playbackIssue) {
       try {
@@ -487,7 +497,6 @@ export class SongGuessrClient {
       this.playbackTimer = setTimeout(() => this.updatePlayback(), Math.max(8, remaining - (seconds - 1) * 1_000));
     }
 
-    const audioEnabled = this.audio.enabled;
     const meReady = room?.phase === 'lobby' && room.players.some(player => player.id === room.me && player.ready);
     const reportIssue = room?.phase === 'preload' && (clip?.report === 'retry' || clip?.report === 'failed');
     this.publish({
@@ -542,9 +551,9 @@ export class SongGuessrClient {
       clip.report = 'done';
       this.accept(scope, reply, sequence);
     } catch (error) {
-      if (this.clip !== clip || this.loseMembership(scope, sequence, error)) return;
+      if (this.clip !== clip) return;
       clip.report = isRequestConnectionIssue(error) || isMembershipError(error) ? 'retry' : 'failed';
-      this.updatePlayback(this.health(scope, sequence, isRequestConnectionIssue(error)));
+      this.requestFailed(scope, sequence, error, false);
     }
   }
 
