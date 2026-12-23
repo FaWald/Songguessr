@@ -13,11 +13,12 @@ final class Game
     private const ONLINE_MS = 10_000;
     private const HOST_GRACE_MS = 25_000;
     private const START_DELAY_MS = 3_500;
+    private const REVEAL_MS = 5_000;
     private const HEARTBEAT_MS = 750;
     private const ACTIVITY_MS = 60_000;
     private const EXPIRY_MS = 86_400_000;
     private const ROOM_COLUMNS = 'code, phase, revision, host_id, rules_json, answer_seconds, round_id, round_number,
-        round_json, start_at, ended_at, winner_id, award, notice, active_at';
+        round_json, start_at, ended_at, winner_id, award, previous_reveal_json, notice, active_at';
 
     private readonly Catalog $catalog;
 
@@ -289,6 +290,14 @@ final class Game
                 $this->expectHost($room, $me);
                 $this->expectRound($room, $payload);
                 $this->expectPhase($room, 'reveal');
+                $advanceAt = self::advanceAt($room);
+                if ($advanceAt === null || $now < $advanceAt) {
+                    throw new GameError(409, 'reveal_too_early', 'Die Auflösung bleibt mindestens fünf Sekunden sichtbar.');
+                }
+                $room['previous_reveal_json'] = self::encode([
+                    'roundId' => $room['round_id'], 'roundNumber' => (int) $room['round_number'],
+                    ...self::publicReveal($room, $players, self::decode($room['round_json'])['song']),
+                ]);
                 $next = (int) $room['round_number'] + 1;
                 if ($next > self::TOTAL_ROUNDS) {
                     $this->finish($room, $players, 'finale', $next - 1);
@@ -301,6 +310,7 @@ final class Game
                 $this->expectHost($room, $me);
                 $this->expectPhase($room, 'finale');
                 $this->finish($room, $players, 'lobby');
+                $room['previous_reveal_json'] = null;
                 foreach ($players as &$player) {
                     $player['score'] = 0;
                     $player['is_ready'] = 0;
@@ -371,6 +381,24 @@ final class Game
         unset($player);
     }
 
+    private static function advanceAt(array $room): ?int
+    {
+        return $room['ended_at'] === null ? null : (int) $room['ended_at'] + self::REVEAL_MS;
+    }
+
+    private static function publicReveal(array $room, array $players, array $song): array
+    {
+        $reveal = [
+            'winnerId' => $room['winner_id'], 'winnerNickname' => $players[$room['winner_id']]['nickname'] ?? null,
+            'points' => (int) $room['award'], 'title' => $song['title'],
+            'artist' => $song['artist'], 'releaseYear' => (int) $song['releaseYear'],
+        ];
+        if (isset($song['youtubeUrl'])) {
+            $reveal['youtubeUrl'] = $song['youtubeUrl'];
+        }
+        return $reveal;
+    }
+
     private function state(array $room, array $players, string $me): array
     {
         $now = $this->now();
@@ -389,23 +417,12 @@ final class Game
                     );
                 }
             }
-            $reveal = null;
-            if ($room['phase'] === 'reveal') {
-                $song = $snapshot['song'];
-                $winner = $players[$room['winner_id']];
-                $reveal = [
-                    'winnerId' => $winner['id'], 'winnerNickname' => $winner['nickname'],
-                    'points' => (int) $room['award'], 'title' => $song['title'],
-                    'artist' => $song['artist'], 'releaseYear' => (int) $song['releaseYear'],
-                ];
-                if (isset($song['youtubeUrl'])) {
-                    $reveal['youtubeUrl'] = $song['youtubeUrl'];
-                }
-            }
             $round = [
                 'id' => $room['round_id'], 'number' => (int) $room['round_number'],
                 'startAt' => $room['start_at'] === null ? null : (int) $room['start_at'],
-                'options' => (object) $options, 'reveal' => $reveal,
+                'advanceAt' => self::advanceAt($room),
+                'options' => (object) $options,
+                'reveal' => $room['phase'] === 'reveal' ? self::publicReveal($room, $players, $snapshot['song']) : null,
             ];
         }
 
@@ -419,6 +436,7 @@ final class Game
                 'clipStatus' => $player['clip_status'],
             ], $players)),
             'round' => $round, 'totalRounds' => $totalRounds, 'notice' => $room['notice'],
+            'previousReveal' => isset($room['previous_reveal_json']) ? self::decode($room['previous_reveal_json']) : null,
         ];
     }
 
@@ -493,10 +511,10 @@ final class Game
         $this->query(
             'UPDATE sg_rooms SET phase = ?, revision = ?, host_id = ?, rules_json = ?, answer_seconds = ?, round_id = ?,
              round_number = ?, round_json = ?, start_at = ?, ended_at = ?, winner_id = ?, award = ?,
-             notice = ?, active_at = ? WHERE code = ?',
+             previous_reveal_json = ?, notice = ?, active_at = ? WHERE code = ?',
             [$room['phase'], $room['revision'], $room['host_id'], $room['rules_json'], $room['answer_seconds'], $room['round_id'],
                 $room['round_number'], $room['round_json'], $room['start_at'], $room['ended_at'],
-                $room['winner_id'], $room['award'], $room['notice'], $room['active_at'], $room['code']]
+                $room['winner_id'], $room['award'], $room['previous_reveal_json'], $room['notice'], $room['active_at'], $room['code']]
         );
     }
 

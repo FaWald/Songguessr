@@ -259,11 +259,33 @@ try {
             $now = $startAt;
             gameTestCheck($act($lena, 'guess', $tip)['guess'] === 'won', 'Correct mixed-format guess rejected.');
         }
-        $reveal = $game->status($ben, $code)['state'];
+        // Ben only polls during the first reveal.
+        $reveal = $game->status($number === 1 ? $ben : $lena, $code)['state'];
         gameTestCheck($reveal['phase'] === 'reveal' && $reveal['round']['reveal']['points'] === 2
             && array_sum(array_column($reveal['players'], 'score')) === 2 * $number, 'Incorrect reveal or score.');
         gameTestReject(fn() => $game->clip($ben, $code, $roundId), 404, 'clip_not_found');
+        foreach ([124, 4_999] as $elapsed) {
+            $now = $reveal['serverTime'] + $elapsed;
+            gameTestReject(fn() => $act($lena, 'advance', ['roundId' => $roundId]), 409, 'reveal_too_early');
+        }
+        $now = $reveal['serverTime'] + 5_000;
+        $waiting = $game->status($lena, $code)['state'];
+        gameTestCheck(($reveal['round']['advanceAt'] ?? null) === $now && $waiting['round']['advanceAt'] === $now,
+            'Host and guest must see the same deadline measured from the start of the reveal.');
+        gameTestCheck($waiting['phase'] === 'reveal' && $waiting['revision'] === $reveal['revision'],
+            'The reveal must wait for the host even after five seconds.');
+        if ($number === 1 || $number === 10) {
+            gameTestReject(fn() => $act($ben, 'advance', ['roundId' => $roundId]), 403, 'host_only');
+        }
         $preload = $act($lena, 'advance', ['roundId' => $roundId])['state'];
+        $guestView = $game->status($ben, $code)['state'];
+        $previous = ['roundId' => $roundId, 'roundNumber' => $number] + $reveal['round']['reveal'];
+        gameTestCheck(($preload['previousReveal'] ?? null) === $previous && $guestView['previousReveal'] === $previous
+            && array_column($guestView['players'], 'score') === array_column($reveal['players'], 'score'),
+            'Both players must be able to read the last public result and scores after advancing.');
+        gameTestCheck($guestView['round'] === null || ($guestView['round']['reveal'] === null && $guestView['round']['advanceAt'] === null),
+            'The next round must have neither a solution nor a reveal deadline yet.');
+        gameTestReject(fn() => $game->clip($ben, $code, $roundId), 404, 'clip_not_found');
         $stale = $act($ben, 'guess', $tip);
         gameTestCheck($stale['guess'] === 'closed' && $stale['state']['revision'] === $preload['revision'], 'A previous round altered the next.');
     }
@@ -278,6 +300,7 @@ try {
     $act($lena, 'ready', ['ready' => true]);
     $act($ben, 'ready', ['ready' => true]);
     $preload = $act($lena, 'start')['state'];
+    gameTestCheck($preload['previousReveal'] === null, 'A new game must not expose the previous game’s solution.');
     gameTestCheck($preload['round']['options'] instanceof stdClass && (array) $preload['round']['options'] === [],
         'Year-only text game did not serialize an empty options map.');
     $roundId = $preload['round']['id'];
@@ -299,6 +322,7 @@ try {
         'Year-only correct guess after two minutes did not award one point.');
     gameTestReject(fn() => $act($lena, 'advance', ['roundId' => $roundId]), 403, 'host_only');
 
+    $now += 5_000;
     $next = $act($ben, 'advance', ['roundId' => $roundId])['state'];
     $readPool = $db->prepare('SELECT pool_json FROM sg_rooms WHERE code = ?');
     $readPool->execute([$code]);
@@ -316,6 +340,7 @@ try {
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
     $last = $act($ben, 'guess', ['roundId' => $shortId, 'answers' => ['year' => (string) $year]]);
     gameTestCheck($last['guess'] === 'won' && $last['state']['totalRounds'] === 2, 'The last playable clip did not score normally.');
+    $now += 5_000;
     $exhausted = $act($ben, 'advance', ['roundId' => $shortId])['state'];
     gameTestCheck($exhausted['phase'] === 'finale' && $exhausted['totalRounds'] === 2 && $exhausted['notice'] === $short['notice']
         && array_column($exhausted['players'], 'score') === [0, 2], 'The shortened party lost scores or did not enter the finale.');
