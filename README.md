@@ -2,7 +2,7 @@
 
 Deutschsprachiges Musikquiz für **2–6 Personen** in einem privaten Raum. Ihr bleibt in eurem eigenen Videoanruf. Alle hören den gleichen Clip in einer Schleife; der erste vollständig richtige Tipp gewinnt die Runde. Der mitgelieferte **Demokatalog** enthält eigens erzeugte Melodien mit fiktiven Titel-, Künstler- und Jahresangaben.
 
-In der Lobby, auch vor der Revanche, kann der Host den Platz einer als „Offline“ angezeigten Person freigeben. Während der Partie bleiben alle Plätze für den Wiedereinstieg erhalten. Bei einer sehr langsamen Verbindung ohne verlässliche Zeitmessung wartet der betroffene Browser auf den bestätigten Rundenstart und steigt dann an der geschätzten Stelle in der Schleife ein.
+In der Lobby, auch vor der Revanche, kann der Host den Platz einer als „Offline“ angezeigten Person freigeben. Während der Partie bleiben alle Plätze für den Wiedereinstieg erhalten. Auch bei langsamer Verbindung schätzt der Browser die Serverzeit und plant die Wiedergabe für den angekündigten Rundenstart. Wer später einsteigt, hört den Clip ab der aktuellen Stelle der Schleife.
 
 ## Lokal entwickeln
 
