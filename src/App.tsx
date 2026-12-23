@@ -384,9 +384,10 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
               <strong className="lobby-timer" role="timer" aria-label="Sekunden bis zum Spielstart">
                 {lobbySecondsLeft > 0 ? `Spielstart in ${lobbySecondsLeft} s` : 'Start wird geprüft …'}
               </strong>
-              <p className="help" role="status">Alle sind bereit. Gleich laden wir den ersten Clip.</p>
+              <p className="help" role="status">{online.length < room.players.length
+                ? 'Wer offline ist, kann später einsteigen.' : 'Alle sind bereit. Gleich laden wir den ersten Clip.'}</p>
             </div>
-          ) : !room.notice && (
+          ) : !room.catalogBlocked && (
             <p className="help">{online.length < 2 ? 'Für den Start müssen mindestens zwei Personen online sein.'
               : 'Sobald alle Anwesenden bereit sind, startet der 15-Sekunden-Timer.'}</p>
           )}

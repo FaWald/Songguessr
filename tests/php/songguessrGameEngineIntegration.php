@@ -9,6 +9,7 @@ if (PHP_SAPI !== 'cli') {
 $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR;
 require_once $private . 'Game.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
+require_once __DIR__ . '/lobbyCancellation.php';
 require_once __DIR__ . '/lobbyReadiness.php';
 require_once __DIR__ . '/lobbyTimer.php';
 require_once __DIR__ . '/countdown.php';
@@ -192,6 +193,12 @@ try {
     gameTestCheck(copy($config['catalogFile'], $catalogFile), 'Could not seed the temporary catalog for the default rules.');
     $game = new Game($db, [...$config, 'catalogFile' => $catalogFile], orderSongs: $orderSongs, clock: $clock);
     gameTestLobbyTimer($db, $game, $now, $rooms);
+    gameTestLobbyWithdrawal($db, $game, $now, $rooms, $lena, $ben);
+    gameTestLobbyRuleChange($game, $now, $rooms, $lena, $ben);
+    gameTestLateLobbyJoin($db, $game, $now, $rooms, $lena, $ben);
+    gameTestLobbyReturn($game, $now, $rooms, $lena, $ben);
+    gameTestDelayedLobbyConsent($game, $now, $rooms, $lena, $ben);
+    gameTestLobbyTimeout($game, $now, $rooms, $lena, $ben);
     gameTestLobbyReadiness($game, $now, $rooms);
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
     gameTestPreloadWait($game, $now, $rooms, $lena, $ben);
