@@ -23,6 +23,7 @@ interface ClipTrace {
 declare global {
   interface Window {
     songGuessrAudioTrace: () => ClipTrace[];
+    suspendSongGuessrAudio: () => Promise<void>;
   }
 }
 
@@ -76,10 +77,16 @@ export async function installAudioProbe(context: BrowserContext) {
       contextTime: node.context.currentTime,
       contextState: node.context.state,
     }));
+    window.suspendSongGuessrAudio = async () => {
+      const audio = started.at(-1)?.node.context;
+      if (!(audio instanceof AudioContext)) throw new Error('No clip to suspend');
+      await audio.suspend();
+    };
   });
 }
 
 export const audioTrace = (page: Page) => page.evaluate(() => window.songGuessrAudioTrace());
+export const suspendAudio = (page: Page) => page.evaluate(() => window.suspendSongGuessrAudio());
 
 export interface ListeningPlayer {
   page: Page;
