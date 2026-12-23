@@ -4,7 +4,7 @@
 
 **Blocked by:** Keine.
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Bezug:** [Spielregeln – Ergänzung zu Ticket 40](../spec.md#ticket-40-teilpunkte-je-kategorie).
 
@@ -16,6 +16,10 @@
 
 **Abnahme:**
 
-- [ ] Eine oder zwei richtige aktive Kategorien ergeben entsprechend einen oder zwei Punkte, auch wenn eine andere Person vollständig trifft. Falsche, fehlende und ausgeschaltete Antworten geben keine Punkte. Vollständige Treffer bringen je einen Punkt pro aktiver Kategorie ohne Bonus.
-- [ ] Eine Zeitrunde kann ohne Rundensieger mit Teilpunkten enden. Bei einer regulär aufgelösten Eingaberunde zählt für jede Person nur der zuletzt angenommene Tipp, auch wenn ein früherer Versuch mehr richtige Antworten enthielt.
-- [ ] Der Server vergibt die Punkte pro regulär aufgelöster Runde genau einmal. Auflösung, Zwischenstand und Finale stimmen überein. Vor der Auflösung gibt es keine Teilhinweise. Ein abgebrochener Durchgang bringt keine Punkte; ein alter bestätigter Spielstand bleibt unverändert.
+- [x] Eine oder zwei richtige aktive Kategorien ergeben entsprechend einen oder zwei Punkte, auch wenn eine andere Person vollständig trifft. Falsche, fehlende und ausgeschaltete Antworten geben keine Punkte. Vollständige Treffer bringen je einen Punkt pro aktiver Kategorie ohne Bonus.
+- [x] Eine Zeitrunde kann ohne Rundensieger mit Teilpunkten enden. Bei einer regulär aufgelösten Eingaberunde zählt für jede Person nur der zuletzt angenommene Tipp, auch wenn ein früherer Versuch mehr richtige Antworten enthielt.
+- [x] Der Server vergibt die Punkte pro regulär aufgelöster Runde genau einmal. Auflösung, Zwischenstand und Finale stimmen überein. Vor der Auflösung gibt es keine Teilhinweise. Ein abgebrochener Durchgang bringt keine Punkte; ein alter bestätigter Spielstand bleibt unverändert.
+
+## Comments
+
+23.12.2026: Integriert mit Merge `47d9e76`, Review-Korrekturen mit Merge `b65bee6`. Die [finale lokale Feedback-Abnahme](../abnahme.md#finale-feedback-abnahme) ist bestanden. In beiden Rundenarten zählt der letzte angenommene Tipp; eine erneute Zustellung eines älteren Eingabetipps ändert ihn nicht. Im lokalen Upgrade-Test blieb die bereits bestätigte alte Wertung erhalten.

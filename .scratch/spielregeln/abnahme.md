@@ -1,12 +1,45 @@
-# SongGuessr – lokale Paketabnahme (Ticket 36, AK-47)
+# SongGuessr – lokale Paketabnahme
+
+## Finale Feedback-Abnahme
+
+**Lokal bestanden am 23. Dezember 2026.** Der vollständige Lauf für die [Tickets 38–43](uebergabe.md#feedback-aus-dem-ersten-servertest) prüfte den [Reviewmerge](review.md#review-des-feedback-updates) `b65bee6482d5152da456e490f4dc1ce9d2ef40fe` auf `integration/spielregeln`. Der Lauf mit `run.mjs final --ref` und Node.js 22.24.0 endete mit Exit 0 nach **20 min 39,344 s**.
+
+### Geprüftes ISPConfig-Paket
+
+**[`release/songguessr-ispconfig.zip`](../../release/songguessr-ispconfig.zip)** · **3.215.133 Byte** · **34 Dateien**, darunter **15 verschiedene Democlips** · SHA-256 `7be08b1ddc6736164657e8bc064ecba6af375b936af4d104e34bc693426038c3`
+
+Das geprüfte ZIP wurde byteidentisch aus `r-iuB47E/source/release/songguessr-ispconfig.zip` übernommen. Größe und SHA-256 der Transferdatei wurden vor dem Austausch geprüft und am Ziel bestätigt. Alle 34 Archiveinträge stimmen nach Pfad, Größe und SHA-256 mit dem Manifest überein. Das ZIP ist Git-ignoriert.
+
+### Ergebnisse des vollständigen ZIP-Laufs
+
+| Prüfung | Ergebnis |
+| --- | --- |
+| Git-Export | **83/83 Vitest-Tests** in drei Dateien, `tsc --noEmit` und 15/15 bytegenau geprüfte Democlips bestanden. |
+| Paketierung | Ein Produktionsbuild; ISPConfig-Archivprüfung und bytegleiches Entpacken bestanden. SHA-256 nach dem Lauf erneut bestätigt. |
+| PHP aus dem ZIP | **12/12 PHP-Dateien** ohne Syntaxfehler; beide Skripte `tests/php/catalog.php` und `tests/php/songguessrGameEngineIntegration.php` bestanden. |
+| Browser aus dem ZIP | **83/83 Playwright-Fälle** im lokalen Chromium bestanden (19,7 min). Der Lauf war ungefiltert und schloss die unveränderten Fälle ein. |
+
+PHP- und Browserprüfungen liefen mit Dateien aus demselben exakten ZIP. Die PHP-Integration und der Browserlauf nutzten getrennte, frisch angelegte MariaDB-Testdatenbanken mit dem Schema aus dem ZIP. Die Testfixtures kamen erst nach der Archivprüfung hinzu. Es gab keine fehlgeschlagenen Prüfungen. Ein optionaler PHP-Katalogfall zur Verzeichnisgrenze der Clips wurde übersprungen, weil sich unter Windows kein Symlink anlegen ließ.
+
+### Separater lokaler Upgrade-Test
+
+**Bestanden für `7c8c667` → `b65bee6`.** Eine frische temporäre MariaDB-Datenbank wurde einmal mit `schema.sql` aus `7c8c667` initialisiert. Der alte PHP-Code legte darin eine Lobby, eine laufende Zeitrunde mit gesichertem Treffer und eine gewertete Auflösung an. Beim Wechsel auf den neuen PHP-Stand blieben dieselbe Datenbank und Sitzungsablage in Gebrauch; es gab keinen erneuten SQL-Import. `schema.sql` ist zwischen den beiden Commits unverändert.
+
+Beide Sitzungen, Platz-IDs, der gespeicherte Antwortstand, die alte Auflösung und der Zwischenstand von 0:2 blieben erhalten. Die alte Auflösung war nach dem Weiterschalten weiter lesbar. Der gesicherte Treffer der offenen Zeitrunde wurde ohne erneute Tippabgabe gewertet, und die alte Lobby erreichte das Vorladen. Für die alten Räume und die beiden neuen Vorladezustände wurde „Mix aus allen“ bestätigt.
+
+**Lokale Nachweise** unter `%LOCALAPPDATA%/Temp/opencode/sg-7c8/`: `FINAL-QA.md`, `r-iuB47E/qa.log`, `r-iuB47E/archive.json` und `upgrade/r-UuWjz6/qa.log`. Das unveränderte SQL hat im ZIP CRLF-Zeilenenden (SHA-256 `99739214bb6782404bde8c92ec4438d1d1ff440a5ca9198781f877be61464752`); mit LF entspricht es dem Schema aus dem Upgrade-Protokoll (SHA-256 `93ebdf18d1a3e2503118eef5edee238e00c032a57ccf1d593192d4a13590903d`).
+
+### Prüfgrenzen
+
+Für dieses Feedback-Update stehen die Prüfung auf der echten ISPConfig-Domain, der Test auf physischen Geräten und der Versionswechsel auf dem Zielserver aus. Der in [Ticket 37](issues/37-ispconfig-domainabnahme.md) gemeldete Servertest bezog sich auf den vorherigen Stand. Der separate Upgrade-Test prüfte exemplarische Altzustände über die lokale Spiel-API mit dem Demokatalog und temporären Daten, ohne Betreiber-Datenbank.
 
 ## Abschluss nach dem Review am 23. Dezember 2026
 
-**AK-47 lokal bestanden.** Der erste vollständige Lauf nach den [Review-Korrekturen](review.md) prüfte `0f8aeb6` auf `integration/spielregeln` (`0f8aeb6b984b9b1e2bd4ad922bca2428502d5121`). Zwei unabhängige Browserprofile spielten die Demo aus dem entpackten Produktionspaket. Die [Betriebsabnahme in Ticket 37](issues/37-ispconfig-domainabnahme.md) wurde anschließend nach dem vom Betreiber gemeldeten Servertest geschlossen.
+**Historischer Stand: Ticket 36 / AK-47 lokal bestanden.** Der erste vollständige Lauf nach den [Review-Korrekturen](review.md) prüfte `0f8aeb6` auf `integration/spielregeln` (`0f8aeb6b984b9b1e2bd4ad922bca2428502d5121`). Zwei unabhängige Browserprofile spielten die Demo aus dem entpackten Produktionspaket. Die [Betriebsabnahme in Ticket 37](issues/37-ispconfig-domainabnahme.md) wurde anschließend nach dem vom Betreiber gemeldeten Servertest geschlossen.
 
-### Geprüftes Release
+### Sicherung des geprüften Releases von `0f8aeb6`
 
-**`release/songguessr-ispconfig.zip`** · **3.206.566 Byte** · SHA-256 `df2e84da0b99be6ea2376bb26035f766c4837a78923c760834446cd9a2e29293`
+**[`release/backup-df2e84da0b99/songguessr-ispconfig.zip`](../../release/backup-df2e84da0b99/songguessr-ispconfig.zip)** · **3.206.566 Byte** · SHA-256 `df2e84da0b99be6ea2376bb26035f766c4837a78923c760834446cd9a2e29293`
 
 Das ZIP enthält **34 Dateien** (entpackt 3.797.016 Byte):
 
@@ -14,7 +47,7 @@ Das ZIP enthält **34 Dateien** (entpackt 3.797.016 Byte):
 - **`web/` (7):** `index.html` mit Content Security Policy, `assets/index-6agrO-T1.css`, `assets/index-D_9e4bsI.js` und die vier PHP-Endpunkte `session`, `status`, `action` und `clip` unter `api/`.
 - **`private/` (25):** acht PHP-Dateien einschließlich `config.example.php` mit Platzhaltern, Demo- und Beispielkatalog sowie 15 verschiedene WAV-Clips. Das Paket enthält keine `private/config.php`, echten Zugangsdaten oder Tests.
 
-Die ZIP-Datei und alle daraus entpackten Dateien blieben während der Prüfung bytegleich. Der anschließende Vergleich bestätigte, dass die Kopie unter `release/` dem geprüften ZIP exakt entspricht. Das Archiv liegt außerhalb der Versionsverwaltung. Die Prüfsumme gilt für diesen Build; ein erneutes Packen kann andere Zeitstempel erzeugen.
+Die ZIP-Datei und alle daraus entpackten Dateien blieben während der Prüfung bytegleich. Der damalige Vergleich bestätigte, dass die Kopie unter `release/songguessr-ispconfig.zip` dem geprüften ZIP exakt entsprach. Vor der Übernahme des Feedback-Updates wurde diese Kopie bytegleich unter dem oben genannten Sicherungspfad abgelegt. Größe und SHA-256 der Git-ignorierten Sicherung sind bestätigt. Die Prüfsumme gilt für diesen historischen Build; ein erneutes Packen kann andere Zeitstempel erzeugen.
 
 ### Ergebnisse am Stand `0f8aeb6`
 

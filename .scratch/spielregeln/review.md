@@ -157,7 +157,7 @@ Die Prüfvermerke beziehen sich auf die jeweiligen Korrekturstände und Wiederho
 - **Unit (`16bc14d`):** Vitest, TypeScript und bytegenaue Prüfung der Democlips bestanden.
 - **Fokussierter Chromium-Lauf (`ed72145`):** Die ausgewählten Tests bestanden ohne Fehler oder Auslassungen innerhalb der Auswahl. Enthalten sind Startseite mit Tonstopp, Wiedereinstieg mit unverändertem Audioablauf, manueller und automatischer Start, Katalogmangel, Songauswahl, Eingabetipps und ihre konkurrierende Wertung sowie Zeitrunden-Bestätigung. `16bc14d` ändert gegenüber diesem Lauf ausschließlich zwei PHP-Testdateien; die Anwendung und alle Browsertests sind identisch.
 
-**Finale Paketprüfung:** Der vollständige ZIP-Lauf für das Feedback-Update war bei Aufnahme des Reviews noch nicht abgeschlossen. Die Endprüfung wird separat in [der Paketabnahme](abnahme.md) dokumentiert.
+**Finale Paketprüfung:** Der bei Aufnahme des Reviews noch offene vollständige ZIP-Lauf für das Feedback-Update ist für `b65bee6` [lokal bestanden](abnahme.md#finale-feedback-abnahme). Dort sind auch das geprüfte ZIP und der separate lokale Upgrade-Test dokumentiert.
 
 ### Standards
 

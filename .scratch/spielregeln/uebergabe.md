@@ -2,7 +2,9 @@
 
 ## Aktueller Stand vom 23.12.2026
 
-Die [Spezifikation](spec.md) ist für die Tickets 01–36 auf `integration/spielregeln` umgesetzt. Die [Review-Korrekturen](review.md) sind in `0f8aeb6` enthalten. Die [lokale Paketabnahme](abnahme.md) dieses Stands ist bestanden.
+Alle 43 Tickets sind `resolved`. Das [Feedback aus dem ersten Spieltest](spec.md#feedback-aus-dem-ersten-spieltest) und die [Review-Korrekturen dazu](review.md#review-des-feedback-updates) sind auf `integration/spielregeln` integriert. Die [finale lokale Feedback-Abnahme](abnahme.md#finale-feedback-abnahme) für `b65bee6` ist einschließlich des separaten lokalen Upgrade-Tests bestanden. Das geprüfte [ISPConfig-Paket](../../release/songguessr-ispconfig.zip) liegt lokal bereit.
+
+**Vorheriger Stand:** Die [Spezifikation](spec.md) für die Tickets 01–36 wurde mit den Review-Korrekturen in `0f8aeb6` [lokal abgenommen](abnahme.md#abschluss-nach-dem-review-am-23-dezember-2026).
 
 **Abgeschlossen:** [Ticket 37 – Abnahme auf echtem Hosting](issues/37-ispconfig-domainabnahme.md) wurde nach dem vom Betreiber gemeldeten Servertest geschlossen. Die einzelnen Prüfschritte und Geräte sind nicht gesondert dokumentiert.
 
@@ -10,12 +12,12 @@ Die [Spezifikation](spec.md) ist für die Tickets 01–36 auf `integration/spiel
 
 | Ticket | Ziel | Status |
 | --- | --- | --- |
-| [38](issues/38-host-sofortstart.md) | „Jetzt starten“ überspringt den 15-Sekunden-Starttimer in der Lobby. | `ready-for-agent` |
-| [39](issues/39-erste-abcd-auswahl-festschreiben.md) | Jede A/B/C/D-Kategorie lässt pro Runde nur eine verbindliche Auswahl zu. | `ready-for-agent` |
-| [40](issues/40-teilpunkte-je-kategorie.md) | Richtige Einzelantworten geben auch bei einem nur teilweise richtigen Tipp Punkte. | `needs-info`: Vergabe und Eingaberunden |
-| [41](issues/41-logo-und-schriftzug-zur-startseite.md) | Logo und Schriftzug „songguessr.“ führen zur Startseite. | `ready-for-agent` |
-| [42](issues/42-genres-und-playlists-auswaehlen.md) | Der Host wählt ein Genre, eine Playlist, alle Songs oder mehrere Playlists. | `needs-info`: Verteilung beim Playlist-Mix |
-| [43](issues/43-tippfehler-bei-titel-und-interpret.md) | Freitext für Songtitel und Interpret toleriert kleine Tippfehler und ignoriert Groß-/Kleinschreibung. | `ready-for-agent` |
+| [38](issues/38-host-sofortstart.md) | „Jetzt starten“ überspringt den 15-Sekunden-Starttimer in der Lobby. | `resolved` |
+| [39](issues/39-erste-abcd-auswahl-festschreiben.md) | Jede A/B/C/D-Kategorie lässt pro Runde nur eine verbindliche Auswahl zu. | `resolved` |
+| [40](issues/40-teilpunkte-je-kategorie.md) | Richtige Einzelantworten geben auch bei einem nur teilweise richtigen Tipp Punkte. | `resolved` |
+| [41](issues/41-logo-und-schriftzug-zur-startseite.md) | Logo und Schriftzug „songguessr.“ führen zur Startseite. | `resolved` |
+| [42](issues/42-genres-und-playlists-auswaehlen.md) | Der Host wählt ein Genre, eine Playlist, alle Songs oder mehrere Playlists. | `resolved` |
+| [43](issues/43-tippfehler-bei-titel-und-interpret.md) | Freitext für Songtitel und Interpret toleriert kleine Tippfehler und ignoriert Groß-/Kleinschreibung. | `resolved` |
 
 ## Historischer Gesprächsstand vom 22.12.2026
 
