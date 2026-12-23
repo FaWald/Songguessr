@@ -1,6 +1,6 @@
 import type { APIResponse } from '@playwright/test';
 import type { RoomState } from '../../src/protocol';
-import { currentRound, expect, roomURL, scores, songForRound, test } from './game-fixture';
+import { currentRound, expect, firstPreload, lobbyTimer, roomURL, scores, songForRound, test } from './game-fixture';
 import type { GameApi } from './game-fixture';
 
 async function enterPlaying(lena: GameApi, ben: GameApi, preload: RoomState) {
@@ -55,8 +55,8 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
     await Promise.all([lena, ben].map(({ api }) => api.action({
       action: 'ready', room, ready: true, revision: rules.revision, audioEnabled: true, audioSequence: 1,
     })));
-    const { state: initial } = await lena.api.action({ action: 'start', room });
     const guestRaceApi = await ben.api.onRaceServer();
+    const initial = await firstPreload(room, [lena.api, guestRaceApi]);
     expect((await guestRaceApi.status(room)).me, 'Race listener must see Ben in the shared room DB').toBe(joined.me);
     info.annotations.push({
       type: 'race',
@@ -160,12 +160,12 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
         await expect(player.page.getByRole('button', { name: 'Ton testen & bereit', exact: true })).toBeVisible();
         const lobby = await player.api.status(room);
         expect(lobby).toMatchObject({
-          phase: 'lobby', code: room, hostId: created.me, me: identity, round: null, rules: yearOnly,
+          phase: 'lobby', code: room, hostId: created.me, me: identity, round: null, rules: yearOnly, lobbyEndsAt: null,
         });
         expect(lobby.players.map(({ id, ready }) => [id, ready])).toEqual([[created.me, false], [joined.me, false]]);
         expect(scores(lobby)).toEqual({ Lena: 0, Ben: 0 });
       }
-      await expect(lena.page.getByRole('button', { name: 'Spiel starten', exact: true })).toBeDisabled();
+      await expect(lobbyTimer(lena.page)).toHaveCount(0);
       expect(scores(await cora.api.status(other.code))).toEqual({ Cora: 0 });
     });
   });

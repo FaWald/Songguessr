@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-function gameTestCountdownPreload(Game $game, array &$rooms, string $lena, string $ben, ?string $carla = null): array
+function gameTestCountdownPreload(Game $game, int &$now, array &$rooms, string $lena, string $ben, ?string $carla = null): array
 {
     $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
     $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben']);
@@ -10,16 +10,13 @@ function gameTestCountdownPreload(Game $game, array &$rooms, string $lena, strin
     }
     $game->action($lena, ['action' => 'rules', 'room' => $code,
         'rules' => ['title' => 'off', 'artist' => 'text', 'year' => 'off']]);
-    foreach (array_filter([$lena, $ben, $carla]) as $identity) {
-        gameTestReady($game, $identity, $code);
-    }
-    return $game->action($lena, ['action' => 'start', 'room' => $code])['state'];
+    return gameTestFirstPreload($game, $now, $code, array_filter([$lena, $ben, $carla]));
 }
 
 function gameTestCountdown(Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     foreach ([false, true] as $successFirst) {
-        ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $rooms, $lena, $ben);
+        ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $now, $rooms, $lena, $ben);
         $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'ok' => true,
             'audioEnabled' => true, 'audioSequence' => 2];
         $game->status($ben, $code, 'second', 1, true, 1);
@@ -48,7 +45,7 @@ function gameTestCountdown(Game $game, int &$now, array &$rooms, string $lena, s
     }
 
     $carla = bin2hex(random_bytes(32));
-    ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $rooms, $lena, $ben, $carla);
+    ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $now, $rooms, $lena, $ben, $carla);
     $clip = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'audioEnabled' => true];
     $game->action($ben, $clip + ['windowId' => 'second', 'audioSequence' => 1, 'ok' => false]);
     $game->action($lena, $clip + ['audioSequence' => 2, 'ok' => true]);
@@ -69,7 +66,7 @@ function gameTestCountdown(Game $game, int &$now, array &$rooms, string $lena, s
 
     // Ben's last contact expires one second before the announced start, or one second into the music.
     foreach ([7_500 => 'countdown', 5_500 => 'playing'] as $delay => $phase) {
-        ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $rooms, $lena, $ben);
+        ['code' => $code, 'round' => $round] = gameTestCountdownPreload($game, $now, $rooms, $lena, $ben);
         $loaded = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'ok' => true];
         $game->action($ben, $loaded);
         $offlineAt = $now + 10_000;

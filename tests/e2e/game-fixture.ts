@@ -145,6 +145,68 @@ export function currentRound(state: RoomState) {
   return state.round;
 }
 
+export const lobbyTimer = (page: Page) => page.getByRole('timer', { name: 'Sekunden bis zum Spielstart' });
+
+const clockOffsets = new WeakMap<BrowserContext, number>();
+
+async function advanceClock(context: BrowserContext, ms: number) {
+  const offset = (clockOffsets.get(context) ?? 0) + ms;
+  clockOffsets.set(context, offset);
+  // Shift monotonic samples with the fixture server, keeping the native audio clock and timers running.
+  const advance = (step: number) => {
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + step;
+  };
+  await Promise.all([
+    context.setExtraHTTPHeaders({ 'X-SongGuessr-Test-Offset': String(offset) }),
+    context.addInitScript(advance, ms),
+    ...context.pages().map(page => page.evaluate(advance, ms)),
+  ]);
+}
+
+/** Advance both sides of a long wait. Only connected windows send heartbeats between steps. */
+export async function advanceRoomTime(room: string, ms: number, connected: GameApi[], offline: GameApi[] = []) {
+  const contexts = [...new Set([...connected, ...offline].map(api => api.context))];
+  while (ms > 0) {
+    const step = Math.min(ms, 7_500);
+    await Promise.all(contexts.map(context => advanceClock(context, step)));
+    await Promise.all(connected.map(api => api.status(room)));
+    ms -= step;
+  }
+}
+
+/** After consent, advance each browser once per step and keep every window connected. */
+export async function firstPreload(room: string, windows: GameApi[]) {
+  const contexts = [...new Set(windows.map(api => api.context))];
+  const poll = () => Promise.all(windows.map(api => api.status(room)));
+  const [lobby] = await poll();
+  expect(lobby.phase).toBe('lobby');
+  expect(lobby.lobbyEndsAt).toBeGreaterThan(lobby.serverTime);
+  await Promise.all(contexts.map(context => advanceClock(context, 7_500)));
+  for (const state of await poll()) {
+    expect(state.lobbyEndsAt).toBe(lobby.lobbyEndsAt);
+    expect(state.serverTime - lobby.serverTime, 'Use tests/e2e/config.e2e.php on the isolated PHP site')
+      .toBeGreaterThanOrEqual(7_500);
+  }
+  await Promise.all(contexts.map(context => advanceClock(context, 7_500)));
+  const states = await poll();
+  for (const state of states) {
+    expect(state.phase).toBe('preload');
+    expect(state.lobbyEndsAt).toBeNull();
+    expect(currentRound(state)).toMatchObject({ id: currentRound(states[0]).id, number: 1, startAt: null });
+  }
+  return states[0];
+}
+
+export async function waitForFirstPreload(page: Page) {
+  const response = await page.waitForResponse(async reply => reply.url().endsWith('/api/status.php')
+    && reply.ok() && (await reply.json() as RoomResponse).state.phase === 'preload', { timeout: 22_000 });
+  const { state } = await response.json() as RoomResponse;
+  expect(state.lobbyEndsAt).toBeNull();
+  expect(currentRound(state)).toMatchObject({ number: 1, startAt: null });
+  return state;
+}
+
 export async function songForClip(bytes: Buffer) {
   const song = (await demoClips()).get(sha256(bytes));
   if (!song) throw new Error('Current clip did not match the project’s private demo fixture');
@@ -169,6 +231,54 @@ export interface PlayerBrowser {
   api: GameApi;
   clipRequests: URL[];
   clipResponses: URL[];
+}
+
+export async function clickAction(page: Page, name: string, action: Action['action']) {
+  const [response] = await Promise.all([
+    page.waitForResponse(response => {
+      const request = response.request();
+      return request.method() === 'POST' && new URL(request.url()).pathname.endsWith('/api/action.php')
+        && request.postDataJSON()?.action === action;
+    }, { timeout: 10_000 }),
+    page.getByRole('button', { name, exact: true }).click(),
+  ]);
+  expect(response.ok(), `${action}: ${response.status()}`).toBe(true);
+  return await response.json() as RoomResponse;
+}
+
+export async function enterRoom(lena: PlayerBrowser, ben: PlayerBrowser) {
+  await lena.page.goto(lena.api.baseURL);
+  await lena.page.getByRole('textbox', { name: 'Spitzname' }).fill('Lena');
+  const { state: created } = await clickAction(lena.page, 'Raum erstellen', 'create');
+  expect(created.hostId).toBe(created.me);
+  const invite = lena.page.getByRole('textbox', { name: 'Einladungslink' });
+  await expect(invite).toHaveValue(roomURL(lena.api.baseURL, created.code));
+  await expect(lobbyTimer(lena.page)).toHaveCount(0);
+
+  await ben.page.goto(await invite.inputValue());
+  await expect(ben.page.getByRole('textbox', { name: /^Raumcode/ })).toHaveValue(created.code);
+  await ben.page.getByRole('textbox', { name: 'Spitzname' }).fill('Ben');
+  const { state: joined } = await clickAction(ben.page, 'Beitreten', 'join');
+  expect(joined.code).toBe(created.code);
+  expect(joined.me).not.toBe(created.me);
+  expect(joined.players.map(player => player.nickname)).toEqual(['Lena', 'Ben']);
+  return joined;
+}
+
+export async function readyBoth(lena: PlayerBrowser, ben: PlayerBrowser, modes = ['A/B/C/D', 'Eingabe', 'Aus']) {
+  await expect(ben.page.getByRole('definition')).toHaveText(modes);
+  const replies = await Promise.all([lena, ben].map(({ page }) =>
+    clickAction(page, 'Ton testen & bereit', 'ready')));
+  for (const { state } of replies) {
+    expect(state.players.find(player => player.id === state.me)?.ready).toBe(true);
+  }
+  await Promise.all([lena, ben].map(({ page }) => expect(lobbyTimer(page)).toBeVisible()));
+  return replies[0].state.code;
+}
+
+export async function readyAndPreload(lena: PlayerBrowser, ben: PlayerBrowser, modes?: string[], ...otherWindows: GameApi[]) {
+  const room = await readyBoth(lena, ben, modes);
+  return firstPreload(room, [lena.api, ben.api, ...otherWindows]);
 }
 
 interface Site {

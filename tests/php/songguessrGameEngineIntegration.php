@@ -10,10 +10,13 @@ $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEP
 require_once $private . 'Game.php';
 require_once __DIR__ . '/lobbyRuleCases.php';
 require_once __DIR__ . '/lobbyReadiness.php';
+require_once __DIR__ . '/lobbyTimer.php';
 require_once __DIR__ . '/countdown.php';
 require_once __DIR__ . '/earlyFinish.php';
+require_once __DIR__ . '/clipReplacement.php';
 require_once __DIR__ . '/timedSelection.php';
 require_once __DIR__ . '/timedMixed.php';
+require_once __DIR__ . '/timedTransactions.php';
 
 function gameTestDb(): PDO
 {
@@ -77,7 +80,7 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload, int $n
     $results = [];
     $db->beginTransaction();
     try {
-        // Queue both independent workers behind the same database row lock.
+        // Queue the independent workers behind the same database row lock.
         $lock = $db->prepare('SELECT code FROM sg_rooms WHERE code = ? FOR UPDATE');
         $lock->execute([$payload['room']]);
         $lock->closeCursor();
@@ -165,7 +168,11 @@ if (($argv[1] ?? null) === '--action-worker') {
     }
     fwrite(STDOUT, "started\n");
     try {
-        echo json_encode($game->action($argv[2], $payload), JSON_THROW_ON_ERROR);
+        $reply = isset($payload['action'])
+            ? $game->action($argv[2], $payload)
+            : $game->status($argv[2], $payload['room'], $payload['windowId'] ?? null, $payload['windowVersion'] ?? 1,
+                $payload['audioEnabled'] ?? null, $payload['audioSequence'] ?? null);
+        echo json_encode($reply, JSON_THROW_ON_ERROR);
     } catch (GameError $error) {
         echo json_encode(['error' => $error->errorCode], JSON_THROW_ON_ERROR);
     }
@@ -182,22 +189,26 @@ gameTestCheck($catalogFile !== false, 'Could not create a temporary recording ca
 try {
     gameTestCheck(copy($config['catalogFile'], $catalogFile), 'Could not seed the temporary catalog for the default rules.');
     $game = new Game($db, [...$config, 'catalogFile' => $catalogFile], orderSongs: $orderSongs, clock: $clock);
+    gameTestLobbyTimer($db, $game, $now, $rooms);
     gameTestLobbyReadiness($game, $now, $rooms);
     gameTestCountdown($game, $now, $rooms, $lena, $ben);
     gameTestEarlyFinish($db, $game, $now, $rooms, $lena, $ben);
+    gameTestClipRecovery($game, $now, $rooms, $lena, $ben);
+    gameTestReplacementRace($db, $game, $now, $rooms, $lena, $ben);
+    gameTestMissingClip($db, $config, $clock, $now, $rooms);
     gameTestTimedSelection($game, $now, $rooms, $lena, $ben);
     gameTestMixedContinuity($game, $now, $rooms, $lena, $ben);
     gameTestMixedFormats($game, $now, $rooms, $lena, $ben);
+    gameTestTimedRetries($game, $now, $rooms, $lena, $ben);
+    gameTestTimedTies($db, $game, $now, $rooms, $lena, $ben);
+    gameTestTimedAdvance($db, $game, $now, $rooms, $lena, $ben);
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
     // Keep the default title choices in a separate room from the immediate-win race.
     $rooms[] = $otherCode = $game->action($outsider, ['action' => 'create', 'nickname' => 'Dana'])['state']['code'];
     $guest = bin2hex(random_bytes(32));
     $game->action($guest, ['action' => 'join', 'room' => $otherCode, 'nickname' => 'Ben']);
-    foreach ([$outsider, $guest] as $identity) {
-        gameTestReady($game, $identity, $otherCode);
-    }
-    $other = $game->action($outsider, ['action' => 'start', 'room' => $otherCode])['state'];
+    $other = gameTestFirstPreload($game, $now, $otherCode, [$outsider, $guest]);
     $options = $other['round']['options']->title;
     gameTestCheck($other['phase'] === 'preload' && count($options) === 4 && count(array_unique(array_column($options, 'id'))) === 4
         && count(array_unique(array_column($options, 'label'))) === 4, 'Expected one shared set of four distinct title options.');
@@ -250,11 +261,9 @@ try {
     }
     $act($lena, 'rules', ['rules' => $defaults, 'answerSeconds' => 15]);
 
-    gameTestReject(fn() => $act($ben, 'start'), 403, 'host_only');
-    gameTestReject(fn() => $act($lena, 'start'), 409, 'players_not_ready');
-    $act($lena, 'rules', ['rules' => ['title' => 'text', 'artist' => 'text', 'year' => 'text']]);
+    $act($lena, 'rules', ['rules' => ['title' => 'text', 'artist' => 'text', 'year' => 'off']]);
     gameTestReady($game, $lena, $code);
-    gameTestReady($game, $ben, $code);
+    $lobby = gameTestReady($game, $ben, $code);
 
     // The last entry links a repeated file to the first recording through its solution.
     $demo = json_decode(file_get_contents($catalogFile), true, flags: JSON_THROW_ON_ERROR);
@@ -264,9 +273,22 @@ try {
         [...$demo[0], 'id' => 'live', 'clipFile' => $demo[11]['clipFile']],
     ];
     file_put_contents($catalogFile, json_encode($nine, JSON_THROW_ON_ERROR));
-    gameTestReject(fn() => $act($lena, 'start'), 503, 'catalog_unavailable');
+    $failed = gameTestLobbyExpiry($game, $now, $lobby, [$lena, $ben]);
+    gameTestCheck($failed['phase'] === 'lobby' && $failed['round'] === null && $failed['lobbyEndsAt'] === null
+        && str_contains($failed['notice'], '9 Songs') && !str_contains($failed['notice'], $demo[0]['clipFile']),
+        'An unavailable catalog must leave a single safe notice in the lobby.');
     file_put_contents($catalogFile, json_encode([...$nine, $demo[9], $demo[10]], JSON_THROW_ON_ERROR));
-    $preload = $act($lena, 'start')['state'];
+    for ($i = 0; $i < 4; $i++) {
+        $now += 5_000;
+        foreach ([$lena, $ben] as $identity) {
+            $waiting = $game->status($identity, $code)['state'];
+            gameTestCheck($waiting['revision'] === $failed['revision'] && $waiting['notice'] === $failed['notice']
+                && $waiting['lobbyEndsAt'] === null && $waiting['round'] === null,
+                'Later polls must not automatically retry the catalog check.');
+        }
+    }
+    $act($lena, 'rules', ['rules' => ['title' => 'text', 'artist' => 'text', 'year' => 'text']]);
+    $preload = gameTestFirstPreload($game, $now, $code, [$lena, $ben]);
     gameTestReject(fn() => $act($lena, 'rules', ['rules' => $alternative, 'answerSeconds' => 30]), 409, 'invalid_phase');
     $locked = $game->status($ben, $code)['state'];
     gameTestCheck($locked['rules'] === $preload['rules'] && $locked['answerSeconds'] === $preload['answerSeconds'],
@@ -281,13 +303,15 @@ try {
     gameTestReject(fn() => $game->clip($outsider, $code, $broken), 403, 'not_member');
     $brokenClip = $game->clip($ben, $code, $broken)['path'];
     gameTestCheck(is_readable($brokenClip), 'Member could not access the current preloaded clip.');
-    $failed = $act($ben, 'clipLoaded', ['roundId' => $broken, 'ok' => false])['state'];
+    $clip = ['roundId' => $broken, 'audioEnabled' => true];
+    $failed = $act($ben, 'clipLoaded', $clip + ['ok' => false, 'audioSequence' => 2])['state'];
     gameTestCheck($failed['players'][1]['clipStatus'] === 'error', 'Clip error is not visible.');
-    $retried = $act($ben, 'clipLoaded', ['roundId' => $broken, 'ok' => true])['state'];
+    $retried = $act($ben, 'clipLoaded', $clip + ['ok' => true, 'audioSequence' => 3])['state'];
     gameTestCheck($retried['phase'] === 'preload' && $retried['players'][1]['clipStatus'] === 'ready', 'Retry did not confirm the same clip.');
+    gameTestReject(fn() => $act($lena, 'replace', ['roundId' => $broken]), 409, 'clip_not_replaceable');
     // Ben recovered, but the clip still fails on Lena's device after a retry.
-    $act($lena, 'clipLoaded', ['roundId' => $broken, 'ok' => false]);
-    $act($lena, 'clipLoaded', ['roundId' => $broken, 'ok' => false]);
+    $act($lena, 'clipLoaded', $clip + ['ok' => false, 'audioSequence' => 2]);
+    $act($lena, 'clipLoaded', $clip + ['ok' => false, 'audioSequence' => 3]);
     $preload = $act($lena, 'replace', ['roundId' => $broken])['state'];
     gameTestCheck($preload['phase'] === 'preload' && $preload['round']['number'] === 1 && $preload['round']['id'] !== $broken
         && array_column($preload['players'], 'clipStatus') === ['waiting', 'waiting'], 'Replacement did not reset the same unscored round.');
@@ -371,6 +395,8 @@ try {
             gameTestReject(fn() => $act($ben, 'advance', ['roundId' => $roundId]), 403, 'host_only');
         }
         $preload = $act($lena, 'advance', ['roundId' => $roundId])['state'];
+        gameTestCheck($preload['lobbyEndsAt'] === null && ($number === 10 || $preload['phase'] === 'preload'),
+            'Advancing to another round must start preloading immediately without a lobby timer.');
         $guestView = $game->status($ben, $code)['state'];
         $previous = ['roundId' => $roundId, 'roundNumber' => $number] + $reveal['round']['reveal'];
         gameTestCheck(($preload['previousReveal'] ?? null) === $previous && $guestView['previousReveal'] === $previous
@@ -385,14 +411,13 @@ try {
     gameTestCheck($preload['phase'] === 'finale' && $preload['round'] === null
         && $preload['totalRounds'] === 10 && $preload['notice'] === null, 'Tenth reveal did not lead to the normal finale.');
     $rematch = $act($lena, 'rematch')['state'];
-    gameTestCheck($rematch['code'] === $code && $rematch['phase'] === 'lobby' && $rematch['revision'] > $preload['revision']
+    gameTestCheck($rematch['code'] === $code && $rematch['phase'] === 'lobby' && $rematch['lobbyEndsAt'] === null
+        && $rematch['revision'] > $preload['revision']
         && array_column($rematch['players'], 'score') === [0, 0] && array_column($rematch['players'], 'ready') === [false, false],
         'Rematch did not reset the same room with a newer revision.');
 
     $act($lena, 'rules', ['rules' => ['title' => 'off', 'artist' => 'off', 'year' => 'text']]);
-    gameTestReady($game, $lena, $code, 2);
-    gameTestReady($game, $ben, $code, 2);
-    $preload = $act($lena, 'start')['state'];
+    $preload = gameTestFirstPreload($game, $now, $code, [$lena, $ben], 4);
     gameTestCheck($preload['previousReveal'] === null, 'A new game must not expose the previous game’s solution.');
     gameTestCheck($preload['round']['options'] instanceof stdClass && (array) $preload['round']['options'] === [],
         'Year-only text game did not serialize an empty options map.');
@@ -409,10 +434,11 @@ try {
         && $alone['players'][0]['onlineWindows'] === 2 && !$alone['players'][1]['online'],
         'Two prepared windows on Lena’s seat cannot start a countdown without Ben.');
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $roundId, 'ok' => true,
-        'audioEnabled' => true, 'audioSequence' => 3])['state'];
+        'audioEnabled' => true, 'audioSequence' => 5])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The returning second seat should complete preload.');
     $now += 26_000;
     $playing = $game->status($ben, $code)['state'];
+    gameTestStaleTip($game, $ben, $tip, $playing); // The last correct tip from the previous game.
     gameTestCheck($playing['hostId'] === $joined['me'] && $playing['phase'] === 'playing', 'Host role did not transfer to the online player.');
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
     gameTestCheck($act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['year' => $year]])['guess'] === 'wrong',
@@ -446,15 +472,17 @@ try {
     $readPool->execute([$code]);
     $reserve = array_slice(json_decode($readPool->fetchColumn(), true, 512, JSON_THROW_ON_ERROR), 0, 1);
     $db->prepare('UPDATE sg_rooms SET pool_json = ? WHERE code = ?')->execute([json_encode($reserve, JSON_THROW_ON_ERROR), $code]);
-    $act($ben, 'clipLoaded', ['roundId' => $next['round']['id'], 'ok' => false]);
+    $error = ['roundId' => $next['round']['id'], 'ok' => false, 'audioEnabled' => true];
+    $act($ben, 'clipLoaded', $error + ['audioSequence' => 6]);
+    $act($ben, 'clipLoaded', $error + ['audioSequence' => 7]);
     $short = $act($lena, 'replace', ['roundId' => $next['round']['id']])['state'];
     gameTestCheck($short['phase'] === 'preload' && $short['round']['number'] === 2 && $short['round']['id'] !== $next['round']['id']
         && $short['totalRounds'] === 2 && $short['notice'] !== null && array_column($short['players'], 'score') === [0, 1],
         'A failed clip ended the party instead of using the remaining playable reserve.');
     $shortId = $short['round']['id'];
-    $act($lena, 'clipLoaded', ['roundId' => $shortId, 'ok' => true, 'audioEnabled' => true, 'audioSequence' => 4]);
+    $act($lena, 'clipLoaded', ['roundId' => $shortId, 'ok' => true, 'audioEnabled' => true, 'audioSequence' => 5]);
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $shortId, 'ok' => true,
-        'audioEnabled' => true, 'audioSequence' => 4])['state'];
+        'audioEnabled' => true, 'audioSequence' => 8])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The remaining clip could not be played.');
     $now = $countdown['round']['startAt'];
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
@@ -622,7 +650,7 @@ try {
         && $newBen['players'][1]['score'] === 0 && !$newBen['players'][1]['consented'] && !$newBen['players'][1]['ready']
         && $newBen['round'] === null && $newBen['previousReveal'] === null,
         'A replacement in the rematch lobby must start with a fresh seat and no earlier results.');
-    echo "Game engine integration passed (two-process join and scoring races included).\n";
+    echo "Game engine integration passed (two-process join, lobby expiry, clip replacement and scoring races included).\n";
 } finally {
     unlink($catalogFile);
     $delete = $db->prepare('DELETE FROM sg_rooms WHERE code = ?');

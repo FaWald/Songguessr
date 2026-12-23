@@ -14,7 +14,7 @@ function gameTestStayOnline(Game $game, int &$now, string $code, int $until, str
 function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, string $lena, string $ben): void
 {
     $input = ['title' => 'off', 'artist' => 'text', 'year' => 'off'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'] + 1_000;
     $game->status($lena, $code, audioEnabled: false, audioSequence: 2);
     $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'], 'earlyFinishAt' => $now + 60_000];
@@ -42,7 +42,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
         && $late['state']['revision'] === $finale['revision'] && array_column($late['state']['players'], 'score') === [0, 0],
         'Both players must see the same finale, unchanged by a double click or late hit.');
 
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($ben, $code);
     $offlineAt = $now + 10_000;
@@ -65,7 +65,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     $finish['earlyFinishAt'] = $now;
     gameTestCheck($game->action($lena, $finish)['state']['phase'] === 'finale', 'Only a fresh decision may end this game.');
 
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($lena, $code, audioEnabled: false, audioSequence: 2);
     gameTestStayOnline($game, $now, $code, $now + 60_000, $lena, $ben);
@@ -90,7 +90,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     }
 
     $timed = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $timed, 60);
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $timed, 60);
     $now = $round['startAt'] - 1_000;
     $game->status($ben, $code, audioEnabled: false, audioSequence: 2);
     $finish = ['action' => 'finishEarly', 'room' => $code, 'roundId' => $round['id'], 'earlyFinishAt' => $now + 60_000];
@@ -115,7 +115,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     gameTestCheck($finale['phase'] === 'finale' && $finale['previousReveal']['points'] === 1
         && array_column($finale['players'], 'score') === [1, 0], 'The saved answer must score exactly once.');
 
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($ben, $code, audioEnabled: false, audioSequence: 2);
     $deadline = $now + 60_000;
@@ -144,7 +144,7 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     gameTestCheck($finale['phase'] === 'finale' && $finale['totalRounds'] === 1 && $finale['previousReveal'] === $next['previousReveal']
         && array_column($finale['players'], 'score') === [1, 0], 'Discarding the preload must preserve the first round.');
 
-    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $input, 15);
+    ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $now, $rooms, $lena, $ben, $input, 15);
     $now = $round['startAt'];
     $game->status($ben, $code, 'extra', 1, false, 1);
     gameTestCheck(!isset($game->status($lena, $code)['state']['round']['earlyFinishAt']),
@@ -156,4 +156,27 @@ function gameTestEarlyFinish(PDO $db, Game $game, int &$now, array &$rooms, stri
     $game->action($ben, ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id'], 'windowId' => 'extra', 'ok' => true]);
     gameTestCheck(!isset($game->status($lena, $code)['state']['round']['earlyFinishAt']),
         'One window with both the clip and audio restores Ben to the running round.');
+
+    // The first preload starts at the lobby deadline, even when everyone polls late.
+    $rooms[] = $code = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state']['code'];
+    $game->action($ben, ['action' => 'join', 'room' => $code, 'nickname' => 'Ben']);
+    gameTestReady($game, $lena, $code);
+    $lobby = gameTestReady($game, $ben, $code);
+    $now += 8_000;
+    $game->status($lena, $code);
+    $game->status($ben, $code);
+    $now = $lobby['lobbyEndsAt'] + 1_000;
+    $round = $game->status($lena, $code)['state']['round'];
+    $report = ['action' => 'clipLoaded', 'room' => $code, 'roundId' => $round['id']];
+    $first = $game->action($lena, $report + ['ok' => true])['state'];
+    foreach ([2, 3] as $sequence) {
+        $game->action($ben, $report + ['ok' => false, 'audioEnabled' => true, 'audioSequence' => $sequence]);
+    }
+    $now += 5_000;
+    $replacement = $game->action($lena, ['action' => 'replace', 'room' => $code, 'roundId' => $round['id']])['state'];
+    $second = $game->action($lena, ['roundId' => $replacement['round']['id'], 'ok' => true] + $report)['state'];
+    foreach ([$first, $second] as $state) {
+        gameTestCheck($state['phase'] === 'preload' && $state['round']['earlyFinishAt'] === $lobby['lobbyEndsAt'] + 60_000,
+            'Neither a late first poll nor replacing the clip extends a continuous shortage of playable seats.');
+    }
 }
