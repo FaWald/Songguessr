@@ -329,6 +329,51 @@ test('Both browsers keep the same A/B/C/D options through a loop and re-entry', 
   await expectChoices(ben.page);
 });
 
+test('the founder keeps her seat and immediately takes back control from the acting host', async ({ site }) => {
+  const [lena, ben, carla] = await Promise.all([site.player(), site.player(), site.player()]);
+  const { code, me: benId } = await enterRoom(lena, ben);
+  const invite = roomURL(site.baseURL, code);
+  await carla.page.goto(invite);
+  await carla.page.getByRole('textbox', { name: 'Spitzname' }).fill('Carla');
+  await clickAction(carla.page, 'Beitreten', 'join');
+
+  const host = (page: Page) => page.getByRole('listitem').filter({ has: page.getByText('Host', { exact: true }) });
+  const last = await lena.api.status(code);
+  await lena.page.goto('about:blank');
+  const seat = ben.page.getByRole('listitem').filter({ hasText: 'Lena' });
+  await expect(seat.getByText('Offline')).toBeVisible({ timeout: 15_000 });
+  await expect(host(ben.page)).toHaveText([/Lena/]);
+  await expect(ben.page.getByRole('radio')).toHaveCount(0);
+
+  await expect(host(ben.page)).toHaveText([/Ben/], { timeout: 20_000 });
+  await expect(host(carla.page)).toHaveText([/Ben/]);
+  const delegated = await carla.api.status(code);
+  expect(delegated.serverTime - last.serverTime).toBeGreaterThanOrEqual(25_000);
+  expect(delegated).toMatchObject({ founderId: last.me, hostId: benId });
+  await expect(button(ben.page, 'Platz freigeben: Lena')).toHaveCount(0);
+  await expect(carla.page.getByRole('radio')).toHaveCount(0);
+  await ben.page.getByRole('radio', { name: '45 Sekunden' }).click();
+  await expect(carla.page.getByText(/Zeitrunde.*45 Sekunden/)).toBeVisible();
+
+  // Ben clicks while still host. Deliver his change only after Lena's first status request.
+  await ben.page.route('**/api/action.php', async route => {
+    await Promise.all([lena.page.waitForResponse('**/api/status.php'), lena.page.goto(invite)]);
+    await route.continue();
+  }, { times: 1 });
+  const [late] = await Promise.all([
+    ben.page.waitForResponse('**/api/action.php'),
+    ben.page.getByRole('radio', { name: '30 Sekunden' }).click(),
+  ]);
+  expect(late.status()).toBe(403);
+  expect(await late.json()).toMatchObject({ error: { code: 'host_only' } });
+  for (const { page } of [lena, ben, carla]) {
+    await expect(host(page)).toHaveText([/Lena/]);
+    await expect(page.getByText(/Zeitrunde.*45 Sekunden/)).toBeVisible();
+  }
+  await expect(lena.page.getByRole('radio', { name: '45 Sekunden' })).toBeChecked();
+  await expect(ben.page.getByRole('radio')).toHaveCount(0);
+});
+
 test('the host can free an offline seat and an invite still admits a replacement', async ({ site }) => {
   const [lena, ben] = await Promise.all([site.player(), site.player()]);
   const joined = await enterRoom(lena, ben);
