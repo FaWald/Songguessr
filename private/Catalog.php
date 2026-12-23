@@ -103,9 +103,9 @@ final class Catalog
                 } else {
                     ['label' => $label, 'keys' => $keys] = $vocabulary[$category][$index];
                     $decoys = self::textDecoys($vocabulary[$category], $keys);
-                    if ($decoys === null) {
-                        continue 2;
-                    }
+                }
+                if ($decoys === null) {
+                    continue 2;
                 }
                 [$options[$category], $correctOptions[$category]] = self::board($label, $decoys);
             }
@@ -260,9 +260,9 @@ final class Catalog
         return $value === null ? null : trim($value, ' ');
     }
 
-    private static function fold(string $value): ?string
+    private static function fold(string $value, int $form = Normalizer::FORM_D): ?string
     {
-        $value = self::spacing($value);
+        $value = self::spacing(Normalizer::normalize($value, $form));
         return $value === null ? null : mb_convert_case($value, MB_CASE_FOLD, 'UTF-8');
     }
 
@@ -284,9 +284,9 @@ final class Catalog
     {
         $keys = [];
         foreach ([$song[$category], ...$song[$category . 'Aliases']] as $label) {
-            $folded = self::fold($label);
-            // Punctuation, spacing and width variants are too similar to be separate choices.
-            $key = preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', mb_convert_kana($folded, 'as', 'UTF-8'));
+            // Only choices collapse width variants and ignore punctuation and spacing.
+            $folded = self::fold($label, Normalizer::FORM_KD);
+            $key = preg_replace('/[^\p{L}\p{N}\p{M}]+/u', '', $folded);
             $keys[$key !== '' ? $key : $folded] = true;
         }
         return $keys;
@@ -320,10 +320,13 @@ final class Catalog
         return null;
     }
 
-    private static function yearDecoys(int $year): array
+    private static function yearDecoys(int $year): ?array
     {
-        $latest = max($year, (int) gmdate('Y'));
-        $nearby = range(max(1000, $year - 5), min($latest, $year + 5, 9999));
+        $currentYear = (int) gmdate('Y');
+        if ($year > $currentYear) {
+            return null;
+        }
+        $nearby = range(max(1000, $year - 5), min($currentYear, $year + 5));
         $nearby = array_values(array_diff($nearby, [$year]));
         shuffle($nearby);
         return array_map('strval', array_slice($nearby, 0, 3));

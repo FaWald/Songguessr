@@ -63,7 +63,8 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
     if (($ini = php_ini_loaded_file()) !== false) {
         array_push($command, '-c', $ini);
     } elseif (PHP_OS_FAMILY === 'Windows') {
-        array_push($command, '-n', '-d', 'extension_dir=' . ini_get('extension_dir'), '-d', 'extension=pdo_mysql', '-d', 'extension=mbstring');
+        array_push($command, '-n', '-d', 'extension_dir=' . ini_get('extension_dir'),
+            '-d', 'extension=pdo_mysql', '-d', 'extension=mbstring', '-d', 'extension=intl');
     }
 
     $workers = [];

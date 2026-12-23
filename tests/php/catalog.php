@@ -87,18 +87,32 @@ catalogCheck($samt['options'] === [] && Catalog::correct($samt, $text, [
     'title' => " STRASSEN\u{2003}AUS  SAMT ", 'artist' => 'kreidewiese', 'year' => (string) $samt['song']['releaseYear'],
 ]), 'Text-only rounds need full Unicode case folding, without choice options.');
 
+$cafe = ['song' => [
+    'title' => 'Café am See', 'artist' => 'Duo', 'artistAliases' => ["Mo\u{0308}wen-Funk"], 'releaseYear' => 2000,
+]];
+$guess = ['title' => "CAFE\u{0301}  AM SEE", 'artist' => 'MÖWEN-FUNK', 'year' => '2000'];
+catalogCheck(Catalog::correct($cafe, $text, $guess), 'Canonical spellings of titles and aliases must match.');
+foreach (['Cafe am See', 'Caféam See', 'Café-am See', 'Ｃafé am See'] as $nearby) {
+    catalogCheck(!Catalog::correct($cafe, $text, [...$guess, 'title' => $nearby]),
+        'Text answers still require the accent, word boundaries, punctuation and character width.');
+}
+
 $choices = $demo->prepare($allChoices);
 catalogCheck(count($choices) === count($pool), 'A valid catalog pool should not be truncated to the game length.');
 foreach ($choices as $round) {
-    $answers = [];
+    $answers = $round['correctOptions'];
     foreach (['title' => $round['song']['title'], 'artist' => $round['song']['artist'],
         'year' => (string) $round['song']['releaseYear']] as $category => $label) {
-        $labels = array_column($round['options'][$category], 'label', 'id');
-        catalogCheck(count($labels) === 4 && count(array_unique($labels)) === 4, 'Four distinct options are required.');
-        $answers[$category] = $round['correctOptions'][$category];
+        $options = $round['options'][$category];
+        $labels = array_column($options, 'label', 'id');
+        catalogCheck(count($options) === 4 && count($labels) === 4 && count(array_unique($labels)) === 4,
+            'Four distinct IDs and labels are required.');
         catalogCheck(($labels[$answers[$category]] ?? null) === $label, 'Correct ID does not map to the solution.');
-        if ($category === 'year') {
-            foreach ($labels as $value) {
+        foreach ($options as ['id' => $id, 'label' => $value]) {
+            catalogCheck(is_string($id) && $id !== '' && !in_array($id, $labels, true), 'Option IDs must be neutral.');
+            catalogCheck(Catalog::correct($round, $allChoices, [...$answers, $category => $id]) === ($value === $label),
+                'Only the ID of the correct answer may score.');
+            if ($category === 'year') {
                 catalogCheck(preg_match('/\A[0-9]{4}\z/', $value) === 1 && abs((int) $value - (int) $label) <= 5,
                     'Year distractors should be plausible neighbors.');
             }
@@ -153,7 +167,7 @@ try {
         ['Abend Gleis', ['Fahrgast']], ['FAHRGAST', []], ['Abend-Gleis', ['Fahrgast']], ['abendgleis', ['Fahrgast']],
         ['Kran & Kiesel', ['Schotter']], ['Kran-Kiesel', []],
         ['Sonnenpunkt', []], ['Sonnen Punkt', []],
-        ['MÖWEN Funk', []], ['möwen-funk', []],
+        ['Café', []], ["Cafe\u{0301}", []],
         ['Brückenlicht', [' KRAN + KIESEL ', "\r\nSonnenpunkt"]],
     ];
     $rows = [];
@@ -163,6 +177,36 @@ try {
         $rows[] = ['id' => "test-$i", 'title' => "Aufnahme $i", 'artist' => $artist,
             'releaseYear' => 2000, 'clipFile' => $name($file), 'artistAliases' => $aliases];
     }
+
+    // The eleven different titles have only three mutually distinct sets of aliases.
+    $variants = [];
+    $aliases = ['MÖWEN Funk', "ｍｏ\u{0308}ｗｅｎ-funk", 'ガラス', 'ｶﾞﾗｽ', 'Abend'];
+    foreach ($rows as $i => $row) {
+        $variants[] = [...$row, 'titleAliases' => [$aliases[$i % count($aliases)]]];
+    }
+    $write('catalog.json', json_encode($variants, JSON_THROW_ON_ERROR));
+    catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'vier eindeutige');
+
+    $yearChoice = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
+    $currentYear = (int) gmdate('Y');
+    foreach ([2000, $currentYear] as $year) {
+        $oneYear = array_map(static fn (array $row): array => [...$row, 'releaseYear' => $year], $rows);
+        $write('catalog.json', json_encode($oneYear, JSON_THROW_ON_ERROR));
+        foreach ($catalog->prepare($yearChoice) as $round) {
+            $years = array_column($round['options']['year'], 'label', 'id');
+            catalogCheck(count($years) === 4 && count(array_unique($years)) === 4
+                && $years[$round['correctOptions']['year']] === (string) $year
+                && min($years) >= $year - 5 && max($years) <= min($year + 5, $currentYear),
+                'A single catalog year needs three different neighbors within five years, none in the future.');
+        }
+    }
+    $future = $rows;
+    $future[10]['releaseYear'] = $currentYear + 1;
+    $write('catalog.json', json_encode($future, JSON_THROW_ON_ERROR));
+    $songs = array_column($catalog->prepare($yearChoice), 'song');
+    catalogCheck(count($songs) === 10 && !in_array('test-10', array_column($songs, 'id'), true),
+        'A song with a future release year cannot supply a valid year choice.');
+
     $watch = 'https://www.youtube.com/watch?v=aBcD_eF-1gH';
     $videoLinks = [
         ['https://www.youtube.com/watch?other=1&v=aBcD_eF-1gH', $watch],
@@ -183,6 +227,9 @@ try {
     // Use IDs to inspect several snapshots independent of the shuffled order.
     $boards = [];
     foreach ($catalog->prepare($artistChoice) as $round) {
+        $labels = array_column($round['options']['artist'], 'label');
+        catalogCheck(count(array_intersect($labels, ['Café', "Cafe\u{0301}"])) === 1,
+            'Both spellings of Café represent one choice, even among distractors.');
         $boards[$round['song']['id']] = $round;
     }
     catalogCheck(count($boards) === 10 && !isset($boards['test-10']), 'Only songs with a valid board belong in the pool.');
