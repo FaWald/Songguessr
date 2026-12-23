@@ -1,9 +1,10 @@
 import type { APIResponse } from '@playwright/test';
 import type { RoomState } from '../../src/protocol';
 import {
-  advanceRoomTime, currentRound, expect, firstPreload, lobbyTimer, openRematch, roomURL, scores, songForRound, test,
+  advanceRoomTime, clickAction, currentRound, enterRoom, expect, firstPreload, lobbyTimer, openRematch, readyBoth,
+  roomURL, scores, songForRound, test,
 } from './game-fixture';
-import type { GameApi } from './game-fixture';
+import type { GameApi, PlayerBrowser } from './game-fixture';
 
 async function enterPlaying(lena: GameApi, ben: GameApi, preload: RoomState) {
   expect(preload.phase).toBe('preload');
@@ -153,12 +154,13 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
       expect(played.size).toBe(10);
 
       const invite = roomURL(site.baseURL, room);
+      const sharedFirst = [/Platz 1\s*Lena.*5 Pkt\./, /Platz 1\s*Ben.*5 Pkt\./];
       await Promise.all([lena, ben].map(async ({ page }) => {
         await page.goto(invite);
         await expect(page.getByRole('heading', { name: 'Geteilter Sieg' })).toBeVisible();
         await expect(page.getByText('Lena und Ben gewinnen die Partie.')).toBeVisible();
         await expect(page.getByRole('heading', { name: 'Rangliste' })).toBeVisible();
-        await expect(page.getByRole('listitem')).toHaveText([/Platz 1\s*Lena.*5 Pkt\./, /Platz 1\s*Ben.*5 Pkt\./]);
+        await expect(page.getByRole('listitem')).toHaveText(sharedFirst);
       }));
       await openRematch(lena, ben, room);
       for (const [player, identity] of [[lena, created.me], [ben, joined.me]] as const) {
@@ -169,8 +171,93 @@ test('Concurrent correct tips award one winner; stale and cross-room tips do not
         });
         expect(lobby.players.map(({ id, ready }) => [id, ready])).toEqual([[created.me, false], [joined.me, false]]);
         expect(scores(lobby)).toEqual({ Lena: 0, Ben: 0 });
+        const previous = player.page.getByRole('group', { name: 'Rangliste der letzten Partie' });
+        await previous.getByText('Rangliste der letzten Partie').click();
+        await expect(previous.getByRole('heading', { name: 'Geteilter Sieg' })).toBeVisible();
+        await expect(previous.getByRole('listitem')).toHaveText(sharedFirst);
+        await expect(player.page.getByText('Letzte Auflösung · Runde 10')).toBeVisible();
       }
       await expect(lobbyTimer(lena.page)).toHaveCount(0);
       expect(scores(await cora.api.status(other.code))).toEqual({ Cora: 0 });
     });
   });
+
+test('Ben can read a missed finale in the rematch lobby; Carla and a replacement named Ben cannot', async ({ site }) => {
+  const [lena, ben, carla, replacement] = await Promise.all([site.player(), site.player(), site.player(), site.player()]);
+  const { code: room, me: benId } = await enterRoom(lena, ben);
+  const invite = roomURL(site.baseURL, room);
+  const newcomers = [carla.api, replacement.api];
+  await lena.page.getByRole('radio', { name: '10 Sekunden' }).click();
+  await expect(ben.page.getByText(/10 Sekunden Antwortzeit/)).toBeVisible();
+  await readyBoth(lena, ben);
+  await advanceRoomTime(room, 15_000, [lena.api, ben.api], newcomers);
+  await expect.poll(async () => (await lena.api.status(room)).phase).toBe('countdown');
+  await advanceRoomTime(room, 3_500, [lena.api, ben.api], newcomers);
+  const first = currentRound(await ben.api.status(room));
+  const title = first.options.title!.find(option => option.label === 'Nachtbus')!.id;
+  for (const [player, artist] of [[lena, 'Mein privater Tipp'], [ben, 'Neon Hafen']] as const) {
+    const result = await player.api.action({ action: 'guess', room, roundId: first.id, answers: { title, artist } });
+    expect(result.guess).toBe('saved');
+  }
+
+  // Ben misses both the reveal and the finale, including all status replies during those phases.
+  await ben.page.goto('about:blank');
+  await advanceRoomTime(room, 70_000, [lena.api], [ben.api, ...newcomers]);
+  await expect(lena.page.getByText('Falsch', { exact: true })).toBeVisible();
+  await lena.page.getByRole('button', { name: 'Partie vorzeitig beenden' }).click();
+  const { state: finale } = await clickAction(lena.page, 'Zum Finale', 'finishEarly');
+  expect(scores(finale)).toEqual({ Lena: 0, Ben: 2 });
+  await advanceRoomTime(room, 10_000, [lena.api], [ben.api, ...newcomers]);
+  const { state: lobby } = await clickAction(lena.page, 'Revanche', 'rematch');
+  expect(lobby).toMatchObject({ code: room, round: null, answerSeconds: 10, lobbyEndsAt: null });
+  expect(lobby.players.map(player => player.consented)).toEqual([false, false]);
+  expect(scores(lobby)).toEqual({ Lena: 0, Ben: 0 });
+
+  await ben.page.goto(invite);
+  const standings = ben.page.getByRole('group', { name: 'Rangliste der letzten Partie' });
+  await expect(standings).toBeVisible();
+  await standings.getByText('Rangliste der letzten Partie').click();
+  await expect(standings.getByRole('listitem')).toHaveText([/Platz 1\s*Ben\s*Du.*2 Pkt\./, /Platz 2\s*Lena.*0 Pkt\./]);
+  const back = await ben.api.status(room);
+  expect(back).toMatchObject({ me: benId, previousReveal: { roundId: first.id, winnerId: benId } });
+  expect(JSON.stringify([lobby, back])).not.toMatch(/Mein privater Tipp|Neon Hafen|myAnswers|myFeedback/);
+  await readyBoth(lena, ben);
+  const reveal = ben.page.getByRole('group', { name: 'Letzte Auflösung' });
+  await reveal.getByText('Letzte Auflösung · Runde 1').click();
+  await expect(reveal.getByRole('definition')).toHaveText(['Nachtbus', 'Neonhafen', '2014']);
+  await expect(reveal).toContainText('Ben gewinnt die Runde. +2 Punkte');
+
+  async function join({ page, api }: PlayerBrowser, nickname: string) {
+    await page.goto(invite);
+    await page.getByRole('textbox', { name: 'Spitzname' }).fill(nickname);
+    const { state } = await clickAction(page, 'Beitreten', 'join');
+    for (const view of [state, await api.status(room)]) {
+      expect(view).toMatchObject({ phase: 'lobby', previousStandings: null, previousReveal: null, round: null });
+      expect(JSON.stringify(view)).not.toContain('Neonhafen');
+    }
+    await expect(page.getByRole('region', { name: 'Mitspielende' })).toBeVisible();
+    await expect(page.getByRole('group', { name: /Rangliste der letzten Partie|Letzte Auflösung/ })).toHaveCount(0);
+    return state.me;
+  }
+
+  await join(carla, 'Carla');
+  await expect(lobbyTimer(ben.page)).toHaveCount(0);
+  await expect(standings.getByText('2 Pkt.')).toBeVisible();
+  await expect(reveal.getByText('Nachtbus')).toBeVisible();
+  await ben.page.goto('about:blank');
+  await advanceRoomTime(room, 10_000, [lena.api, carla.api], [ben.api, replacement.api]);
+  await lena.page.getByRole('button', { name: 'Platz freigeben: Ben' }).click();
+  await clickAction(lena.page, 'Ja, Platz freigeben', 'removePlayer');
+  await expectNotMember(ben.api.rawStatus(room));
+  expect(await join(replacement, 'Ben')).not.toBe(benId);
+  expect((await lena.api.status(room)).previousStandings).toEqual(back.previousStandings);
+
+  for (const { page } of [carla, replacement]) await clickAction(page, 'Ton testen & bereit', 'ready');
+  await expect(lobbyTimer(lena.page)).toBeVisible();
+  const next = await firstPreload(room, [lena.api, ...newcomers]);
+  expect(next).toMatchObject({ previousStandings: null, previousReveal: null, answerSeconds: 10, totalRounds: 10 });
+  expect(scores(next)).toEqual({ Lena: 0, Ben: 0, Carla: 0 });
+  expect(currentRound(next).id).not.toBe(first.id);
+  expect((await songForRound(lena.api, next)).title).toBe('Nachtbus');
+  await expect(lena.page.getByRole('group', { name: /Rangliste der letzten Partie|Letzte Auflösung/ })).toHaveCount(0);
+});

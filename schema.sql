@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS sg_rooms (
     round_number TINYINT UNSIGNED NOT NULL DEFAULT 0,
     round_json LONGTEXT NULL,
     previous_reveal_json LONGTEXT NULL,
+    previous_standings_json TEXT NULL,
     start_at BIGINT UNSIGNED NULL,
     ended_at BIGINT UNSIGNED NULL,
     winner_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,

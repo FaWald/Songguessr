@@ -24,7 +24,7 @@ final class Game
     private const EXPIRY_MS = 86_400_000;
     private const ROOM_COLUMNS = 'code, phase, revision, founder_id, host_id, rules_json, answer_seconds,
         lobby_ends_at, catalog_error, round_id, round_number, round_json, start_at, ended_at, winner_id,
-        award, previous_reveal_json, early_finish_at, notice, active_at';
+        award, previous_reveal_json, previous_standings_json, early_finish_at, notice, active_at';
 
     private readonly Catalog $catalog;
 
@@ -321,6 +321,8 @@ final class Game
         $room['notice'] = null;
         $pool = $this->checkCatalog($room);
         if ($pool !== null) {
+            $room['previous_reveal_json'] = null;
+            $room['previous_standings_json'] = null;
             $this->preload($room, $pool, 1, $deadline);
             self::trackEarlyFinish($room, $players, $deadline);
         }
@@ -521,13 +523,18 @@ final class Game
                 if ($rematchAt === null || $now < $rematchAt) {
                     throw new GameError(409, 'rematch_too_early', 'Das Finale bleibt mindestens zehn Sekunden sichtbar.');
                 }
+                if (($payload['rematchAt'] ?? null) !== $rematchAt) {
+                    throw new GameError(409, 'stale_finale', 'Dieses Finale ist nicht mehr aktuell.');
+                }
                 $this->finish($room, 'lobby');
-                $room['previous_reveal_json'] = null;
+                $standings = [];
                 foreach ($players as &$player) {
+                    $standings[] = ['id' => $player['id'], 'nickname' => $player['nickname'], 'score' => $player['score']];
                     $player['score'] = 0;
                     self::resetConsent($player, $room);
                 }
                 unset($player);
+                $room['previous_standings_json'] = self::encode($standings);
                 break;
         }
         return null;
@@ -696,6 +703,22 @@ final class Game
         return $reveal;
     }
 
+    private static function previousResults(array $room, string $me): array
+    {
+        $standings = null;
+        if ($room['phase'] === 'lobby') {
+            // Both the seat number and the nickname can be reused after a release.
+            $standings = isset($room['previous_standings_json']) ? self::decode($room['previous_standings_json']) : [];
+            if (!in_array($me, array_column($standings, 'id'), true)) {
+                return ['previousStandings' => null, 'previousReveal' => null];
+            }
+        }
+        return [
+            'previousStandings' => $standings,
+            'previousReveal' => isset($room['previous_reveal_json']) ? self::decode($room['previous_reveal_json']) : null,
+        ];
+    }
+
     private function state(array $room, array $players, string $me, ?string $windowId = null): array
     {
         $now = $this->now();
@@ -761,7 +784,7 @@ final class Game
                 'clipStatus' => $player['windows']->clipProgress($room['round_id'], $now)['status'],
             ], $players)),
             'round' => $round, 'totalRounds' => $totalRounds, 'notice' => $room['catalog_error'] ?? $room['notice'],
-            'previousReveal' => isset($room['previous_reveal_json']) ? self::decode($room['previous_reveal_json']) : null,
+            ...self::previousResults($room, $me),
         ];
     }
 
@@ -886,11 +909,12 @@ final class Game
             'UPDATE sg_rooms SET phase = ?, revision = ?, host_id = ?, rules_json = ?, answer_seconds = ?,
              lobby_ends_at = ?, catalog_error = ?, round_id = ?, round_number = ?, round_json = ?,
              start_at = ?, ended_at = ?, winner_id = ?, award = ?,
-             previous_reveal_json = ?, early_finish_at = ?, notice = ?, active_at = ? WHERE code = ?',
+             previous_reveal_json = ?, previous_standings_json = ?, early_finish_at = ?, notice = ?, active_at = ? WHERE code = ?',
             [$room['phase'], $room['revision'], $room['host_id'], $room['rules_json'], $room['answer_seconds'],
                 $room['lobby_ends_at'], $room['catalog_error'], $room['round_id'], $room['round_number'], $room['round_json'],
                 $room['start_at'], $room['ended_at'], $room['winner_id'], $room['award'],
-                $room['previous_reveal_json'], $room['early_finish_at'], $room['notice'], $room['active_at'], $room['code']]
+                $room['previous_reveal_json'], $room['previous_standings_json'], $room['early_finish_at'],
+                $room['notice'], $room['active_at'], $room['code']]
         );
     }
 
