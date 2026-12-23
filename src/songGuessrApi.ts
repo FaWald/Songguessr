@@ -56,7 +56,26 @@ async function readRoom(response: Response): Promise<RoomResponse> {
   return result;
 }
 
+type GameWindow = { windowId: string; windowVersion: number };
+
+function gameWindow(): GameWindow {
+  const fresh = { windowId: crypto.randomUUID(), windowVersion: 1 };
+  if (typeof window === 'undefined') return fresh;
+
+  // Only reuse this tab's history entry on a reload. A duplicated tab may inherit the entry.
+  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  const previous: GameWindow | undefined = history.state?.songGuessrWindow;
+  const current = navigation?.type === 'reload' && previous
+    ? { windowId: previous.windowId, windowVersion: previous.windowVersion + 1 }
+    : fresh;
+  try {
+    history.replaceState({ ...history.state, songGuessrWindow: current }, '');
+  } catch { /* The session still owns the seat when history storage is unavailable. */ }
+  return current;
+}
+
 export class SongGuessrApi {
+  private readonly gameWindow = gameWindow();
   private token: SessionResponse | null = null;
   private pendingSession: Promise<SessionResponse> | null = null;
 
@@ -99,7 +118,7 @@ export class SongGuessrApi {
     return this.withSession(signal, session => this.request(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, ...this.gameWindow }),
     }, signal, timeout, readRoom));
   }
 

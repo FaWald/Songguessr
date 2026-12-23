@@ -18,7 +18,7 @@ Voraussetzungen: Node.js 22.12+ (oder 20.19+), PHP 8.3+ mit `PDO`, `pdo_mysql`, 
    npm run dev
    ```
 
-4. `http://127.0.0.1:5173/` öffnen. Für zwei Testpersonen zwei unabhängige Browserprofile oder zwei unterschiedliche Browser verwenden. Fenster desselben Profils teilen sich eine Spieleridentität.
+4. `http://127.0.0.1:5173/` öffnen. Für zwei Testpersonen zwei unabhängige Browserprofile oder zwei unterschiedliche Browser verwenden. Spielfenster desselben Profils teilen sich im Raum einen Platz mit Namen und Punktestand. Jedes Fenster zählt bis zehn Sekunden nach seinem letzten Kontakt. Erst wenn kein Fenster mehr verbunden ist, erscheint der Platz als „Offline“.
 
 Vite leitet lokal die relativen `api/*.php`-Aufrufe an PHP weiter. Node.js und der Vite-Server gehören **nicht** auf das Produktivhosting.
 
@@ -39,7 +39,7 @@ Lokal mit `npm run package:ispconfig` bauen. Das Ergebnis ist `release/songguess
    │   └── api/{session,status,action,clip}.php
    └── private/                   ← nicht per HTTP erreichbar
        ├── config.php
-       ├── Game.php, Catalog.php, ClipInspector.php, GameError.php, Http.php
+       ├── Game.php, PlayerWindows.php, Catalog.php, ClipInspector.php, GameError.php, Http.php
        ├── catalog.demo.json
        └── demo-clips/
    ```
@@ -52,7 +52,7 @@ Der Produktionsbuild enthält eine Content Security Policy (CSP): Skripte, Style
 
 ## Eigene oder lizenzierte Clips
 
-Demodaten und echte Partien nicht vermischen. Mindestens zehn unterschiedliche, lesbare Clips bereitstellen; weitere sind als Ersatz bei Ladefehlern sinnvoll.
+Demodaten und echte Partien nicht vermischen. Mindestens zehn verschiedene spielbare Songs bereitstellen. Weitere Aufnahmen dienen als Reserve bei Ladefehlern.
 
 Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare Optionen aus dem Katalog. Die Prüfung berücksichtigt alle Aliase. Ein „é“ und ein „e“ mit getrenntem Akzent gelten bei Auswahl und eigener Eingabe als gleich. Bei der Auswahl ignoriert die Prüfung zusätzlich Satzzeichen, Wortabstände und Zeichenbreite.
 
@@ -76,6 +76,10 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
    ```
 
    Für `releaseYear` zählt die Erstveröffentlichung **der gehörten Aufnahme**. `titleAliases`, `artistAliases` und ein HTTPS-`youtubeUrl` sind optional. Der YouTube-Link ist nach der Auflösung sichtbar und wird nie als Audioquelle verwendet.
+
+   Für einen zweiten Ausschnitt derselben Aufnahme kopierst du den Eintrag, behältst die `id` (hier `song-001`) und änderst nur `clipFile`, etwa in `clip-002.mp3`.
+
+   Einträge mit derselben `id`, derselben Datei oder derselben Kombination aus Titel, Interpret und Jahr zählen pro Partie nur einmal. Für diese Kombination werden `title` und `artist` wie bei der Auswahl bereinigt. Aliase bleiben dabei unberücksichtigt. Eine Neuaufnahme mit anderem Interpreten oder Jahr zählt mit eigener `id` und Datei separat.
 3. In `private/config.php` `catalogFile` auf `__DIR__ . '/catalog.json'`, `clipDir` auf `__DIR__ . '/clips'` und `demo` auf `false` setzen.
 4. Als Site-Benutzer vom Verzeichnis oberhalb von `web/` prüfen:
 
@@ -84,6 +88,22 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
    ```
 
    Die tatsächlichen PHP-FPM-Rechte anschließend mit Spielstart und einer `200`-Antwort auf `api/clip.php` überprüfen. Defekte Dateien lassen sich in der Vorladephase für alle wertungsfrei ersetzen. Reicht der Vorrat nach Clip-Ausfällen nicht mehr für zehn Runden, spielt ihr die übrigen Clips weiter und seht die kürzere Rundenzahl. Es gibt keine externe Ersatzquelle.
+
+5. Die Zahl verschiedener spielbarer Songs für die Standardregeln prüfen. Für andere Regeln die Werte in `$rules` anpassen (`choice` für A/B/C/D, `text` für Eingabe, `off` für Aus):
+
+   ```sh
+   php -r '
+   require "private/GameError.php";
+   require "private/Catalog.php";
+   $catalog = new Catalog("private/catalog.json", "private/clips");
+   $rules = ["title" => "choice", "artist" => "text", "year" => "off"];
+   try {
+       echo count($catalog->prepare($rules)), " verschiedene spielbare Songs\n";
+   } catch (GameError $error) {
+       fwrite(STDERR, $error->getMessage() . "\n");
+       exit(1);
+   }'
+   ```
 
 Die Katalogprüfung überspringt defekte Clips und Aufnahmen mit eingebettetem Titel, Interpreten oder Cover. Technische Angaben wie der Encoder bleiben zulässig. Im privaten PHP-Fehlerprotokoll stehen unter `[SongGuessr Katalog]` die Nummer des Eintrags, die vorhandene ID, der Dateiname und der Grund. Die Prüfung verändert keine Dateien. Entferne verräterische Tags in einer Kopie und ersetze damit den Clip im privaten Verzeichnis.
 

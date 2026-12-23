@@ -57,9 +57,9 @@ function deferred<T>() {
 function state(phase: Phase, revision: number, startAt: number | null = null): RoomState {
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', hostId: 'p1',
-    rules: { title: 'choice', artist: 'text', year: 'off' }, answerSeconds: 15,
-    players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, score: 0, clipStatus: 'waiting' }],
-    round: phase === 'lobby' ? null : {
+    rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null,
+    players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, onlineWindows: 1, score: 0, clipStatus: 'waiting' }],
+    round: phase === 'lobby' || phase === 'finale' ? null : {
       id: ROUND, number: 1, startAt, answerEndsAt: null, myAnswers: null, options: {},
       reveal: phase === 'reveal'
         ? { winnerId: 'p1', winnerNickname: 'Ada', points: 2, title: 'Title', artist: 'Artist', releaseYear: 2001 }
@@ -129,7 +129,7 @@ afterEach(() => {
 
 describe('multiplayer playback', () => {
   it.each([10, 15, 20, 30, 45, 60] as const)('closes the %i-second selection and its loop while status is stalled', async seconds => {
-    const startAt = EPOCH + 1_000;
+    const startAt = EPOCH + 3_500;
     const current = () => {
       const room = serverNow() < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt);
       room.rules = { title: 'off', artist: 'off', year: 'choice' };
@@ -148,7 +148,7 @@ describe('multiplayer playback', () => {
     game.client.followInvite(ROOM);
     await tick();
     await game.client.enableAudio();
-    await tick(1_000);
+    await tick(3_500);
     expect(game.view).toMatchObject({ canGuess: true, answerSecondsLeft: seconds });
     const [clip] = game.context.sources;
     await tick(seconds * 1_000 - 1_300);
@@ -170,7 +170,7 @@ describe('multiplayer playback', () => {
   });
 
   it('opens guesses from the audio timeline while a status poll is stalled and stops before publishing reveal', async () => {
-    const startAt = EPOCH + 650;
+    const startAt = EPOCH + 3_500;
     const staleStatus = deferred<Response>();
     let statusCount = 0;
     let guesses = 0;
@@ -192,13 +192,13 @@ describe('multiplayer playback', () => {
     game.client.followInvite(ROOM);
     await tick();
     expect(calls.find(call => call.body.action === 'clipLoaded')?.body).toMatchObject({ room: ROOM, roundId: ROUND, ok: true });
-    expect(game.view).toMatchObject({ countdownSeconds: 1, audioEnabled: false, canGuess: false });
+    expect(game.view).toMatchObject({ countdownSeconds: 4, audioEnabled: false, canGuess: false });
 
     expect(await game.client.enableAudio()).toBe(true);
     const [clip] = context.sources;
     expect(clip.loop).toBe(true);
-    expect(clip.start).toHaveBeenCalledExactlyOnceWith(0.65, 0);
-    await tick(649);
+    expect(clip.start).toHaveBeenCalledExactlyOnceWith(3.5, 0);
+    await tick(3_499);
     expect(game.view.canGuess).toBe(false);
     await game.client.guess({ title: 'no' });
     expect(guesses).toBe(0);
@@ -206,14 +206,14 @@ describe('multiplayer playback', () => {
     await tick(1);
     expect(game.view).toMatchObject({ countdownSeconds: 0, canGuess: true, room: { phase: 'countdown' } });
 
-    await game.client.guess({ title: 'wrong choice' });
+    await game.client.guess({ title: 'Wrong', artist: 'Artist' });
     expect(game.view.guessFeedback).toBe('Noch nicht richtig.');
     await tick(500);
     expect(statusCount).toBe(2);
     expect(context.sources).toEqual([clip]);
     expect(clip.stop).not.toHaveBeenCalled();
 
-    const winningGuess = game.client.guess({ title: 'right choice' });
+    const winningGuess = game.client.guess({ title: 'Title', artist: 'Artist' });
     expect(game.view.guessing).toBe(true);
     win.resolve(reply(state('reveal', 7, startAt), 'won'));
     await winningGuess;
@@ -224,6 +224,7 @@ describe('multiplayer playback', () => {
     staleStatus.resolve(reply({ ...state('playing', 6, startAt), serverTime: serverNow() + 1_000 }));
     await tick();
     expect(game.view.room?.phase).toBe('reveal');
+    expect(game.view.canGuess).toBe(false);
     expect(context.sources).toEqual([clip]);
   });
 
@@ -456,6 +457,32 @@ describe('multiplayer playback', () => {
 });
 
 describe('room and session lifecycle', () => {
+  it.each(['lobby', 'preload', 'countdown', 'playing', 'reveal', 'finale'] as const)(
+    'measures the interval between status request starts during %s', async phase => {
+      const starts: number[] = [];
+      const startAt = phase === 'countdown' ? EPOCH + 3_500 : phase === 'playing' ? EPOCH : null;
+      serve(({ url, body }) => {
+        if (body.action === 'clipLoaded') return reply(state(phase, 1, startAt));
+        if (url !== 'api/status.php') return;
+        starts.push(performance.now());
+        return new Promise<Response>(resolve => setTimeout(() => resolve(reply(state(phase, 1, startAt))), 150));
+      });
+      makeClient().client.followInvite(ROOM);
+      await tick(3_000);
+
+      expect(starts.length).toBeGreaterThan(1);
+      for (let i = 1; i < starts.length; i++) {
+        const interval = starts[i] - starts[i - 1];
+        if (phase === 'playing') {
+          expect(interval).toBeGreaterThanOrEqual(300);
+          expect(interval).toBeLessThanOrEqual(500);
+        } else {
+          expect(interval).toBeGreaterThan(500);
+        }
+      }
+    },
+  );
+
   it('initializes an invite before authentication with no playable state', () => {
     expect(initialSongGuessrView(inviteFromSearch('?raum=%20abc123%20'))).toEqual({
       inviteCode: ROOM, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,
@@ -513,7 +540,9 @@ describe('room and session lifecycle', () => {
     const game = makeClient();
     const old = game.client.create('Host');
     await tick();
-    expect(calls.find(call => call.body.action === 'create')?.body).toEqual({ action: 'create', nickname: 'Host' });
+    expect(calls.find(call => call.body.action === 'create')?.body).toEqual({
+      action: 'create', nickname: 'Host', windowId: expect.any(String), windowVersion: 1,
+    });
     await game.client.join('Guest', ' new456 ');
     expect(calls.find(call => call.body.action === 'create')?.init.signal?.aborted).toBe(true);
     creating.resolve(reply(state('lobby', 999)));

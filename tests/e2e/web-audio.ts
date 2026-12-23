@@ -96,8 +96,10 @@ export interface ListeningPlayer {
 export async function firstSound(players: ListeningPlayer[], serverStartAt: number) {
   const times = await Promise.all(players.map(async ({ page, clipIndex }) => {
     const firstEditable = await page.waitForFunction(index => {
-      const fields = document.querySelectorAll('form[aria-label="Dein Tipp"] :is(input, button[type="submit"])');
-      if (fields.length < 2 || [...fields].some(field => field.matches(':disabled')
+      const fields = [...document.querySelectorAll(
+        'form[aria-label="Dein Tipp"] :is(input:not([type="hidden"]), button[type="submit"])',
+      )];
+      if (!fields.some(field => field.matches('input')) || fields.some(field => field.matches(':disabled, [readonly]')
         || field.closest('[aria-disabled="true"]'))) return null;
       return { clip: window.songGuessrAudioTrace()[index] };
     }, clipIndex, { timeout: 8_000 });
@@ -121,12 +123,12 @@ export async function firstSound(players: ListeningPlayer[], serverStartAt: numb
   expect(Math.max(...times) - Math.min(...times), 'Scheduled starts in the two browsers (ms)').toBeLessThan(300);
 }
 
-export async function afterNaturalLoop(page: Page, clipIndex: number) {
+export async function afterNaturalLoop(page: Page, clipIndex: number, loops = 1) {
   const initial = (await audioTrace(page))[clipIndex];
-  const wrapped = await page.waitForFunction(index => {
+  const wrapped = await page.waitForFunction(({ index, loops }) => {
     const clip = window.songGuessrAudioTrace()[index];
-    return clip && clip.contextTime - clip.start.when + clip.start.offset > clip.duration;
-  }, clipIndex, { timeout: Math.ceil(initial.duration * 1_000) + 5_000 });
+    return clip && clip.contextTime - clip.start.when + clip.start.offset > loops * clip.duration;
+  }, { index: clipIndex, loops }, { timeout: Math.ceil(loops * initial.duration * 1_000) + 5_000 });
   await wrapped.dispose();
   const trace = await audioTrace(page);
   expect(trace).toHaveLength(clipIndex + 1);

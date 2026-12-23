@@ -32,6 +32,8 @@ async function json<T>(response: APIResponse): Promise<T> {
 }
 
 export class GameApi {
+  private window: { windowId?: string; windowVersion?: number } = {};
+
   private constructor(
     readonly context: BrowserContext,
     readonly baseURL: string,
@@ -47,6 +49,16 @@ export class GameApi {
     expect(session.demo, 'Use the provisioned site with the local demo catalog').toBe(true);
     expect(session.csrf).toBeTruthy();
     return new GameApi(context, baseURL, session.csrf, cookie);
+  }
+
+  followPage(page: Page) {
+    // API checks on behalf of this page must not introduce an extra connected tab.
+    page.on('request', request => {
+      if (request.method() === 'POST' && /\/api\/(action|status)\.php$/.test(request.url())) {
+        const { windowId, windowVersion } = request.postDataJSON();
+        Object.assign(this.window, { windowId, windowVersion });
+      }
+    });
   }
 
   async onRaceServer() {
@@ -66,6 +78,7 @@ export class GameApi {
     const peer = await GameApi.connect(this.context, url.href,
       cookies.map(({ name, value }) => `${name}=${value}`).join('; '));
     expect(peer.csrf, 'The race listener must use the same PHP session storage').toBe(this.csrf);
+    peer.window = this.window;
     return peer;
   }
 
@@ -77,7 +90,7 @@ export class GameApi {
         'X-CSRF-Token': this.csrf,
         ...(this.cookie ? { Cookie: this.cookie } : {}),
       },
-      data,
+      data: { ...this.window, ...data },
     });
   }
 
@@ -198,7 +211,9 @@ export const test = playwrightTest.extend<{ site: Site }>({
           });
           await installAudioProbe(context);
           const api = await GameApi.connect(context, baseURL);
-          return { page: await context.newPage(), api, clipRequests, clipResponses };
+          const page = await context.newPage();
+          api.followPage(page);
+          return { page, api, clipRequests, clipResponses };
         },
       });
     } finally {
