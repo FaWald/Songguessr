@@ -16,6 +16,12 @@ const RULE_MODES: RuleMode[] = ['off', 'choice', 'text'];
 const RULE_LABELS = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
 const TIP_FEEDBACK = { correct: 'Richtig', late: 'Richtig, aber zu spät', wrong: 'Falsch', incomplete: 'Unvollständig' };
+const ANSWER_STATUS = {
+  pending: 'Änderung ausstehend …',
+  saved: 'Gesichert',
+  interrupted: 'Übertragung unterbrochen – Änderung unbestätigt',
+  rejected: 'Änderung abgelehnt',
+};
 const PHASE_LABELS = {
   lobby: 'Lobby',
   preload: 'Vorladen',
@@ -594,12 +600,18 @@ function TipDock({ controller, timed }: { controller: Controller; timed: boolean
   }, []);
 
   if (timed) {
+    const status = controller.answerStatus;
     return (
       <div className="tip-dock" ref={dockRef}>
         <strong className="answer-clock" role="timer" aria-label="Verbleibende Antwortzeit">
           Noch {controller.answerSecondsLeft ?? '–'} s
         </strong>
-        <p role="status">{guessing ? 'Wird gespeichert …' : controller.room?.round?.myAnswers ? 'Gesichert' : 'Automatische Abgabe'}</p>
+        <p className="answer-status" role="status">
+          {status === 'pending' && <span className="spinner" aria-hidden="true" />}
+          {status === 'saved' && <Icon name="check" size={18} />}
+          {(status === 'interrupted' || status === 'rejected') && <Icon name="alert" size={18} />}
+          {status ? ANSWER_STATUS[status] : 'Automatische Abgabe'}
+        </p>
       </div>
     );
   }
@@ -615,6 +627,16 @@ function TipDock({ controller, timed }: { controller: Controller; timed: boolean
       </button>
     </div>
   );
+}
+
+function LastConfirmedAnswers({ room, categories }: { room: RoomState; categories: Category[] }) {
+  const saved = room.round?.myAnswers;
+  if (!saved) return <p className="personal-tip">Noch keine Antwort bestätigt.</p>;
+  const labels = categories.map(category => {
+    const value = saved[category];
+    return room.round?.options[category]?.find(option => option.id === value)?.label ?? (value || '–');
+  });
+  return <p className="personal-tip">Zuletzt bestätigt: <strong>{labels.join(' · ')}</strong></p>;
 }
 
 function RoundDeck({ room, controller }: { room: RoomState; controller: Controller }) {
@@ -712,6 +734,7 @@ function RoundDeck({ room, controller }: { room: RoomState; controller: Controll
             </div>
           ))}
         </div>
+        {controller.pendingAnswers && <LastConfirmedAnswers room={room} categories={categories} />}
         <TipDock controller={controller} timed={timed} />
       </form>
     </div>
