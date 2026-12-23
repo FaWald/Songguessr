@@ -229,7 +229,10 @@ final class Http
             PDO::ATTR_STRINGIFY_FETCHES => false,
         ]);
 
-        return new Game($pdo, $config);
+        $orderSongs = PHP_SAPI === 'cli-server' && $config['allowInsecureLocal'] && $config['demo']
+            ? ($config['orderSongs'] ?? null)
+            : null;
+        return new Game($pdo, $config, orderSongs: $orderSongs);
     }
 
     public static function sendJson(array $payload, int $status = 200): void
