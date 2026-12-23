@@ -126,4 +126,33 @@ function gameTestTimedSelection(Game $game, int &$now, array &$rooms, string $le
             && (array) $late['state']['round']['myAnswers'] === $correct,
             'Each player must see their own verdict and the late change must not replace the accepted answer.');
     }
+
+    foreach ([15_000, 15_001] as $lateAt) {
+        ['code' => $code, 'round' => $round] = gameTestChoiceCountdown($game, $rooms, $lena, $ben, $year, 15);
+        $answer = ['year' => array_column($round['options']->year, 'id', 'label')['2014']];
+        $change = static fn(string $who, array $answers): array => $game->action($who,
+            ['action' => 'guess', 'room' => $code, 'roundId' => $round['id'], 'answers' => $answers]);
+        $now = $round['startAt'] + 3_000;
+        $change($ben, $answer); // Ben loses contact immediately after this save.
+        $now = $round['startAt'] + 14_999;
+        $visible = $game->status($lena, $code)['state'];
+        gameTestCheck($visible['round']['myAnswers'] === null && $visible['round']['reveal'] === null
+            && !isset($visible['round']['myFeedback']) && array_column($visible['players'], 'score') === [0, 0],
+            'The saved answer and lead of an offline player must stay private until the deadline.');
+        $confirmation = $change($lena, $answer);
+        $public = json_encode([$visible, $confirmation], JSON_THROW_ON_ERROR);
+        gameTestCheck(!str_contains($public, '"hit":') && !str_contains($public, '"responses":'),
+            'The status and confirmation must not expose hit times or other players’ answers.');
+
+        $now = $round['startAt'] + $lateAt;
+        $late = $change($lena, []);
+        $end = $late['state'];
+        gameTestCheck($confirmation['guess'] === 'saved' && $confirmation['state']['round']['reveal'] === null
+            && !isset($confirmation['state']['round']['myFeedback']) && $late['guess'] === 'closed'
+            && (array) $end['round']['myAnswers'] === $answer && $end['round']['myFeedback'] === 'late',
+            "A deletion at $lateAt ms must leave the answer accepted at 14,999 ms intact.");
+        gameTestCheck(!$end['players'][1]['online'] && $end['round']['reveal']['winnerNickname'] === 'Ben'
+            && array_column($end['players'], 'score') === [0, 1],
+            'The first correct answer still wins while its owner is offline.');
+    }
 }
