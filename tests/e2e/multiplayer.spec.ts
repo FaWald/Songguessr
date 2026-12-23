@@ -459,6 +459,16 @@ test('Nachtbus loops after a wrong tip; the right mixed tip stops both browsers 
     });
   });
 
+async function expectInputWin(lena: PlayerBrowser, ben: PlayerBrowser, info: TestInfo,
+  song: Awaited<ReturnType<typeof songForRound>>, points: number) {
+  await Promise.all([lena, ben].map(async ({ page }) => {
+    await expect(page.getByRole('region', { name: 'Treffer!' })).toBeVisible();
+    expect((await audioTrace(page))[0].stops, 'Audio must stop by the time the result appears').toHaveLength(1);
+    await expectReveal(page, song.title, song.artist, song.releaseYear, points);
+  }));
+  return recordStops(lena, ben, info);
+}
+
 test('Pure year mode keeps the same audio and editable year after multiple incorrect years',
   async ({ site }, info) => {
     const [lena, ben] = await Promise.all([site.player(), site.player()]);
@@ -493,20 +503,70 @@ test('Pure year mode keeps the same audio and editable year after multiple incor
       expect(wrong.state.phase).toBe('playing');
       expect(scores(wrong.state)).toEqual({ Lena: 0, Ben: 0 });
       await expect(wrongTip(ben.page)).toBeVisible();
+      await expect(wrongTip(lena.page)).toBeHidden();
+      await expect(year(ben.page)).toBeEditable();
+      await expect(button(ben.page, 'Tipp abgeben')).toBeEnabled();
     }
-    await Promise.all([afterNaturalLoop(lena.page, 0), afterNaturalLoop(ben.page, 0)]);
+    await Promise.all([afterNaturalLoop(lena.page, 0, 2), afterNaturalLoop(ben.page, 0, 2)]);
     await expect(year(ben.page)).toHaveValue(String(wrongYears[1]));
+    await expect(year(ben.page)).toBeEditable();
     await expect(wrongTip(lena.page)).toBeHidden();
     await expect(button(ben.page, 'Tipp abgeben')).toBeEnabled();
     await Promise.all([expectVisibleScores(lena.page, 0, 0), expectVisibleScores(ben.page, 0, 0)]);
 
     await year(lena.page).fill(String(song.releaseYear));
     expect((await submitTip(lena.page)).guess).toBe('won');
-    await Promise.all([
-      recordStops(lena, ben, info),
-      ...[lena, ben].map(({ page }) => expectReveal(page, song.title, song.artist, song.releaseYear, 1)),
-    ]);
+    const clips = await expectInputWin(lena, ben, info, song, 1);
+    for (const clip of clips) {
+      expect(clip.stops[0].contextTime - clip.start.when, 'The same source plays through two loops').toBeGreaterThan(2 * clip.duration);
+    }
     for (const player of [lena, ben]) expectLocalClips(player, lobby.code, [currentRound(state).id]);
+  });
+
+test('Only a complete title, artist and year in a single input guess win three points',
+  async ({ site }, info) => {
+    const [lena, ben] = await Promise.all([site.player(), site.player()]);
+    const { code } = await enterRoom(lena, ben);
+    for (const name of ['Songtitel', 'Erscheinungsjahr']) {
+      const input = lena.page.getByRole('group', { name, exact: true }).getByRole('radio', { name: 'Eingabe' });
+      await input.click();
+      await expect(input).toBeChecked();
+    }
+    await readyBoth(lena, ben);
+    const { state } = await clickAction(lena.page, 'Spiel starten', 'start');
+    expect(state.rules).toEqual({ title: 'text', artist: 'text', year: 'text' });
+    const song = await songForRound(ben.api, state);
+    expect(song).toMatchObject({ title: 'Nachtbus', artist: 'Neonhafen', releaseYear: 2014 });
+    const scheduled = await duringCountdown(lena, ben, code);
+    await firstSound([{ page: lena.page, clipIndex: 0 }, { page: ben.page, clipIndex: 0 }], scheduled);
+
+    const title = tip(lena.page).getByRole('textbox', { name: 'Songtitel' });
+    for (const [name, band, value] of [
+      ['Nacht Bus', '', ''],
+      ['', 'Neon Hafen', '2014'],
+      ['Nacht Bus', 'Neon Hafen', '14'],
+      ['Nacht Bus', 'Neon Hafen', '2013'],
+    ]) {
+      await title.fill(name);
+      await artist(lena.page).fill(band);
+      await year(lena.page).fill(value);
+      const attempt = await submitTip(lena.page);
+      expect(attempt.guess).toBe('wrong');
+      expect(attempt.state.phase).toBe('playing');
+      expect(scores(attempt.state)).toEqual({ Lena: 0, Ben: 0 });
+      await expect(wrongTip(lena.page)).toBeVisible();
+      await expect(wrongTip(ben.page)).toBeHidden();
+    }
+
+    await year(lena.page).fill('2014');
+    const [submission, result] = await Promise.all([
+      lena.page.waitForRequest('**/api/action.php'),
+      submitTip(lena.page),
+    ]);
+    expect(submission.postDataJSON().answers).toEqual({ title: 'Nacht Bus', artist: 'Neon Hafen', year: '2014' });
+    expect(result.guess).toBe('won');
+    expect(scores(result.state)).toEqual({ Lena: 3, Ben: 0 });
+    await expectInputWin(lena, ben, info, song, 3);
   });
 
 test('Ben restores audio while reconnecting without replaying the round Lena solved', async ({ site }) => {

@@ -75,14 +75,22 @@ catalogCheck(!Catalog::correct($sample, $mixed, [...$right, 'artist' => 'andere 
 catalogCheck(!Catalog::correct($sample, $mixed, [...$right, 'title' => 'Nachtbus']), 'Choice labels are not IDs.');
 catalogCheck(!Catalog::correct($sample, $mixed, ['title' => $right['title']]), 'Active answers cannot be absent.');
 catalogCheck(!Catalog::correct($sample, [], []), 'Empty rules cannot win a round.');
-$rightText = ['title' => '  nacht  bus ', 'artist' => 'Neon Hafen', 'year' => (string) $sample['song']['releaseYear']];
-catalogCheck(Catalog::correct($sample, $text, $rightText), 'Configured title and artist aliases should match.');
-foreach ([(int) $rightText['year'], " {$rightText['year']}", "{$rightText['year']}\n", '２０１４', '+2014', '2014.0', '1999'] as $badYear) {
-    catalogCheck(!Catalog::correct($sample, $text, [...$rightText, 'year' => $badYear]),
+
+$inputRounds = [];
+foreach ($demo->prepare($text) as $round) {
+    $inputRounds[$round['song']['title']] = $round;
+}
+$nachtbus = $inputRounds['Nachtbus'];
+$rightText = ['title' => 'Nacht Bus', 'artist' => 'Neon Hafen', 'year' => '2014'];
+catalogCheck(Catalog::correct($nachtbus, $text, $rightText), 'Configured title and artist aliases should match.');
+catalogCheck(Catalog::correct($nachtbus, $text, ['title' => '  nacht  bus ', 'artist' => " NEON\t  hafen ", 'year' => '2014']),
+    'Spacing and case must not change the meaning of an input guess.');
+foreach ([2014, '14', '201', '02014', ' 2014', "2014\n", '２０１４', '+2014', '2014.0', '2013'] as $badYear) {
+    catalogCheck(!Catalog::correct($nachtbus, $text, [...$rightText, 'year' => $badYear]),
         'Years require exactly four matching ASCII digits in a string.');
 }
 
-$samt = array_values(array_filter($demo->prepare($text), static fn (array $r): bool => $r['song']['title'] === 'Straßen aus Samt'))[0];
+$samt = $inputRounds['Straßen aus Samt'];
 catalogCheck($samt['options'] === [] && Catalog::correct($samt, $text, [
     'title' => " STRASSEN\u{2003}AUS  SAMT ", 'artist' => 'kreidewiese', 'year' => (string) $samt['song']['releaseYear'],
 ]), 'Text-only rounds need full Unicode case folding, without choice options.');
