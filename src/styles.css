@@ -485,6 +485,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 
 .rule-row dd { justify-self: end; }
 .rule-name { padding-inline-start: .25rem; font-size: .9rem; font-weight: 720; }
+.rule-summary { margin-block-start: .84rem; color: var(--lilac); font-weight: 720; line-height: 1.45; }
 .tag--active { border-color: #9879b4; background: #3a284c; color: #f1e1ff; }
 
 .segments, .choice-grid { display: grid; gap: .38rem; min-width: 0; }

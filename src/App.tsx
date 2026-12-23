@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { Answers, Category, Player, Reveal, RoomState, RuleMode, Rules } from './protocol';
+import { ANSWER_SECONDS } from './protocol';
+import type { Answers, AnswerSeconds, Category, Player, Reveal, RoomState, RuleMode, Rules } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
 
 type Controller = ReturnType<typeof useSongGuessr>;
@@ -268,27 +269,19 @@ function Invite({ code }: { code: string }) {
 
 function Lobby({ room, controller }: { room: RoomState; controller: Controller }) {
   const [ruleWarning, setRuleWarning] = useState(false);
-  const [pendingRules, setPendingRules] = useState<Rules | null>(null);
   const host = room.me === room.hostId;
   const me = room.players.find((player) => player.id === room.me);
   const online = room.players.filter((player) => player.online);
   const readyToStart = online.length >= 2 && online.every((player) => player.ready);
-  const ruleControlsBusy = controller.busy || pendingRules !== null;
 
-  async function changeRule(category: Category, mode: RuleMode) {
-    if (ruleControlsBusy) return;
-    const rules = { ...room.rules, [category]: mode };
+  function changeRules(rules: Rules, answerSeconds?: AnswerSeconds) {
+    if (controller.busy) return;
     if (CATEGORIES.every((key) => rules[key] === 'off')) {
       setRuleWarning(true);
       return;
     }
     setRuleWarning(false);
-    setPendingRules(rules);
-    try {
-      await controller.updateRules(rules);
-    } finally {
-      setPendingRules(null);
-    }
+    void controller.updateRules(rules, answerSeconds);
   }
 
   return (
@@ -309,7 +302,7 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
         {host ? (
           <div className="rules">
             {CATEGORIES.map((category) => (
-              <fieldset key={category} className="rule-row" aria-labelledby={`rule-heading-${category}`} aria-disabled={ruleControlsBusy || undefined}>
+              <fieldset key={category} className="rule-row" aria-labelledby={`rule-heading-${category}`} aria-disabled={controller.busy || undefined}>
                 <span className="rule-name" id={`rule-heading-${category}`}>{CATEGORY_LABELS[category]}</span>
                 <div className="segments">
                   {RULE_MODES.map((mode) => (
@@ -318,8 +311,8 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
                         type="radio"
                         name={`rule-${category}`}
                         value={mode}
-                        checked={(pendingRules ?? room.rules)[category] === mode}
-                        onChange={() => void changeRule(category, mode)}
+                        checked={room.rules[category] === mode}
+                        onChange={() => changeRules({ ...room.rules, [category]: mode })}
                       />
                       <span className="segment-surface">{RULE_LABELS[mode]}</span>
                     </label>
@@ -327,6 +320,26 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
                 </div>
               </fieldset>
             ))}
+            {room.answerSeconds !== null && (
+              <fieldset className="rule-row" aria-labelledby="answer-time" aria-disabled={controller.busy || undefined}>
+                <span className="rule-name" id="answer-time">Antwortzeit</span>
+                <div className="segments">
+                  {ANSWER_SECONDS.map((seconds) => (
+                    <label className="radio-tile" key={seconds}>
+                      <input
+                        type="radio"
+                        name="answer-seconds"
+                        value={seconds}
+                        aria-label={`${seconds} Sekunden`}
+                        checked={room.answerSeconds === seconds}
+                        onChange={() => changeRules(room.rules, seconds)}
+                      />
+                      <span className="segment-surface">{seconds} s</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
             {ruleWarning && <p className="field-warning" role="status">Mindestens eine Kategorie muss aktiv bleiben.</p>}
           </div>
         ) : (
@@ -339,6 +352,9 @@ function Lobby({ room, controller }: { room: RoomState; controller: Controller }
             ))}
           </dl>
         )}
+        <p className="rule-summary" role="status">
+          {room.answerSeconds === null ? 'Eingaberunde ohne Zeitlimit' : `Zeitrunde · ${room.answerSeconds} Sekunden Antwortzeit`}
+        </p>
 
         <div className="ready-actions">
           <div className="action-group">
