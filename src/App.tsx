@@ -1064,7 +1064,10 @@ export default function App() {
       <a className="skip-link" href="#inhalt">Zum Inhalt</a>
       <header className="site-header">
         <div className="shell header-inner">
-          <div className="wordmark"><span className="brand-icon"><Icon name="wave" size={21} /></span><span>songguessr<span className="wordmark-dot">.</span></span></div>
+          <a className="wordmark" href="./" aria-label="songguessr. – Startseite">
+            <span className="brand-icon"><Icon name="wave" size={21} /></span>
+            <span>songguessr<span className="wordmark-dot">.</span></span>
+          </a>
           <div className="header-tags">
             <span className="header-description">Privates Musikquiz</span>
             {demo && <span className="tag demo-tag">Demomodus</span>}
