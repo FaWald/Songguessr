@@ -8,6 +8,7 @@ if (PHP_SAPI !== 'cli') {
 
 $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR;
 require_once $private . 'Game.php';
+require_once __DIR__ . '/lobbyRuleCases.php';
 
 function gameTestDb(): PDO
 {
@@ -56,7 +57,7 @@ function gameTestMix(array $snapshot): array
     ];
 }
 
-function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
+function gameTestSimultaneous(PDO $db, array $identities, array $payload, int $now): array
 {
     $command = [PHP_BINARY];
     if (($ini = php_ini_loaded_file()) !== false) {
@@ -74,8 +75,9 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
         $lock = $db->prepare('SELECT code FROM sg_rooms WHERE code = ? FOR UPDATE');
         $lock->execute([$payload['room']]);
         $lock->closeCursor();
+        $encoded = base64_encode(json_encode($payload, JSON_THROW_ON_ERROR));
         foreach ($identities as $identity) {
-            $proc = proc_open([...$command, __FILE__, '--guess-worker', $identity, base64_encode(json_encode($payload, JSON_THROW_ON_ERROR))],
+            $proc = proc_open([...$command, __FILE__, '--guess-worker', $identity, $encoded, (string) $now],
                 [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
             gameTestCheck(is_resource($proc), 'Could not start concurrent PHP worker.');
             $workers[] = [$proc, $pipes];
@@ -90,9 +92,11 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
         }
         $db->commit();
         foreach ($workers as [, $pipes]) {
-            $result = stream_get_contents($pipes[1]);
-            gameTestCheck($result === 'won' || $result === 'closed', 'Concurrent guess failed: ' . stream_get_contents($pipes[2]));
-            $results[] = $result;
+            $result = json_decode(stream_get_contents($pipes[1]), true);
+            gameTestCheck(in_array($result['guess'] ?? null, ['won', 'closed'], true),
+                'Concurrent guess failed: ' . stream_get_contents($pipes[2]));
+            gameTestCheck($result['state']['serverTime'] === $now, 'Concurrent guess used a different server time.');
+            $results[] = $result['guess'];
         }
     } finally {
         if ($db->inTransaction()) {
@@ -113,15 +117,19 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload): array
 
 $db = gameTestDb();
 $config = require $private . 'config.example.php';
+$now = 1_767_225_600_000; // 2026-01-01 UTC, in milliseconds.
+$orderSongs = static fn(array $pool): array => $pool;
+$clock = static function () use (&$now): int { return $now; };
 if (($argv[1] ?? null) === '--guess-worker') {
-    $game = new Game($db, $config);
+    $game = new Game($db, $config, orderSongs: $orderSongs, clock: $clock);
     $payload = json_decode(base64_decode($argv[3]), true, 512, JSON_THROW_ON_ERROR);
+    $now = (int) $argv[4];
     fwrite(STDOUT, "ready\n");
     if (trim((string) fgets(STDIN)) !== 'go') {
         exit(1);
     }
     fwrite(STDOUT, "guessing\n");
-    echo $game->action($argv[2], $payload)['guess'];
+    echo json_encode($game->action($argv[2], $payload), JSON_THROW_ON_ERROR);
     exit;
 }
 
@@ -133,7 +141,7 @@ $rooms = [];
 $catalogFile = tempnam(__DIR__, 'recordings-');
 gameTestCheck($catalogFile !== false, 'Could not create a temporary recording catalog.');
 try {
-    $game = new Game($db, [...$config, 'catalogFile' => $catalogFile]);
+    $game = new Game($db, [...$config, 'catalogFile' => $catalogFile], orderSongs: $orderSongs, clock: $clock);
     $created = $game->action($lena, ['action' => 'create', 'nickname' => 'Lena'])['state'];
     $rooms[] = $code = $created['code'];
     $other = $game->action($outsider, ['action' => 'create', 'nickname' => 'Dana'])['state'];
@@ -145,9 +153,46 @@ try {
     gameTestReject(fn() => $game->status($lena, '?!'), 404, 'room_not_found');
     gameTestReject(fn() => $act($ben, 'join', ['nickname' => ' lena ']), 409, 'nickname_taken');
     $joined = $act($ben, 'join', ['nickname' => 'Ben'])['state'];
+
+    $defaults = ['title' => 'choice', 'artist' => 'text', 'year' => 'off'];
+    foreach ([$created, $joined] as $state) {
+        gameTestCheck($state['rules'] === $defaults && ($state['answerSeconds'] ?? null) === 15,
+            'Host and guest must start with title choice, artist input, year off and 15 seconds.');
+    }
+    foreach (lobbyRuleCases() as [$rules, $seconds]) {
+        if ($seconds === 'invalid') {
+            gameTestReject(fn() => $act($lena, 'rules', ['rules' => $rules]), 422, 'invalid_rules');
+            continue;
+        }
+        $changed = $act($lena, 'rules', ['rules' => $rules])['state'];
+        foreach ([$changed, $game->status($ben, $code)['state']] as $state) {
+            gameTestCheck($state['rules'] === $rules && array_key_exists('answerSeconds', $state)
+                && $state['answerSeconds'] === $seconds, 'Unexpected lobby rules for ' . implode('/', $rules));
+        }
+    }
+    foreach ([10, 15, 20, 30, 45, 60] as $seconds) {
+        $changed = $act($lena, 'rules', ['rules' => $defaults, 'answerSeconds' => $seconds])['state'];
+        $seen = $game->status($ben, $code)['state'];
+        gameTestCheck($changed['answerSeconds'] === $seconds && $seen['answerSeconds'] === $seconds,
+            "The host's $seconds-second answer time must persist for the guest.");
+    }
+    $alternative = ['title' => 'off', 'artist' => 'off', 'year' => 'choice'];
+    gameTestReject(fn() => $act($ben, 'rules', ['rules' => $alternative, 'answerSeconds' => 30]), 403, 'host_only');
+    foreach ([['rules' => [...$alternative, 'year' => 'off'], 'answerSeconds' => 20],
+        ['rules' => [...$alternative, 'year' => 'number'], 'answerSeconds' => 20],
+        ['rules' => $alternative, 'answerSeconds' => 25], ['rules' => $alternative, 'answerSeconds' => null],
+        ['rules' => $alternative, 'answerSeconds' => '30']] as $invalid) {
+        gameTestReject(fn() => $act($lena, 'rules', $invalid), 422, 'invalid_rules');
+    }
+    foreach ([$lena, $ben] as $identity) {
+        $seen = $game->status($identity, $code)['state'];
+        gameTestCheck($seen['rules'] === $defaults && $seen['answerSeconds'] === 60,
+            'A rejected update changed the last valid lobby configuration.');
+    }
+    $act($lena, 'rules', ['rules' => $defaults, 'answerSeconds' => 15]);
+
     gameTestReject(fn() => $act($ben, 'start'), 403, 'host_only');
     gameTestReject(fn() => $act($lena, 'start'), 409, 'players_not_ready');
-    gameTestReject(fn() => $act($lena, 'rules', ['rules' => ['title' => 'off', 'artist' => 'off', 'year' => 'off']]), 422, 'invalid_rules');
     $act($lena, 'ready', ['ready' => true]);
     $act($ben, 'ready', ['ready' => true]);
 
@@ -162,6 +207,10 @@ try {
     gameTestReject(fn() => $act($lena, 'start'), 503, 'catalog_unavailable');
     file_put_contents($catalogFile, json_encode([...$nine, $demo[9], $demo[10]], JSON_THROW_ON_ERROR));
     $preload = $act($lena, 'start')['state'];
+    gameTestReject(fn() => $act($lena, 'rules', ['rules' => $alternative, 'answerSeconds' => 30]), 409, 'invalid_phase');
+    $locked = $game->status($ben, $code)['state'];
+    gameTestCheck($locked['rules'] === $preload['rules'] && $locked['answerSeconds'] === $preload['answerSeconds'],
+        'The host cannot change the rules once the game has started.');
     $broken = $preload['round']['id'];
     $brokenSong = gameTestSnapshot($db, $code);
     $options = $preload['round']['options']->title;
@@ -189,8 +238,6 @@ try {
     $late = $act($ben, 'guess', ['roundId' => $broken, 'answers' => gameTestMix($brokenSong)]);
     gameTestCheck($late['guess'] === 'closed' && $late['state']['revision'] === $preload['revision'], 'A stale tip mutated the replacement.');
 
-    // Move the deadline back only in this test room to exercise ticks without waiting for ten real countdowns.
-    $setStart = $db->prepare('UPDATE sg_rooms SET start_at = ? WHERE code = ?');
     $seen = [$brokenSong['song']['id'] => true];
     $recordings = array_column($demo, 'id', 'clipFile');
     $recordings[$demo[11]['clipFile']] = $demo[0]['id'];
@@ -208,18 +255,30 @@ try {
         $countdown = $act($ben, 'clipLoaded', ['roundId' => $roundId, 'ok' => true])['state'];
         gameTestCheck($countdown['phase'] === 'countdown' && $countdown['round']['startAt'] - $countdown['serverTime'] >= 3000,
             'Countdown was not scheduled sufficiently far ahead.');
+        $startAt = $countdown['round']['startAt'];
+        $now = $startAt - 1;
         gameTestCheck($act($ben, 'guess', $tip)['guess'] === 'closed', 'A pre-start guess was accepted.');
-        $setStart->execute([$countdown['serverTime'] - 120_000, $code]);
         if ($number === 1) {
-            $wrong = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['title' => $tip['answers']['title']]]);
-            gameTestCheck($wrong['guess'] === 'wrong' && $wrong['state']['phase'] === 'playing'
-                && array_sum(array_column($wrong['state']['players'], 'score')) === 0, 'An incomplete guess changed the playing round or awarded points.');
+            $incomplete = ['roundId' => $roundId, 'answers' => ['title' => $tip['answers']['title']]];
+            foreach ([
+                -1 => ['closed', 'countdown'],
+                 0 => ['wrong', 'playing'],
+                 1 => ['wrong', 'playing'],
+            ] as $offset => [$guess, $phase]) {
+                $now = $startAt + $offset;
+                $wrong = $act($ben, 'guess', $incomplete);
+                gameTestCheck($wrong['state']['serverTime'] === $now && $wrong['state']['round']['startAt'] === $startAt
+                    && $wrong['guess'] === $guess && $wrong['state']['phase'] === $phase
+                    && array_sum(array_column($wrong['state']['players'], 'score')) === 0,
+                    "Unexpected response to the same incomplete guess at {$offset} ms relative to round start.");
+            }
             $incorrect = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['title' => $tip['answers']['title'], 'artist' => 'falsch']]);
             gameTestCheck($incorrect['guess'] === 'wrong' && $incorrect['state']['revision'] === $wrong['state']['revision'],
                 'An incorrect guess changed durable state.');
-            gameTestCheck(gameTestSimultaneous($db, [$lena, $ben], ['action' => 'guess', 'room' => $code] + $tip) === ['closed', 'won'],
+            gameTestCheck(gameTestSimultaneous($db, [$lena, $ben], ['action' => 'guess', 'room' => $code] + $tip, $now) === ['closed', 'won'],
                 'Exactly one concurrent correct guess must win.');
         } else {
+            $now = $startAt;
             gameTestCheck($act($lena, 'guess', $tip)['guess'] === 'won', 'Correct mixed-format guess rejected.');
         }
         $reveal = $game->status($ben, $code)['state'];
@@ -246,19 +305,20 @@ try {
     $roundId = $preload['round']['id'];
     $waiting = $act($lena, 'clipLoaded', ['roundId' => $roundId, 'ok' => true])['state'];
     gameTestCheck($waiting['phase'] === 'preload', 'Counted an online waiting player as ready.');
-    $agePlayer = $db->prepare('UPDATE sg_players SET last_seen_at = ? WHERE room_code = ? AND id = ?');
-    $agePlayer->execute([$waiting['serverTime'] - 11_000, $code, $joined['me']]);
+    $now += 11_000;
     $countdown = $game->status($lena, $code)['state'];
     gameTestCheck($countdown['phase'] === 'countdown' && !$countdown['players'][1]['online'], 'An offline player blocked preload.');
-    $setStart->execute([$countdown['serverTime'] - 120_000, $code]);
-    $agePlayer->execute([$countdown['serverTime'] - 26_000, $code, $created['me']]);
+    $now += 26_000;
     $playing = $game->status($ben, $code)['state'];
     gameTestCheck($playing['hostId'] === $joined['me'] && $playing['phase'] === 'playing', 'Host role did not transfer to the online player.');
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
     gameTestCheck($act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['year' => $year]])['guess'] === 'wrong',
         'A non-string year was accepted.');
+    $now = $countdown['round']['startAt'] + 120_000;
     $won = $act($ben, 'guess', ['roundId' => $roundId, 'answers' => ['year' => (string) $year]]);
-    gameTestCheck($won['guess'] === 'won' && $won['state']['round']['reveal']['points'] === 1, 'Year-only correct guess did not award one point.');
+    gameTestCheck($won['guess'] === 'won' && $won['state']['round']['reveal']['points'] === 1
+        && $won['state']['serverTime'] - $won['state']['round']['startAt'] === 120_000,
+        'Year-only correct guess after two minutes did not award one point.');
     gameTestReject(fn() => $act($lena, 'advance', ['roundId' => $roundId]), 403, 'host_only');
 
     $next = $act($ben, 'advance', ['roundId' => $roundId])['state'];
@@ -274,7 +334,7 @@ try {
     $shortId = $short['round']['id'];
     $countdown = $act($ben, 'clipLoaded', ['roundId' => $shortId, 'ok' => true])['state'];
     gameTestCheck($countdown['phase'] === 'countdown', 'The remaining clip could not be played.');
-    $setStart->execute([$countdown['serverTime'] - 120_000, $code]);
+    $now = $countdown['round']['startAt'];
     $year = gameTestSnapshot($db, $code)['song']['releaseYear'];
     $last = $act($ben, 'guess', ['roundId' => $shortId, 'answers' => ['year' => (string) $year]]);
     gameTestCheck($last['guess'] === 'won' && $last['state']['totalRounds'] === 2, 'The last playable clip did not score normally.');
@@ -294,7 +354,7 @@ try {
         $fullAction(bin2hex(random_bytes(32)), 'join', ['nickname' => $nickname]);
     }
     gameTestReject(fn() => $fullAction($lena, 'removePlayer', ['playerId' => $benSeat]), 409, 'player_online');
-    $agePlayer->execute([$full['serverTime'] - 11_000, $fullCode, $benSeat]);
+    $now += 11_000;
     $before = $game->status($lena, $fullCode)['state'];
     $replacement = bin2hex(random_bytes(32));
     gameTestReject(fn() => $fullAction($replacement, 'join', ['nickname' => 'Ben']), 409, 'room_full');

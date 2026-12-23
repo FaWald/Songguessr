@@ -5,6 +5,7 @@ declare(strict_types=1);
 $private = dirname(__DIR__, 2) . DIRECTORY_SEPARATOR . 'private' . DIRECTORY_SEPARATOR;
 require_once $private . 'GameError.php';
 require_once $private . 'Catalog.php';
+require_once __DIR__ . '/lobbyRuleCases.php';
 
 function catalogCheck(bool $ok, string $message): void
 {
@@ -33,6 +34,25 @@ catalogCheck(Catalog::rules($mixed) === $mixed, 'Mixed rules should survive vali
 foreach ([null, [], ['title' => 'choice'], [...$mixed, 'extra' => 'off'],
     [...$mixed, 'artist' => 'Text'], array_fill_keys(array_keys($mixed), 'off')] as $bad) {
     catalogReject(static fn () => Catalog::rules($bad), 'invalid_rules');
+}
+
+foreach (lobbyRuleCases() as [$rules, $seconds]) {
+    if ($seconds === 'invalid') {
+        catalogReject(static fn () => Catalog::gameRules($rules), 'invalid_rules');
+        continue;
+    }
+    catalogCheck(Catalog::gameRules($rules) === ['rules' => $rules, 'answerSeconds' => $seconds],
+        'Unexpected answer time for ' . implode('/', $rules));
+}
+foreach ([10, 15, 20, 30, 45, 60] as $seconds) {
+    catalogCheck(Catalog::gameRules($mixed, $seconds)['answerSeconds'] === $seconds,
+        "Mixed rounds must use the selected $seconds seconds.");
+    catalogCheck(Catalog::gameRules($text, $seconds)['answerSeconds'] === null,
+        'Text-only rounds must stay untimed regardless of the last selected duration.');
+}
+foreach ([null, false, '15', 15.5, 0, 12, 90, []] as $badTime) {
+    catalogReject(static fn () => Catalog::gameRules($mixed, $badTime), 'invalid_rules', 'Antwortzeit');
+    catalogReject(static fn () => Catalog::gameRules($text, $badTime), 'invalid_rules', 'Antwortzeit');
 }
 
 $demo = new Catalog($private . 'catalog.demo.json', $private . 'demo-clips');
@@ -109,6 +129,7 @@ $path = static fn (string $leaf): string => __DIR__ . DIRECTORY_SEPARATOR . $nam
 $catalog = new Catalog($path('catalog.json'), __DIR__);
 catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
 $fixtures = [];
+$previousLog = ini_set('error_log', $path('operator.log'));
 try {
     $write = static function (string $leaf, string $bytes) use ($path, &$fixtures): void {
         $file = $path($leaf);
@@ -117,6 +138,8 @@ try {
     };
     $write('catalog.json', '{"songs":');
     catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON');
+    $write('catalog.json', '{"songs":' . file_get_contents($private . 'catalog.demo.json') . '}');
+    catalogReject(static fn () => $catalog->prepare($mixed), 'catalog_unavailable', 'JSON-Liste');
 
     $pcm = "WAVEfmt " . pack('VvvVVvv', 16, 1, 1, 8000, 16000, 2, 16) . 'data';
     $wav = 'RIFF' . pack('V', 40) . $pcm . pack('Vv2', 4, 0, 1024);
@@ -130,6 +153,105 @@ try {
     catalogCheck($catalog->clip($name('bare')) === ['path' => realpath($path('bare')), 'mime' => 'audio/wav'],
         'Extensionless PCM WAV must resolve to an absolute path.');
     catalogCheck($catalog->clip($name('mpeg'))['mime'] === 'audio/mpeg', 'MP3 with an ID3 tag should be recognized.');
+
+    $chunk = static fn (string $id, string $data): string => $id . pack('V', strlen($data)) . $data
+        . (strlen($data) % 2 ? "\0" : '');
+    $waveWith = static fn (string $extra): string => $chunk('RIFF', substr($wav, 8) . $extra);
+    $titled = $waveWith($chunk('LIST', 'INFO' . $chunk('INAM', "Nachtbus\0")));
+    $write('title.wav', $titled);
+    catalogCheck($catalog->clip($name('title.wav')) === null, 'A WAV title after the audio must exclude the clip.');
+    catalogCheck(file_get_contents($path('title.wav')) === $titled, 'Inspection must leave the original clip untouched.');
+    $software = $chunk('ISFT', "INAM\0");
+    $write('software.wav', $waveWith($chunk('LIST', 'INFO' . $software)));
+    catalogCheck($catalog->clip($name('software.wav'))['mime'] === 'audio/wav', 'Keep neutral WAV software tags.');
+    $write('artist.wav', $waveWith($chunk('LIST', 'INFO' . $software . $chunk('IART', "Neonhafen\0"))));
+    catalogCheck($catalog->clip($name('artist.wav')) === null, 'An artist following a padded INFO field must be found.');
+    foreach (['INAM' => "Nachtbus\0", 'IART' => "Neonhafen\0", 'DISP' => pack('V', 1) . "Nachtbus\0"] as $id => $value) {
+        $write('display.wav', $waveWith($chunk($id, $value)));
+        catalogCheck($catalog->clip($name('display.wav')) === null, "A top-level WAV $id chunk exposes the song.");
+    }
+
+    // For these short tags (<128 bytes), ordinary and synchsafe sizes are identical.
+    $id3 = static fn (int $version, string $frames, int $flags = 0): string => 'ID3' . chr($version) . "\0" . chr($flags)
+        . pack('N', strlen($frames)) . $frames;
+    $frame = static fn (string $id, string $value): string => $id
+        . (strlen($id) === 3 ? substr(pack('N', strlen($value)), 1) : pack('Nxx', strlen($value))) . $value;
+    $encoder = $frame('TSSE', "\0TIT2 APIC");
+    $write('encoder.mp3', $id3(3, $encoder) . $mp3Frame);
+    catalogCheck($catalog->clip($name('encoder.mp3'))['mime'] === 'audio/mpeg', 'An encoder name alone is harmless.');
+    $write('padding.mp3', $id3(4, $encoder . "\0" . $frame('TIT2', "\3Nachtbus")) . $mp3Frame);
+    catalogCheck($catalog->clip($name('padding.mp3')) === null, 'Nonempty data hidden in ID3 padding is malformed.');
+    foreach ([
+        [3, 'TIT2', "\0Nachtbus"], [4, 'TPE1', "\3Neonhafen"], [3, 'TPE2', "\0Neonhafen"],
+        [4, 'APIC', "\0image/jpeg\0\3\0\xff\xd8\xff\xd9"],
+        [2, 'TT2', "\0Nachtbus"], [2, 'TP1', "\0Neonhafen"], [2, 'PIC', "\0JPG\3\0\xff\xd8\xff\xd9"],
+    ] as [$version, $field, $value]) {
+        $frames = ($version === 2 ? '' : $encoder) . $frame($field, $value);
+        $write("$field.mp3", $id3($version, $frames) . $mp3Frame);
+        catalogCheck($catalog->clip($name("$field.mp3")) === null, "ID3v2.$version $field must exclude the MP3.");
+    }
+    foreach ([3 => pack('Nx6', 6), 4 => pack('NCC', 6, 1, 0)] as $version => $extended) {
+        $write('extended.mp3', $id3($version, $extended . $encoder, 0x40) . $mp3Frame);
+        catalogCheck($catalog->clip($name('extended.mp3')) !== null, 'A technical extended ID3 header is harmless.');
+        $write('extended.mp3', $id3($version, $extended . $frame('TIT2', "\0Nachtbus"), 0x40) . $mp3Frame);
+        catalogCheck($catalog->clip($name('extended.mp3')) === null, 'Extended headers must not hide the title.');
+    }
+    $write('encoder.wav', $waveWith($chunk('ID3 ', $id3(3, $encoder))));
+    catalogCheck($catalog->clip($name('encoder.wav'))['mime'] === 'audio/wav', 'Keep neutral ID3 tags in WAV files.');
+    $cover = $id3(3, $frame('APIC', "\0image/jpeg\0\3\0\xff\xd8\xff\xd9"));
+    foreach (['id3 ', 'ID3 '] as $id) {
+        $write('cover.wav', $waveWith($chunk($id, $cover)));
+        catalogCheck($catalog->clip($name('cover.wav')) === null, "A WAV $id chunk with cover art is identifying.");
+    }
+    $id3v1 = static fn (string $title, string $artist): string => 'TAG' . str_pad($title, 30) . str_pad($artist, 30, "\0")
+        . str_repeat("\0", 64) . "\xff";
+    $write('blank.mp3', $mp3Frame . $id3v1('', ''));
+    catalogCheck($catalog->clip($name('blank.mp3'))['mime'] === 'audio/mpeg', 'Blank ID3v1 fields reveal nothing.');
+    foreach ([['Nachtbus', ''], ['', 'Neonhafen']] as [$title, $artist]) {
+        $write('legacy.mp3', $mp3Frame . $id3v1($title, $artist));
+        catalogCheck($catalog->clip($name('legacy.mp3')) === null, 'Trailing ID3v1 titles and artists must be excluded.');
+    }
+    $ape = static function (string $key, string $value): string {
+        $item = pack('V2', strlen($value), 0) . $key . "\0" . $value;
+        return $item . 'APETAGEX' . pack('V4x8', 2000, 32 + strlen($item), 1, 0);
+    };
+    $write('gain.mp3', $mp3Frame . $ape('REPLAYGAIN_TRACK_GAIN', '-2 dB') . $id3v1('', ''));
+    catalogCheck($catalog->clip($name('gain.mp3')) !== null, 'Keep technical MP3 gain tags before ID3v1.');
+    $write('ape.mp3', $mp3Frame . $ape('Title', 'Nachtbus'));
+    catalogCheck($catalog->clip($name('ape.mp3')) === null, 'An APEv2 song title excludes the MP3.');
+    $write('two.mp3', $tag . $mp3Frame . $mp3Frame);
+    catalogCheck($catalog->clip($name('two.mp3'))['mime'] === 'audio/mpeg', 'Two complete MP3 frames are playable.');
+    $write('cut.mp3', $tag . $mp3Frame . substr($mp3Frame, 0, -1));
+    catalogCheck($catalog->clip($name('cut.mp3')) === null, 'A complete first frame must not hide truncation later on.');
+
+    $write('operator.log', '');
+    $problems = ['title.wav' => 'Titel', 'artist.wav' => 'Interpret', 'APIC.mp3' => 'Cover',
+        'cut.mp3' => 'abgeschnitten', 'missing.wav' => 'lesbar', 'bad name.wav' => 'Dateiname'];
+    $rows = [];
+    foreach (array_keys($problems) as $index => $file) {
+        $rows[] = ['id' => "reject-$index", 'title' => "Privat $index", 'artist' => 'Band',
+            'releaseYear' => 2014, 'clipFile' => $name($file)];
+    }
+    $incomplete = ['id' => 'reject-incomplete', 'clipFile' => $name('bare')];
+    $write('catalog.json', json_encode([...$rows, $incomplete], JSON_THROW_ON_ERROR));
+    try {
+        $catalog->prepare($text);
+        throw new RuntimeException('A catalog of rejected clips cannot start a game.');
+    } catch (GameError $error) {
+        catalogCheck($error->errorCode === 'catalog_unavailable' && str_contains($error->getMessage(), '0 Songs')
+            && !preg_match('/reject-|Privat|\.mp3|\.wav|INAM|APIC/', $error->getMessage()),
+            'The player-facing catalog error must only disclose the shortage.');
+    }
+    $log = file($path('operator.log'));
+    catalogCheck((bool) array_filter($log, static fn ($line) => str_contains($line, 'reject-incomplete') && str_contains($line, 'Songdaten')),
+        'The operator needs to know which recording has incomplete song data.');
+    foreach ($rows as $row) {
+        $file = substr($row['clipFile'], strlen($prefix));
+        catalogCheck((bool) array_filter($log, static fn ($line) => str_contains($line, $row['id'])
+            && str_contains($line, $row['clipFile']) && str_contains($line, $problems[$file])),
+            "The operator needs the song ID, file and reason for rejecting $file.");
+    }
+
     $invalid = array_map($name, ['tag.mp3', 'short.mp3', 'truncated.wav', 'empty.wav', 'bad.wav', 'missing.wav', "bare\0.wav"]);
     foreach ([...$invalid, $path('bare'), '../php/' . $name('bare'), '..\\php\\' . $name('bare'),
         'https://example.invalid/clip.wav'] as $file) {
@@ -253,6 +375,7 @@ try {
     $write('catalog.json', json_encode($rows, JSON_THROW_ON_ERROR));
     catalogReject(static fn () => $catalog->prepare($artistChoice), 'catalog_unavailable', 'lesbaren WAV- oder MP3-Clip');
 } finally {
+    ini_set('error_log', $previousLog);
     foreach (array_keys($fixtures) as $file) {
         if (is_file($file) || is_link($file)) {
             unlink($file);

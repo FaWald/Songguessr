@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Answers, Rules } from './protocol';
+import type { Answers, AnswerSeconds, Rules } from './protocol';
 import { initialSongGuessrView, inviteFromSearch, SongGuessrClient } from './songGuessrClient';
 import type { SongGuessrView } from './songGuessrClient';
 
@@ -9,7 +9,7 @@ export interface SongGuessr extends SongGuessrView {
   toggleReady(): Promise<void>;
   create(nickname: string): Promise<void>;
   join(nickname: string, code: string): Promise<void>;
-  updateRules(rules: Rules): Promise<void>;
+  updateRules(rules: Rules, answerSeconds?: AnswerSeconds): Promise<void>;
   removePlayer(playerId: string): Promise<void>;
   start(): Promise<void>;
   retryClip(): Promise<void>;
@@ -61,7 +61,7 @@ export function useSongGuessr(): SongGuessr {
     toggleReady: async () => { await client.current?.toggleReady(); },
     create: async nickname => { await client.current?.create(nickname); },
     join: async (nickname, code) => { await client.current?.join(nickname, code); },
-    updateRules: async rules => { await client.current?.updateRules(rules); },
+    updateRules: async (rules, answerSeconds) => { await client.current?.updateRules(rules, answerSeconds); },
     removePlayer: async playerId => { await client.current?.removePlayer(playerId); },
     start: async () => { await client.current?.start(); },
     retryClip: async () => { await client.current?.retryClip(); },

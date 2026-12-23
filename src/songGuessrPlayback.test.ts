@@ -57,9 +57,9 @@ function deferred<T>() {
 function state(phase: Phase, revision: number, startAt: number | null = null): RoomState {
   return {
     code: ROOM, revision, phase, serverTime: serverNow(), me: 'p1', hostId: 'p1',
-    rules: { title: 'choice', artist: 'text', year: 'off' },
+    rules: { title: 'text', artist: 'text', year: 'off' }, answerSeconds: null,
     players: [{ id: 'p1', nickname: 'Ada', ready: false, online: true, score: 0, clipStatus: 'waiting' }],
-    round: phase === 'lobby' ? null : {
+    round: phase === 'lobby' || phase === 'finale' ? null : {
       id: ROUND, number: 1, startAt, options: {},
       reveal: phase === 'reveal'
         ? { winnerId: 'p1', winnerNickname: 'Ada', points: 2, title: 'Title', artist: 'Artist', releaseYear: 2001 }
@@ -89,6 +89,22 @@ function serve(handler: (call: Call) => Response | Promise<Response> | undefined
   return calls;
 }
 
+function serveSlowRound(startAt: number, returnLatency = 600) {
+  let slow = true;
+  const read = () => reply(serverNow() < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt));
+  const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+  async function delayedRead() {
+    await delay(1_200 - returnLatency);
+    const response = read();
+    await delay(returnLatency);
+    return response;
+  }
+  serve(call => {
+    if (call.url === 'api/status.php' || call.body.action === 'clipLoaded') return slow ? delayedRead() : read();
+  });
+  return () => { slow = false; };
+}
+
 const clients: SongGuessrClient[] = [];
 function makeClient(context = new FakeContext(), observe?: (next: SongGuessrView) => void) {
   let view = initialSongGuessrView(ROOM);
@@ -113,7 +129,7 @@ afterEach(() => {
 
 describe('multiplayer playback', () => {
   it('opens guesses from the audio timeline while a status poll is stalled and stops before publishing reveal', async () => {
-    const startAt = EPOCH + 650;
+    const startAt = EPOCH + 3_500;
     const staleStatus = deferred<Response>();
     let statusCount = 0;
     let guesses = 0;
@@ -135,13 +151,13 @@ describe('multiplayer playback', () => {
     game.client.followInvite(ROOM);
     await tick();
     expect(calls.find(call => call.body.action === 'clipLoaded')?.body).toMatchObject({ room: ROOM, roundId: ROUND, ok: true });
-    expect(game.view).toMatchObject({ countdownSeconds: 1, audioEnabled: false, canGuess: false });
+    expect(game.view).toMatchObject({ countdownSeconds: 4, audioEnabled: false, canGuess: false });
 
     expect(await game.client.enableAudio()).toBe(true);
     const [clip] = context.sources;
     expect(clip.loop).toBe(true);
-    expect(clip.start).toHaveBeenCalledExactlyOnceWith(0.65, 0);
-    await tick(649);
+    expect(clip.start).toHaveBeenCalledExactlyOnceWith(3.5, 0);
+    await tick(3_499);
     expect(game.view.canGuess).toBe(false);
     await game.client.guess({ title: 'no' });
     expect(guesses).toBe(0);
@@ -149,14 +165,14 @@ describe('multiplayer playback', () => {
     await tick(1);
     expect(game.view).toMatchObject({ countdownSeconds: 0, canGuess: true, room: { phase: 'countdown' } });
 
-    await game.client.guess({ title: 'wrong choice' });
+    await game.client.guess({ title: 'Wrong', artist: 'Artist' });
     expect(game.view.guessFeedback).toBe('Noch nicht richtig.');
     await tick(500);
     expect(statusCount).toBe(2);
     expect(context.sources).toEqual([clip]);
     expect(clip.stop).not.toHaveBeenCalled();
 
-    const winningGuess = game.client.guess({ title: 'right choice' });
+    const winningGuess = game.client.guess({ title: 'Title', artist: 'Artist' });
     expect(game.view.guessing).toBe(true);
     win.resolve(reply(state('reveal', 7, startAt), 'won'));
     await winningGuess;
@@ -167,48 +183,102 @@ describe('multiplayer playback', () => {
     staleStatus.resolve(reply({ ...state('playing', 6, startAt), serverTime: serverNow() + 1_000 }));
     await tick();
     expect(game.view.room?.phase).toBe('reveal');
+    expect(game.view.canGuess).toBe(false);
     expect(context.sources).toEqual([clip]);
   });
 
-  it('joins the loop after the confirmed start even when every room response is slow', async () => {
-    const startAt = EPOCH + 1_500;
-    let quickResponses = false;
-    serve(call => {
-      if (call.url !== 'api/status.php' && call.body.action !== 'clipLoaded') return;
-      const read = (returnLatency: number) => {
-        const sampledAt = serverNow() - returnLatency;
-        const snapshot = sampledAt < startAt ? state('countdown', 5, startAt) : state('playing', 6, startAt);
-        return reply({ ...snapshot, serverTime: sampledAt });
-      };
-      return quickResponses ? read(0) : new Promise<Response>(resolve => setTimeout(() => resolve(read(150)), 1_200));
-    });
-
+  it('schedules the clip during countdown when every room response takes 1,200 ms', async () => {
+    // The 800 ms outbound and 400 ms return trips put the estimate 200 ms ahead until faster replies arrive.
+    const speedUp = serveSlowRound(EPOCH + 1_700, 400);
     const game = makeClient();
     game.client.followInvite(ROOM);
     await tick(1_200);
     expect(await game.client.enableAudio()).toBe(true);
-    expect(game.view).toMatchObject({ room: { phase: 'countdown' }, countdownSeconds: null, canGuess: false });
-
-    await tick(1_199);
-    expect(game.context.sources).toHaveLength(0);
-    expect(game.view.canGuess).toBe(false);
-
-    await tick(1);
+    expect(game.view).toMatchObject({ room: { phase: 'countdown' }, countdownSeconds: 1, connectionIssue: false });
     const [clip] = game.context.sources;
     expect(clip.loop).toBe(true);
-    expect(clip.start).toHaveBeenCalledExactlyOnceWith(1.2, 0.75);
-    expect(game.view).toMatchObject({ room: { phase: 'playing' }, canGuess: true, connectionIssue: false });
+    expect(clip.start).toHaveBeenCalledExactlyOnceWith(0.3, 0);
+    await tick(299);
+    expect(game.view.canGuess).toBe(false);
+    await tick(1);
+    expect(game.view).toMatchObject({ room: { phase: 'countdown' }, canGuess: true });
 
-    quickResponses = true;
-    await tick(750);
+    speedUp();
+    await tick(2_000);
+    expect(game.view.room?.serverTime).toBeGreaterThan(EPOCH + 2_400);
+    expect(game.view).toMatchObject({ room: { phase: 'playing' }, canGuess: true, connectionIssue: false });
     expect(game.context.sources).toEqual([clip]);
+    expect(clip.start).toHaveBeenCalledTimes(1);
     expect(clip.stop).not.toHaveBeenCalled();
   });
 
-  it('resumes a live rejoin at the current loop offset and relocks on context suspension', async () => {
+  it('joins 8.5 seconds into a round at the current loop offset with only a slow sample', async () => {
+    serveSlowRound(EPOCH - 7_300);
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick(1_200);
+    expect(await game.client.enableAudio()).toBe(true);
+    expect(game.context.sources[0].start).toHaveBeenCalledExactlyOnceWith(0, 0.5);
+    expect(game.view.canGuess).toBe(true);
+  });
+
+  it('keeps a solved round silent when Ben restores audio before the first status after reconnecting', async () => {
+    const startAt = EPOCH - 1_000;
+    const playing = state('playing', 8, startAt);
+    playing.rules.title = 'text';
+    playing.me = 'ben';
+    playing.players[0].nickname = 'Lena';
+    playing.players.push({ ...playing.players[0], id: 'ben', nickname: 'Ben' });
+    const fresh = deferred<Response>();
+    let status = () => Promise.resolve(reply(playing));
+    const calls = serve(call => {
+      if (call.url === 'api/status.php') return status();
+      if (call.body.action === 'clipLoaded') return reply(playing);
+    });
+    const game = makeClient();
+    game.client.followInvite(ROOM);
+    await tick();
+    await game.client.enableAudio();
+    expect(game.view.canGuess).toBe(true);
+
+    status = () => Promise.reject(new TypeError('Offline'));
+    game.client.wake();
+    await tick();
+    expect(game.view).toMatchObject({ connectionIssue: true, canGuess: false });
+    game.context.setState('suspended');
+    expect(game.view.audioIssue).toContain('Ton aktivieren');
+
+    status = () => fresh.promise;
+    game.client.wake();
+    await tick();
+    expect(await game.client.enableAudio()).toBe(true);
+    expect(game.context.sources).toHaveLength(1);
+    expect(game.view.canGuess).toBe(false);
+
+    const reveal = state('reveal', 9, startAt);
+    reveal.me = playing.me;
+    reveal.rules = playing.rules;
+    reveal.players = [{ ...playing.players[0], score: 2 }, playing.players[1]];
+    reveal.round!.reveal!.winnerNickname = 'Lena';
+    fresh.resolve(reply(reveal));
+    await tick();
+    expect(game.view).toMatchObject({ connectionIssue: false, canGuess: false, room: reveal });
+    expect(game.context.sources).toHaveLength(1);
+    expect(calls.filter(call => call.url.startsWith('api/clip.php'))).toHaveLength(1);
+  });
+
+  it.each(['before', 'during'])('resumes a live rejoin at the current offset despite a poll sent %s suspension', async when => {
     const startAt = EPOCH - 8_500;
-    const calls = serve(call => call.url === 'api/status.php' || call.body.action === 'clipLoaded'
-      ? reply(state('playing', 8, startAt)) : undefined);
+    const playing = state('playing', 8, startAt);
+    playing.round!.number = 4;
+    playing.players[0].score = 3;
+    const current = () => reply({ ...playing, serverTime: serverNow() });
+    const inFlight = deferred<Response>();
+    let hold = false;
+    const calls = serve(call => {
+      if (call.url === 'api/status.php') return hold ? inFlight.promise : current();
+      if (call.body.action === 'clipLoaded') return current();
+    });
     const game = makeClient();
     game.client.followInvite(ROOM);
     await tick();
@@ -226,19 +296,39 @@ describe('multiplayer playback', () => {
     expect(game.context.gains[0].gain.value).toBe(0);
     expect(game.view.canGuess).toBe(true);
 
-    game.context.setState('suspended');
+    await tick(50);
+    if (when === 'during') game.context.setState('suspended');
+    hold = true;
+    game.client.wake();
+    await tick();
+    const stale = current();
+    if (when === 'before') game.context.setState('suspended');
     expect(game.view).toMatchObject({ canGuess: false, audioEnabled: false });
     expect(first.stop).toHaveBeenCalledTimes(1);
-    await tick(250);
+    await tick(200);
     expect(await game.client.enableAudio()).toBe(true);
-    expect(game.context.sources[1].start).toHaveBeenCalledExactlyOnceWith(0, 0.75);
+    expect(game.view.canGuess).toBe(false);
+    inFlight.resolve(stale);
+    await tick();
+    expect(game.context.sources).toEqual([first]);
+    expect(game.view.canGuess).toBe(false);
+
+    hold = false;
+    game.client.wake();
+    await tick();
+    expect(game.view).toMatchObject({ canGuess: true, room: { me: 'p1', players: [{ id: 'p1', score: 3 }] } });
+    expect(game.context.sources[1].start).toHaveBeenCalledExactlyOnceWith(0.05, 0.75);
     expect(calls.filter(call => call.url.startsWith('api/clip.php'))).toHaveLength(1);
   });
 
-  it('invalidates a pending decode on reveal and never downloads a revealed clip after reload', async () => {
-    let phase: Phase = 'playing';
-    const calls = serve(call => call.url === 'api/status.php'
-      ? reply(state(phase, phase === 'playing' ? 8 : 9, EPOCH - 1_000)) : undefined);
+  it.each(['before', 'after'])('invalidates a pending decode that finishes %s the reveal on return', async when => {
+    const startAt = EPOCH - 1_000;
+    const reveal = deferred<void>();
+    let solved = false;
+    const calls = serve(call => {
+      if (call.url !== 'api/status.php' && call.body.action !== 'clipLoaded') return;
+      return solved ? reveal.promise.then(() => reply(state('reveal', 9, startAt))) : reply(state('playing', 8, startAt));
+    });
     const game = makeClient();
     const decoding = deferred<AudioBuffer>();
     game.context.decodeAudioData.mockReturnValueOnce(decoding.promise);
@@ -247,19 +337,38 @@ describe('multiplayer playback', () => {
     await game.client.enableAudio();
     expect(game.context.decodeAudioData).toHaveBeenCalledTimes(1);
 
-    phase = 'reveal';
-    await tick(375);
-    decoding.resolve(buffer);
+    game.context.setState('suspended');
+    await tick(50);
+    game.client.wake(); // A playing snapshot arrives while audio is still suspended.
+    await tick();
+    solved = true;
+    game.client.wake();
+    await tick();
+    await game.client.enableAudio();
+    if (when === 'before') {
+      decoding.resolve(buffer);
+      await tick();
+      expect(game.context.sources).toHaveLength(0);
+      expect(game.view.canGuess).toBe(false);
+    }
+    reveal.resolve();
     await tick();
     expect(game.view.room?.phase).toBe('reveal');
+    if (when === 'after') {
+      decoding.resolve(buffer);
+      await tick();
+      expect(calls.find(call => call.body.action === 'clipLoaded')).toBeUndefined();
+    }
+    expect(game.view.canGuess).toBe(false);
     expect(game.context.sources).toHaveLength(0);
-    expect(calls.find(call => call.body.action === 'clipLoaded')).toBeUndefined();
 
     game.client.dispose();
     const reloaded = makeClient();
     reloaded.client.followInvite(ROOM);
     await tick();
+    await reloaded.client.enableAudio();
     expect(reloaded.view.room?.phase).toBe('reveal');
+    expect(reloaded.context.sources).toHaveLength(0);
     expect(calls.filter(call => call.url.startsWith('api/clip.php'))).toHaveLength(1);
   });
 
@@ -307,6 +416,32 @@ describe('multiplayer playback', () => {
 });
 
 describe('room and session lifecycle', () => {
+  it.each(['lobby', 'preload', 'countdown', 'playing', 'reveal', 'finale'] as const)(
+    'measures the interval between status request starts during %s', async phase => {
+      const starts: number[] = [];
+      const startAt = phase === 'countdown' ? EPOCH + 3_500 : phase === 'playing' ? EPOCH : null;
+      serve(({ url, body }) => {
+        if (body.action === 'clipLoaded') return reply(state(phase, 1, startAt));
+        if (url !== 'api/status.php') return;
+        starts.push(performance.now());
+        return new Promise<Response>(resolve => setTimeout(() => resolve(reply(state(phase, 1, startAt))), 150));
+      });
+      makeClient().client.followInvite(ROOM);
+      await tick(3_000);
+
+      expect(starts.length).toBeGreaterThan(1);
+      for (let i = 1; i < starts.length; i++) {
+        const interval = starts[i] - starts[i - 1];
+        if (phase === 'playing') {
+          expect(interval).toBeGreaterThanOrEqual(300);
+          expect(interval).toBeLessThanOrEqual(500);
+        } else {
+          expect(interval).toBeGreaterThan(500);
+        }
+      }
+    },
+  );
+
   it('initializes an invite before authentication with no playable state', () => {
     expect(initialSongGuessrView(inviteFromSearch('?raum=%20abc123%20'))).toEqual({
       inviteCode: ROOM, sessionReady: false, demo: false, room: null, error: null, connectionIssue: false,

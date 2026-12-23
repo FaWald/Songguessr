@@ -4,6 +4,7 @@ CREATE TABLE IF NOT EXISTS sg_rooms (
     revision BIGINT UNSIGNED NOT NULL DEFAULT 1,
     host_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     rules_json TEXT NOT NULL,
+    answer_seconds TINYINT UNSIGNED NOT NULL DEFAULT 15,
     pool_json LONGTEXT NULL,
     round_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NULL,
     round_number TINYINT UNSIGNED NOT NULL DEFAULT 0,

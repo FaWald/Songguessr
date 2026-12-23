@@ -2,7 +2,7 @@
 
 Deutschsprachiges Musikquiz für **2–6 Personen** in einem privaten Raum. Ihr bleibt in eurem eigenen Videoanruf. Alle hören den gleichen Clip in einer Schleife; der erste vollständig richtige Tipp gewinnt die Runde. Der mitgelieferte **Demokatalog** enthält eigens erzeugte Melodien mit fiktiven Titel-, Künstler- und Jahresangaben.
 
-In der Lobby, auch vor der Revanche, kann der Host den Platz einer als „Offline“ angezeigten Person freigeben. Während der Partie bleiben alle Plätze für den Wiedereinstieg erhalten. Bei einer sehr langsamen Verbindung ohne verlässliche Zeitmessung wartet der betroffene Browser auf den bestätigten Rundenstart und steigt dann an der geschätzten Stelle in der Schleife ein.
+In der Lobby, auch vor der Revanche, kann der Host den Platz einer als „Offline“ angezeigten Person freigeben. Während der Partie bleiben alle Plätze für den Wiedereinstieg erhalten. Auch bei langsamer Verbindung schätzt der Browser die Serverzeit und plant die Wiedergabe für den angekündigten Rundenstart. Wer später einsteigt, hört den Clip ab der aktuellen Stelle der Schleife.
 
 ## Lokal entwickeln
 
@@ -39,7 +39,7 @@ Lokal mit `npm run package:ispconfig` bauen. Das Ergebnis ist `release/songguess
    │   └── api/{session,status,action,clip}.php
    └── private/                   ← nicht per HTTP erreichbar
        ├── config.php
-       ├── Game.php, Catalog.php, GameError.php, Http.php
+       ├── Game.php, Catalog.php, ClipInspector.php, GameError.php, Http.php
        ├── catalog.demo.json
        └── demo-clips/
    ```
@@ -59,7 +59,7 @@ Bei der Titel- oder Interpretenauswahl braucht jeder Song vier unterscheidbare O
 Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei verschiedene Nachbarjahre mit höchstens fünf Jahren Abstand. Keines der vier Jahre darf in der Zukunft liegen.
 
 1. Beispielsweise einen eigenen, für die Veröffentlichung freigegebenen Clip als `private/clips/clip-001.mp3` ablegen. WAV (PCM) ist ebenfalls geeignet. Keine Titel-, Cover- oder Künstler-Metadaten einbetten. Dateinamen und IDs sind neutral und `clipFile` ist nur der Dateiname, kein Pfad und keine URL.
-2. [`private/catalog.example.json`](./private/catalog.example.json) als Vorlage für `private/catalog.json` nutzen:
+2. [`private/catalog.example.json`](./private/catalog.example.json) als Vorlage für `private/catalog.json` nutzen. Die Datei enthält direkt die JSON-Liste der Songs (UTF-8 ohne BOM):
 
    ```json
    [
@@ -84,7 +84,7 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
 4. Als Site-Benutzer vom Verzeichnis oberhalb von `web/` prüfen:
 
    ```sh
-   php -r '$c = require "private/config.php"; $p = $c["clipDir"] . "/clip-001.mp3"; if (!is_file($p) || !is_readable($p)) { fwrite(STDERR, "Clip nicht lesbar\n"); exit(1); } echo "Clip lesbar\n";'
+   php -r 'require "private/ClipInspector.php"; $c = require "private/config.php"; $clip = ClipInspector::inspect($c["clipDir"], "clip-001.mp3"); echo "Clip geprüft: ", $clip["mime"], "\n";'
    ```
 
    Die tatsächlichen PHP-FPM-Rechte anschließend mit Spielstart und einer `200`-Antwort auf `api/clip.php` überprüfen. Defekte Dateien lassen sich in der Vorladephase für alle wertungsfrei ersetzen. Reicht der Vorrat nach Clip-Ausfällen nicht mehr für zehn Runden, spielt ihr die übrigen Clips weiter und seht die kürzere Rundenzahl. Es gibt keine externe Ersatzquelle.
@@ -104,6 +104,8 @@ Für die Jahresauswahl reicht ein einziges Katalogjahr. Das Spiel ergänzt drei 
        exit(1);
    }'
    ```
+
+Die Katalogprüfung überspringt defekte Clips und Aufnahmen mit eingebettetem Titel, Interpreten oder Cover. Technische Angaben wie der Encoder bleiben zulässig. Im privaten PHP-Fehlerprotokoll stehen unter `[SongGuessr Katalog]` die Nummer des Eintrags, die vorhandene ID, der Dateiname und der Grund. Die Prüfung verändert keine Dateien. Entferne verräterische Tags in einer Kopie und ersetze damit den Clip im privaten Verzeichnis.
 
 ## Tests
 
@@ -126,6 +128,8 @@ $phpArgs = '-n', '-d', 'extension_dir=C:\php\ext', '-d', 'extension=pdo_mysql', 
 & 'C:\php\php.exe' @phpArgs tests/php/songguessrGameEngineIntegration.php
 ```
 
-Die Browser-Tests benötigen eine **laufende lokale Testsite** mit Demokatalog und einer entbehrlichen Testdatenbank. Standardmäßig erwarten sie das ausgepackte `web/` unter `http://127.0.0.1:8080/`; für Vite kann `SONGGUESSR_E2E_URL=http://127.0.0.1:5173/` gesetzt werden. Für den Paralleltest unter Windows kann eine zweite lokale PHP-Serverinstanz mit demselben `web/`, derselben Konfiguration, Datenbank und demselben `session.save_path` als `SONGGUESSR_E2E_RACE_URL` eingerichtet werden (gleicher Host, anderer Port). Unter Linux kann stattdessen der lokale PHP-Entwicklungsserver mit `PHP_CLI_SERVER_WORKERS=4` laufen. Auf einer produktiven Datenbank werden diese Tests nicht ausgeführt.
+Für die Browser-Tests eine **separate lokale Testsite** einrichten: `npm run package:ispconfig` ausführen, das ZIP in ein leeres Verzeichnis entpacken und `tests/e2e/config.e2e.php` aus dem Projekt dort als `private/config.php` ablegen. Die drei obigen Umgebungsvariablen für eine entbehrliche Testdatenbank mit importiertem Schema setzen. Im entpackten Verzeichnis `php -S 127.0.0.1:8080 -t web` starten. Diese Testkonfiguration behält die Reihenfolge des Demokatalogs mit „Nachtbus“ an erster Stelle bei. Serverzeit und Web Audio laufen dabei in Echtzeit.
+
+Für Vite kann `SONGGUESSR_E2E_URL=http://127.0.0.1:5173/` gesetzt werden. Für den Paralleltest unter Windows kann eine zweite lokale PHP-Serverinstanz mit demselben `web/`, derselben Konfiguration, Datenbank und demselben `session.save_path` als `SONGGUESSR_E2E_RACE_URL` eingerichtet werden (gleicher Host, anderer Port). Unter Linux kann stattdessen der lokale PHP-Entwicklungsserver mit `PHP_CLI_SERVER_WORKERS=4` laufen. Auf einer produktiven Datenbank werden diese Tests nicht ausgeführt.
 
 Lokale Tests prüfen nicht die tatsächliche ISPConfig-Konfiguration, TLS, PHP-FPM-Rechte oder die Audioausgabe auf realen Mobilgeräten. Dafür die Abnahme auf der Domain separat durchführen.
