@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test as playwrightTest } from '@playwright/test';
-import type { APIResponse, BrowserContext, Page } from '@playwright/test';
+import type { APIResponse, BrowserContext, BrowserContextOptions, Page } from '@playwright/test';
 import type { RoomResponse, RoomState, SessionResponse } from '../../src/protocol';
 import type { Action } from '../../src/songGuessrApi';
 import { installAudioProbe } from './web-audio';
@@ -325,7 +325,7 @@ export async function openRematch(host: PlayerBrowser, guest: PlayerBrowser, roo
 
 interface Site {
   baseURL: string;
-  player(): Promise<PlayerBrowser>;
+  player(options?: Pick<BrowserContextOptions, 'viewport' | 'isMobile' | 'hasTouch'>): Promise<PlayerBrowser>;
 }
 
 export const test = playwrightTest.extend<{ site: Site }>({
@@ -339,8 +339,8 @@ export const test = playwrightTest.extend<{ site: Site }>({
     try {
       await use({
         baseURL,
-        async player() {
-          const context = await browser.newContext({ baseURL, serviceWorkers: 'block' });
+        async player(options) {
+          const context = await browser.newContext({ ...options, baseURL, serviceWorkers: 'block' });
           contexts.push(context);
           const clipRequests: URL[] = [];
           const clipResponses: URL[] = [];

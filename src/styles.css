@@ -549,7 +549,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 }
 
 .action-group { display: grid; justify-items: start; gap: .37rem; }
-.action-group--start { justify-items: end; text-align: end; }
+.action-group--start { justify-items: end; text-align: end; scroll-margin-block: 1rem; }
 .lobby-timer { color: var(--accent-light); font-size: 1.45rem; font-variant-numeric: tabular-nums; }
 .ready-actions > .help { align-self: center; max-width: 36ch; }
 
@@ -672,6 +672,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 1rem;
+  scroll-margin-block: 1rem;
 }
 
 .countdown-dial {
@@ -705,6 +706,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
 .bars i:last-child { height: 1.7rem; background: var(--accent); }
 
 .answers { display: grid; gap: 1.22rem; }
+.answers :is(input, button) { scroll-margin-block-end: 6rem; }
 
 .answer-group {
   margin: 0;
@@ -813,6 +815,7 @@ input[aria-invalid="true"] { border-color: var(--warning); }
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: .78rem;
   align-items: start;
+  scroll-margin-block: 2rem;
 }
 
 .result-top .phase-icon { border-color: #c18e65; background: var(--accent); color: var(--accent-ink); }
@@ -903,14 +906,15 @@ input[aria-invalid="true"] { border-color: var(--warning); }
   .invite-controls { flex-wrap: wrap; }
   .invite-controls input { flex-basis: 100%; }
   .result-top .points-chip { grid-column: 2; justify-self: start; }
-  .bars { gap: .22rem; padding-inline: 0; }
-  .bars i { width: .25rem; }
+  .playing-banner { padding-block: .8rem; }
+  .bars { display: none; }
+  .choice-grid { grid-template-columns: minmax(0, 1fr); gap: .45rem; }
+  .choice-surface { min-height: 3.1rem; padding-block: .42rem; }
 }
 
 @media (max-width: 21rem) {
   .intro { grid-template-columns: minmax(0, 1fr); }
   .record-art { display: none; }
-  .choice-grid { grid-template-columns: minmax(0, 1fr); }
   .countdown { grid-template-columns: minmax(0, 1fr); }
 }
 
@@ -935,7 +939,6 @@ input[aria-invalid="true"] { border-color: var(--warning); }
   .tip-caption { display: none; }
   .guess-feedback:not(:empty) { margin-block: 0 .32rem; }
   .tip-button { min-height: 2.8rem; }
-  .guess-form :is(input, .answer-group) { scroll-margin-block-end: 6rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

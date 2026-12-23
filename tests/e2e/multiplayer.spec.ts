@@ -189,7 +189,9 @@ test('two tabs share Ben’s seat and score through reload, closing and rejoinin
 });
 
 test('Ben needs working audio and fresh consent after reloading the lobby with three seconds left', async ({ site }) => {
-  const [lena, ben] = await Promise.all([site.player(), site.player()]);
+  const [lena, ben] = await Promise.all([
+    site.player(), site.player({ viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true }),
+  ]);
   const { code, me } = await enterRoom(lena, ben);
   await readyBoth(lena, ben);
   await expect(benInLobby(lena.page).getByText('Bereit', { exact: true })).toBeVisible();
@@ -213,8 +215,9 @@ test('Ben needs working audio and fresh consent after reloading the lobby with t
     await expect(lobbyTimer(page)).toHaveCount(0);
   }
   await expect(button(ben.page, 'Ton aktivieren')).toBeVisible();
-  await button(ben.page, 'Ton testen & bereit').click();
+  await button(ben.page, 'Ton testen & bereit').tap();
   await expect(ben.page.getByRole('status').filter({ hasText: 'Ton aktivieren' })).toBeVisible();
+  await expect(button(ben.page, 'Ton aktivieren')).toBeInViewport({ ratio: 1 });
   await clickAction(ben.page, 'Ton aktivieren', 'audio');
   await expect(button(ben.page, 'Ton aktivieren')).toBeHidden();
   await expect.poll(async () => (await lena.api.status(code)).serverTime).toBeGreaterThanOrEqual(running.lobbyEndsAt!);
