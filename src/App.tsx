@@ -586,23 +586,33 @@ function Preload({ room, controller }: { room: RoomState; controller: Controller
   const hasError = online.some((player) => player.clipStatus === 'error');
   const me = room.players.find((player) => player.id === room.me);
   const otherWindowFailed = me?.clipStatus === 'error' && me.onlineWindows > 1 && controller.windowClipStatus === 'ready';
+  let hint = 'Ihr startet gemeinsam, sobald in allen Spielfenstern der Clip geladen und der Ton aktiv ist.';
+  if (!enoughReady) {
+    hint = 'Für den Countdown müssen mindestens zwei Personen spielbereit sein.';
+  } else if (canStart) {
+    hint = 'Der Host kann jetzt den Countdown starten. Wer noch fehlt, kann später einsteigen.';
+  } else if (hasError && room.round?.isReplacement) {
+    hint = 'Nach 15 Sekunden kann der Host mit den Spielbereiten starten oder weiter warten.';
+  }
   return (
     <section className="panel stage-panel phase-panel" aria-labelledby="preload-heading">
       <span className="phase-icon"><Icon name="note" size={32} /></span>
       <p className="eyebrow">Clip wird vorgeladen</p>
       <h1 id="preload-heading">{enoughReady ? 'Gleich kommt Musik.' : 'Wir warten noch.'}</h1>
-      <p className="muted">{!enoughReady
-        ? 'Für den Countdown müssen mindestens zwei Personen spielbereit sein.'
-        : canStart ? 'Der Host kann jetzt den Countdown starten. Wer noch fehlt, kann später einsteigen.'
-          : 'Ihr startet gemeinsam, sobald in allen Spielfenstern der Clip geladen und der Ton aktiv ist.'}</p>
+      <p className="muted">{hint}</p>
       <div className="load-status" role="status">
         <p>Clip geladen: {loaded} von {online.length}</p>
         {waiting.length > 0 && <p className="help">Noch nicht spielbereit: {new Intl.ListFormat('de').format(waiting.map(player => player.nickname))}</p>}
       </div>
       {hasError && (
-        <p className="field-warning">{otherWindowFailed
-          ? 'In einem anderen Spielfenster konnte der Clip nicht geladen werden. Lade ihn dort erneut oder schließe das Fenster.'
-          : 'Der Clip konnte nicht überall geladen werden. Die betroffenen Personen sind im Zwischenstand markiert.'}</p>
+        <p className="field-warning" role="status">
+          {room.round?.isReplacement
+            ? 'Auch der Ersatzclip konnte nicht überall geladen werden. In dieser Runde ist kein weiterer Austausch möglich.'
+            : 'Der Clip konnte nicht überall geladen werden.'}
+          {otherWindowFailed
+            ? ' Lade ihn im anderen Spielfenster erneut oder schließe das Fenster.'
+            : ' Betroffene können den Clip erneut laden.'}
+        </p>
       )}
       <div className="phase-actions">
         {canStart && room.me === room.hostId && (
