@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { FormEvent, ReactNode } from 'react';
+import type { FormEvent, KeyboardEvent, ReactNode } from 'react';
 import { ANSWER_SECONDS, earlyFinishDecision } from './protocol';
 import type { Answers, AnswerSeconds, Category, Player, PreviousReveal, Reveal, RoomState, RuleMode, Rules, Standing } from './protocol';
 import { useSongGuessr } from './useSongGuessr';
@@ -15,6 +15,7 @@ const CATEGORY_LABELS = {
 const RULE_MODES: RuleMode[] = ['off', 'choice', 'text'];
 const RULE_LABELS = { off: 'Aus', choice: 'A/B/C/D', text: 'Eingabe' };
 const OPTION_LETTERS = ['A', 'B', 'C', 'D'];
+const CHOICE_ARROWS: Partial<Record<string, number>> = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 };
 const TIP_FEEDBACK = { correct: 'Richtig', late: 'Richtig, aber zu spät', wrong: 'Falsch', incomplete: 'Unvollständig' };
 const ANSWER_STATUS = {
   pending: 'Änderung ausstehend …',
@@ -233,8 +234,8 @@ function Landing({ controller }: { controller: Controller }) {
           <p className="eyebrow">02 / Spielprinzip</p>
           <h2 id="howto-heading">So läuft’s</h2>
           <ol className="howto-list">
-            <li><span>01</span><div><strong>Ton testen</strong><p>Sind mindestens zwei Personen online und alle Anwesenden bereit, läuft der Starttimer 15 Sekunden. Der Host kann mit „Jetzt starten“ die Wartezeit überspringen.</p></div></li>
-            <li><span>02</span><div><strong>Zeitrunde</strong><p>Mit A/B/C/D könnt ihr auch Eingaben bis zum Ablauf ändern. Dann gewinnt, wer am längsten durchgehend richtig liegt.</p></div></li>
+            <li><span>01</span><div><strong>Ton testen</strong><p>Sind mindestens zwei Personen online und alle Anwesenden bereit, läuft der Starttimer automatisch 15 Sekunden. Der Host kann mit „Jetzt starten“ die Wartezeit überspringen.</p></div></li>
+            <li><span>02</span><div><strong>Zeitrunde</strong><p>Bei A/B/C/D zählt die erste Wahl je Kategorie. Freitext bleibt bis zum Ablauf änderbar. Dann gewinnt, wer am längsten durchgehend richtig liegt.</p></div></li>
             <li><span>03</span><div><strong>Eingaberunde</strong><p>Nur eigene Eingaben? Ihr habt beliebig viele Versuche ohne Zeitlimit. Der erste vollständig richtige Tipp gewinnt sofort.</p></div></li>
           </ol>
         </section>
@@ -776,6 +777,18 @@ function LastConfirmedAnswers({ room, categories }: { room: RoomState; categorie
   return <p className="personal-tip">Zuletzt bestätigt: <strong>{labels.join(' · ')}</strong></p>;
 }
 
+function focusChoice(event: KeyboardEvent<HTMLInputElement>, index: number) {
+  const step = CHOICE_ARROWS[event.key];
+  if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+  // Native arrows would commit a choice before the player could reach the next option.
+  event.preventDefault();
+  const { form, name } = event.currentTarget;
+  const options = form?.elements.namedItem(name);
+  if (!(options instanceof RadioNodeList)) return;
+  const next = options[(index + step + options.length) % options.length];
+  if (next instanceof HTMLInputElement) next.focus();
+}
+
 type GameProps = { room: RoomState; controller: Controller; phase: DisplayPhase };
 
 function RoundDeck({ room, controller, phase }: GameProps) {
@@ -783,6 +796,7 @@ function RoundDeck({ room, controller, phase }: GameProps) {
   const timed = room.round?.answerEndsAt != null;
   const answers = timed ? controller.pendingAnswers ?? room.round?.myAnswers ?? {} : draft;
   const categories = CATEGORIES.filter((category) => room.rules[category] !== 'off');
+  const hasText = categories.some(category => room.rules[category] === 'text');
   const open = phase === 'playing' && controller.canGuess;
   if (phase === 'preload') return <Preload room={room} controller={controller} />;
   if (phase === 'countdown') return <Countdown seconds={controller.countdownSeconds} />;
@@ -817,60 +831,72 @@ function RoundDeck({ room, controller, phase }: GameProps) {
           <div>
             <p className="eyebrow"><Icon name="repeat" size={17} /> {open ? 'Clip läuft in Schleife' : 'Audio wird vorbereitet'}</p>
             <h1 id="playing-heading">Hören &amp; raten</h1>
-            <p className="muted">{timed ? 'Du kannst deinen Tipp bis zum Ablauf der Antwortzeit ändern.' : 'Nur der erste komplett richtige Tipp punktet.'}</p>
+            <p className="muted">{timed ? (
+              <>Bei A/B/C/D ist die erste Wahl je Kategorie verbindlich.{hasText && ' Freitext kannst du bis zum Ablauf ändern.'}</>
+            ) : 'Nur der erste komplett richtige Tipp punktet.'}</p>
           </div>
         )}
         <div className="bars" aria-hidden="true"><i /><i /><i /><i /><i /><i /><i /></div>
       </section>
 
       <form className="panel stage-panel guess-form" onSubmit={submit} noValidate aria-label="Dein Tipp">
+        {timed && <p className="sr-only" id="choice-keyboard-hint">Mit den Pfeiltasten durch die Optionen gehen und mit der Leertaste wählen.</p>}
         <div className="answers">
-          {categories.map((category) => room.rules[category] === 'choice' ? (
-            <fieldset key={category} className="answer-group" disabled={!open}>
-              <legend>{CATEGORY_LABELS[category]}</legend>
-              <div className="choice-grid">
-                {room.round?.options[category]?.map((option, index) => (
-                  <label key={option.id} className="radio-tile">
-                    <input type="radio" name={`answer-${category}`} value={option.id} checked={answers[category] === option.id} onChange={() => change(category, option.id)} />
-                    <span className="choice-surface">
-                      <span className="choice-letter">{OPTION_LETTERS[index]}</span>
-                      <span className="choice-label">{option.label}</span>
-                      <span className="choice-mark" aria-hidden="true" />
-                    </span>
-                  </label>
-                ))}
+          {categories.map((category) => {
+            if (room.rules[category] === 'choice') {
+              const confirmed = room.round?.myAnswers?.[category];
+              const selected = confirmed || answers[category];
+              const statusId = selected ? `answer-${category}-status` : undefined;
+              return (
+                <fieldset key={category} className="answer-group" disabled={!open} aria-describedby={statusId ?? 'choice-keyboard-hint'}>
+                  <legend>{CATEGORY_LABELS[category]}</legend>
+                  <div className="choice-grid">
+                    {room.round?.options[category]?.map((option, index) => {
+                      // Keep the locked selection itself focusable for keyboard navigation.
+                      const checked = selected === option.id;
+                      return (
+                        <label key={option.id} className="radio-tile">
+                          <input type="radio" name={`answer-${category}`} value={option.id} checked={checked}
+                            disabled={!!selected && !checked} aria-disabled={checked || undefined}
+                            onKeyDown={checked ? undefined : event => focusChoice(event, index)} onChange={() => change(category, option.id)} />
+                          <span className="choice-surface">
+                            <span className="choice-letter">{OPTION_LETTERS[index]}</span>
+                            <span className="choice-label">{option.label}</span>
+                            <span className="choice-mark" aria-hidden="true" />
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  {selected && <p className="choice-status" id={statusId}>{confirmed ? 'Auswahl gesichert' : 'Auswahl noch nicht bestätigt'}</p>}
+                </fieldset>
+              );
+            }
+            return (
+              <div key={category} className="field answer-text">
+                <label htmlFor={`answer-${category}`}>{CATEGORY_LABELS[category]}</label>
+                <input
+                  id={`answer-${category}`}
+                  name={category}
+                  type="text"
+                  inputMode={category === 'year' ? 'numeric' : 'text'}
+                  maxLength={category === 'year' ? 4 : undefined}
+                  placeholder={category === 'year' ? 'JJJJ' : category === 'title' ? 'Titel eingeben' : 'Interpret oder Band eingeben'}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint={timed ? 'done' : 'send'}
+                  disabled={!open}
+                  value={answers[category] ?? ''}
+                  onChange={(event) => {
+                    const raw = event.currentTarget.value;
+                    const value = category === 'year' ? raw.replace(/[^0-9]/g, '').slice(0, 4) : raw;
+                    change(category, value);
+                  }}
+                />
               </div>
-              {timed && (
-                <button type="button" className="button button--secondary clear-choice" disabled={!answers[category]}
-                  aria-label={`${CATEGORY_LABELS[category]}: Auswahl löschen`} onClick={() => change(category, '')}>
-                  Auswahl löschen
-                </button>
-              )}
-            </fieldset>
-          ) : (
-            <div key={category} className="field answer-text">
-              <label htmlFor={`answer-${category}`}>{CATEGORY_LABELS[category]}</label>
-              <input
-                id={`answer-${category}`}
-                name={category}
-                type="text"
-                inputMode={category === 'year' ? 'numeric' : 'text'}
-                maxLength={category === 'year' ? 4 : undefined}
-                placeholder={category === 'year' ? 'JJJJ' : category === 'title' ? 'Titel eingeben' : 'Interpret oder Band eingeben'}
-                autoComplete="off"
-                autoCorrect="off"
-                spellCheck={false}
-                enterKeyHint={timed ? 'done' : 'send'}
-                disabled={!open}
-                value={answers[category] ?? ''}
-                onChange={(event) => {
-                  const raw = event.currentTarget.value;
-                  const value = category === 'year' ? raw.replace(/[^0-9]/g, '').slice(0, 4) : raw;
-                  change(category, value);
-                }}
-              />
-            </div>
-          ))}
+            );
+          })}
         </div>
         {controller.pendingAnswers && <LastConfirmedAnswers room={room} categories={categories} />}
         <TipDock controller={controller} timed={timed} />
