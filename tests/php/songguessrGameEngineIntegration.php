@@ -20,6 +20,7 @@ require_once __DIR__ . '/catalogLock.php';
 require_once __DIR__ . '/timedSelection.php';
 require_once __DIR__ . '/timedMixed.php';
 require_once __DIR__ . '/timedTransactions.php';
+require_once __DIR__ . '/roomCleanup.php';
 
 function gameTestDb(): PDO
 {
@@ -96,7 +97,14 @@ function gameTestInput(array $snapshot): array
     ];
 }
 
-function gameTestSimultaneous(PDO $db, array $identities, array $payload, int $now, array $variants = []): array
+function gameTestSimultaneous(
+    PDO $db,
+    array $identities,
+    array $payload,
+    int $now,
+    array $variants = [],
+    ?Closure $whileRunning = null,
+): array
 {
     $command = [PHP_BINARY];
     if (($ini = php_ini_loaded_file()) !== false) {
@@ -131,6 +139,7 @@ function gameTestSimultaneous(PDO $db, array $identities, array $payload, int $n
             gameTestCheck(trim((string) fgets($pipes[1])) === 'started', 'Concurrent PHP worker did not start its action.');
         }
         $db->commit();
+        $whileRunning?->__invoke();
         foreach ($workers as [, $pipes]) {
             $result = json_decode(stream_get_contents($pipes[1]), true);
             if (!isset($result['error'])) {
@@ -219,6 +228,8 @@ gameTestCheck($catalogFile !== false, 'Could not create a temporary recording ca
 try {
     gameTestCheck(copy($config['catalogFile'], $catalogFile), 'Could not seed the temporary catalog for the default rules.');
     $game = new Game($db, [...$config, 'catalogFile' => $catalogFile], orderSongs: $orderSongs, clock: $clock);
+    gameTestCleanupRace($db, $game, $config, $now, $rooms);
+    gameTestRoomExpiry($game, $config, $now, $rooms, $lena, $ben);
     gameTestLobbyTimer($db, $game, $now, $rooms);
     gameTestLobbyWithdrawal($db, $game, $now, $rooms, $lena, $ben);
     gameTestLobbyRuleChange($game, $now, $rooms, $lena, $ben);
@@ -676,6 +687,7 @@ try {
         'A new player could not reuse the vacated position and nickname.');
 
     $db->prepare('UPDATE sg_rooms SET active_at = 1 WHERE code = ?')->execute([$other['code']]);
+    $db->prepare('UPDATE sg_windows SET last_seen_at = 1 WHERE room_code = ?')->execute([$other['code']]);
     $db->exec('UPDATE sg_maintenance SET next_cleanup_at = 0 WHERE id = 1');
     $rooms[] = $game->action($outsider, ['action' => 'create', 'nickname' => 'Dana'])['state']['code'];
     gameTestReject(fn() => $game->status($outsider, $other['code']), 404, 'room_not_found');
