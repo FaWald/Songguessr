@@ -1,5 +1,13 @@
 # SongGuessr – Abgestimmte Spielregeln
 
+## Aktueller Stand vom 23.12.2026
+
+Die [Spezifikation](spec.md) ist für die Tickets 01–36 auf `integration/spielregeln` umgesetzt. Die [Review-Korrekturen](review.md) sind in `0f8aeb6` enthalten. Die [lokale Paketabnahme](abnahme.md) dieses Stands ist bestanden.
+
+**Offen und blockiert:** [Ticket 37 – Domain- und Geräteabnahme](issues/37-ispconfig-domainabnahme.md) erfordert eine ausdrückliche Freigabe, ein konkretes ISPConfig-Ziel und reale Mobilgeräte. Upload und Deployment sind nicht autorisiert.
+
+## Historischer Gesprächsstand vom 22.12.2026
+
 Am 22.12.2026 wurde das Gesamtbild nach sechs Fragerunden und 43 Antworten bestätigt. `/grill-with-docs` ist abgeschlossen. Die Regeln beschreiben den abgestimmten Zielzustand. Anwendungscode und Tests blieben unverändert.
 
 ## Grundlagen

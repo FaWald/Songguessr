@@ -4,7 +4,7 @@
 
 **Blocked by:** 10 (Automatischer Lobby-Start), 21 (Gastplatz sicher freigeben), 27 (Finale und Rangliste)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Priorität:** P1 · **Parallelgruppe:** 7
 
@@ -12,7 +12,11 @@
 
 **TDD:** Die bestehende Browserprüfung für Revanche mit zwei Personen erweitern: Ben verpasst das Finale, Carla tritt danach neu bei. Zusätzlich einen Platz mit demselben Spitznamen neu besetzen. Den zurückgesetzten Zustand über Bereitschaft und Starttimer prüfen.
 
-- [ ] Die Revanche behält Code, Raum, vorhandene Plätze und Regeln. Punkte, Zusagen und aktive Rundendaten beginnen wieder bei null bzw. leer.
-- [ ] Frühere Teilnehmer sehen die vorherige Rangliste und die letzte Auflösung. Neu Beigetretene oder Ersatzpersonen erhalten beides auch bei gleichem Namen nicht.
-- [ ] Ein unterbrochener Lobby-Timer lässt den Rückblick bestehen. Erst mit dem tatsächlichen Beginn der neuen Partie entfällt der Zugriff.
-- [ ] Die neue Partie verwendet einen frischen Songvorrat. Alte Tipp- und Ergebnisnachrichten verändern die neue Partie nicht.
+- [x] Die Revanche behält Code, Raum, vorhandene Plätze und Regeln. Punkte, Zusagen und aktive Rundendaten beginnen wieder bei null bzw. leer.
+- [x] Frühere Teilnehmer sehen die vorherige Rangliste und die letzte Auflösung. Neu Beigetretene oder Ersatzpersonen erhalten beides auch bei gleichem Namen nicht.
+- [x] Ein unterbrochener Lobby-Timer lässt den Rückblick bestehen. Erst mit dem tatsächlichen Beginn der neuen Partie entfällt der Zugriff.
+- [x] Die neue Partie verwendet einen frischen Songvorrat. Alte Tipp- und Ergebnisnachrichten verändern die neue Partie nicht.
+
+## Comments
+
+23.12.2026: Revanche mit geschütztem Rückblick für bisherige Teilnehmer integriert (Merge `ab594d1`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden.

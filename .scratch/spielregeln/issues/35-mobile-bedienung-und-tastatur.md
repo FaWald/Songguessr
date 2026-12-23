@@ -4,7 +4,7 @@
 
 **Blocked by:** 19 („Nachtbus“ mit persönlicher Auflösung)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Priorität:** P1 · **Parallelgruppe:** 6
 
@@ -12,8 +12,12 @@
 
 **TDD:** Beide Spielweisen in Playwright mit Tastatur und verkleinertem sichtbarem Bereich abdecken. Die bestehende Prüfung der Tippabgabe auf Eingaberunden begrenzen. Ergänzend bei der Geräteabnahme die echte Bildschirmtastatur verwenden.
 
-- [ ] Alle spielrelevanten Texte sind deutsch. Auswahlkacheln haben ausreichenden Kontrast, Eingaben eindeutige Beschriftungen und alle Bedienelemente sichtbaren Fokus.
-- [ ] Starttimer, Countdown und Antwortzeit sind unterscheidbar. Überschrift, aktive Felder und mobile Bedienleiste zeigen dieselbe Spielphase.
-- [ ] Bei eigener Eingabe bleiben das aktive Feld und „Tipp abgeben“ erreichbar. In der Zeitrunde bleiben Restzeit und Speicherstatus sichtbar, auch bei nur einem Feld.
-- [ ] Erfolg, Fehler und Verbindungsprobleme sind mit Text und Symbolen verständlich. Blockierten Ton kann die Person erneut aktivieren; die lokale Lautstärke beeinflusst keine anderen Personen.
-- [ ] Browsermessungen mit kleinem Sichtbereich und die Prüfung auf einem physischen Mobilgerät werden getrennt dokumentiert.
+- [x] Alle spielrelevanten Texte sind deutsch. Auswahlkacheln haben ausreichenden Kontrast, Eingaben eindeutige Beschriftungen und alle Bedienelemente sichtbaren Fokus.
+- [x] Starttimer, Countdown und Antwortzeit sind unterscheidbar. Überschrift, aktive Felder und mobile Bedienleiste zeigen dieselbe Spielphase.
+- [x] Bei eigener Eingabe bleiben das aktive Feld und „Tipp abgeben“ erreichbar. In der Zeitrunde bleiben Restzeit und Speicherstatus sichtbar, auch bei nur einem Feld.
+- [x] Erfolg, Fehler und Verbindungsprobleme sind mit Text und Symbolen verständlich. Blockierten Ton kann die Person erneut aktivieren; die lokale Lautstärke beeinflusst keine anderen Personen.
+- [x] Browsermessungen mit kleinem Sichtbereich und die Prüfung auf einem physischen Mobilgerät werden getrennt dokumentiert.
+
+## Comments
+
+23.12.2026: Bedienung beider Spielweisen integriert (Merge `ccb240d`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden: Tastaturtests in Chromium, emulierte Touchbedienung und simulierte Sichtbereiche. **Keine physischen Geräte geprüft.** Die gesonderte Prüfung mit echter Bildschirmtastatur und hörbarer Ausgabe bleibt in [Ticket 37](37-ispconfig-domainabnahme.md) offen.

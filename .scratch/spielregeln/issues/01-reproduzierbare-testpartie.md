@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Priorität:** P0 · **Parallelgruppe:** 1
 
@@ -12,8 +12,12 @@
 
 **TDD:** Zuerst mit der bestehenden Browserprüfung zeigen, dass die erste Runde ohne Austausch garantiert „Nachtbus“ liefern muss. In der PHP-Integration dieselbe Aktion beidseits eines bekannten Zeitpunkts ausführen. Den bisherigen Spielablauf dabei erhalten.
 
-- [ ] Zwei unabhängige Browser erhalten bei wiederholtem Testaufbau dieselbe vorgesehene Aufnahme. Weder 40 Raumversuche noch künstliche Ladefehler sind erforderlich.
-- [ ] Der Testaufbau steuert Songfolge und Serverzeit ausschließlich in der isolierten Testumgebung. Im ausgelieferten Spiel bleiben Zufallsauswahl und Serveruhr maßgeblich.
-- [ ] Zeitgrenzen lassen sich ohne pauschales Zurücksetzen des Rundenstarts um 120 Sekunden prüfen. Unabhängige PHP-Prozesse können dieselbe Zeitbasis verwenden.
-- [ ] Der vollständige Browserdurchlauf hat ein begründetes Zeitbudget für Lobby, zehn Countdowns, Auflösungen und Finale. Die Messung echter Audioereignisse bleibt erhalten.
-- [ ] Die bisherigen Prüfungen für Schleife, Punktestand, Neuladen und Folgestart bleiben wirksam. Die neue Zeitwertung folgt in eigenen Tickets.
+- [x] Zwei unabhängige Browser erhalten bei wiederholtem Testaufbau dieselbe vorgesehene Aufnahme. Weder 40 Raumversuche noch künstliche Ladefehler sind erforderlich.
+- [x] Der Testaufbau steuert Songfolge und Serverzeit ausschließlich in der isolierten Testumgebung. Im ausgelieferten Spiel bleiben Zufallsauswahl und Serveruhr maßgeblich.
+- [x] Zeitgrenzen lassen sich ohne pauschales Zurücksetzen des Rundenstarts um 120 Sekunden prüfen. Unabhängige PHP-Prozesse können dieselbe Zeitbasis verwenden.
+- [x] Der vollständige Browserdurchlauf hat ein begründetes Zeitbudget für Lobby, zehn Countdowns, Auflösungen und Finale. Die Messung echter Audioereignisse bleibt erhalten.
+- [x] Die bisherigen Prüfungen für Schleife, Punktestand, Neuladen und Folgestart bleiben wirksam. Die neue Zeitwertung folgt in eigenen Tickets.
+
+## Comments
+
+23.12.2026: Reproduzierbare Songfolge und Fristprüfungen integriert (Merge `d657ca6`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden.

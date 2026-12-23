@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (Testpartie reproduzierbar machen), 05 (Plätze und Spielfenster unterscheiden)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Priorität:** P1 · **Parallelgruppe:** 2
 
@@ -12,8 +12,12 @@
 
 **TDD:** Den PHP-Test ersetzen, der der zurückkehrenden Gründerin die Hostrechte verweigert. Mit Lena, Ben und Carla den letzten Kontakt, die Übernahme und eine verspätete Aktion der Vertretung in API und Browsern prüfen.
 
-- [ ] Gründerzuordnung und aktuelle Hostrolle bleiben getrennt erhalten. Der Gründerplatz ist auch während der Vertretung vor Freigabe geschützt.
-- [ ] Nach 24,999 Sekunden ohne Kontakt bleibt Lena Host. Ab 25 Sekunden übernimmt der erste verbundene Platz in Sitzreihenfolge. Ohne verbundene Person wartet der Raum.
-- [ ] Solange ein Fenster des Hosts verbunden ist, findet keine Übernahme wegen eines anderen geschlossenen Fensters statt.
-- [ ] Bei Lenas Rückkehr wechselt die Leitung sofort zurück. Auf allen Geräten ist höchstens eine Person als Host handlungsfähig.
-- [ ] Eine danach eintreffende Aktion der Vertretung verändert nichts. Bereits wirksame Entscheidungen, Fristen und Punkte bleiben erhalten.
+- [x] Gründerzuordnung und aktuelle Hostrolle bleiben getrennt erhalten. Der Gründerplatz ist auch während der Vertretung vor Freigabe geschützt.
+- [x] Nach 24,999 Sekunden ohne Kontakt bleibt Lena Host. Ab 25 Sekunden übernimmt der erste verbundene Platz in Sitzreihenfolge. Ohne verbundene Person wartet der Raum.
+- [x] Solange ein Fenster des Hosts verbunden ist, findet keine Übernahme wegen eines anderen geschlossenen Fensters statt.
+- [x] Bei Lenas Rückkehr wechselt die Leitung sofort zurück. Auf allen Geräten ist höchstens eine Person als Host handlungsfähig.
+- [x] Eine danach eintreffende Aktion der Vertretung verändert nichts. Bereits wirksame Entscheidungen, Fristen und Punkte bleiben erhalten.
+
+## Comments
+
+23.12.2026: Vertretung und sofortige Rückgabe der Hostrolle an den Raumgründer integriert (Merge `1d526f7`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden.

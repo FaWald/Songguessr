@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 **Priorität:** P1 · **Parallelgruppe:** 1
 
@@ -12,8 +12,12 @@
 
 **TDD:** Den reproduzierten Fall „Café“ mit zusammengesetztem und getrenntem Akzent in die Katalogtests aufnehmen. Die bestehenden Prüfungen für Aliasüberschneidungen und nahe Jahreswerte erweitern. Zwei Browser vergleichen ihre Optionen.
 
-- [ ] Bei Titel und Interpret werden kanonisch gleiche Unicode-Schreibweisen, Aliase, Großschreibung, Leerraum, Satzzeichen und Zeichenbreite auch zwischen falschen Optionen auf Überschneidungen geprüft.
-- [ ] Es gibt je Feld vier verschiedene neutrale Kennungen und genau eine gültige Lösung. Fehlen hinreichend unterschiedliche Optionen, entfällt der Song für diese Konfiguration.
-- [ ] Die Kategorien werden unabhängig gemischt. Alle Geräte sehen pro Runde dieselbe Reihenfolge, auch nach einer Schleife oder Rückkehr.
-- [ ] Die Jahresauswahl funktioniert auch mit nur einem Katalogjahr. Drei verschiedene Alternativen liegen jeweils höchstens fünf Jahre neben der Lösung und höchstens im laufenden Jahr.
-- [ ] Die strengere Prüfung für Auswahlfelder erweitert die zulässigen Freitextantworten nicht. Eine zusätzlich benötigte PHP-Erweiterung muss mit dem Zielhosting vereinbar und dokumentiert sein.
+- [x] Bei Titel und Interpret werden kanonisch gleiche Unicode-Schreibweisen, Aliase, Großschreibung, Leerraum, Satzzeichen und Zeichenbreite auch zwischen falschen Optionen auf Überschneidungen geprüft.
+- [x] Es gibt je Feld vier verschiedene neutrale Kennungen und genau eine gültige Lösung. Fehlen hinreichend unterschiedliche Optionen, entfällt der Song für diese Konfiguration.
+- [x] Die Kategorien werden unabhängig gemischt. Alle Geräte sehen pro Runde dieselbe Reihenfolge, auch nach einer Schleife oder Rückkehr.
+- [x] Die Jahresauswahl funktioniert auch mit nur einem Katalogjahr. Drei verschiedene Alternativen liegen jeweils höchstens fünf Jahre neben der Lösung und höchstens im laufenden Jahr.
+- [x] Die strengere Prüfung für Auswahlfelder erweitert die zulässigen Freitextantworten nicht. Eine zusätzlich benötigte PHP-Erweiterung muss mit dem Zielhosting vereinbar und dokumentiert sein.
+
+## Comments
+
+23.12.2026: Eindeutige Optionen mit Unicode-Normalisierung integriert (Merge `271a7ec`). [Lokale Abnahme](../abnahme.md) nach den Review-Korrekturen (`0f8aeb6`) bestanden. Die nun erforderliche PHP-Erweiterung `intl` ist auf dem Zielhosting noch in [Ticket 37](37-ispconfig-domainabnahme.md) zu prüfen.
